@@ -1,0 +1,351 @@
+package desktop
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/goccy/go-json"
+	"github.com/zatxm/proxysail-core/v26"
+	"github.com/zatxm/proxysail-app/internal/appmeta"
+	"github.com/zatxm/proxysail-app/internal/engine"
+	"github.com/zatxm/proxysail-app/internal/profile"
+)
+
+func TestSubscriptionFormatsReachCoreThroughEveryEntry(t *testing.T) {
+	const pinHex = "b0088370d6c8e02d6e38c443abf81be2aaf1e18f00435aaf0b39852c338f7aaa"
+	const vmess = `{"v":"2","ps":"fixture","add":"proxy.example","port":"443","id":"12345678-1234-4234-8234-123456789012","aid":"0","net":"ws","host":"edge.example","path":"/bridge?ed=64&other=1","tls":"tls","sni":"edge.example","allowInsecure":false}`
+	for _, fixture := range []struct {
+		name, format, agent, content string
+		want                         map[string]string
+	}{
+		{"ClashMeta", "clashmeta", "ClashMeta", `proxies:
+  - {name: fixture, type: hysteria2, server: proxy.example, port: 443, ports: "443,4500-4600", hop-interval: "15-30", password: fixture, up: "30 Mbps", down: "200 Mbps", obfs: gecko, obfs-password: mask, obfs-min-packet-size: 512, obfs-max-packet-size: 1200, sni: edge.example, skip-cert-verify: false}
+rules: ["DOMAIN,fixture.example,fixture"]`, map[string]string{"up": "30", "down": "200", "hop-interval": "15s", "hop-interval-max": "30s", "obfs": "gecko", "obfs-min-packet-size": "512", "sni": "edge.example", "skip-cert-verify": "false"}},
+		{"sing-box", "sing-box", "sing-box 1.14.0", `{"outbounds":[{"type":"hysteria2","tag":"fixture","server":"proxy.example","server_ports":["4500:4600"],"hop_interval":"15s","hop_interval_max":"30s","password":"fixture","obfs":{"type":"gecko","password":"mask","min_packet_size":512,"max_packet_size":1200},"tls":{"enabled":true,"server_name":"edge.example","insecure":false}}]}`, map[string]string{"ports": "4500:4600", "hop-interval-max": "30s", "obfs": "gecko", "obfs-max-packet-size": "1200", "skip-cert-verify": "false"}},
+		{"V2Fly JSON", "v2fly", "v2ray", `{"outbounds":[{"protocol":"vmess","tag":"fixture","settings":{"vnext":[{"address":"proxy.example","port":443,"users":[{"id":"12345678-1234-4234-8234-123456789012","security":"auto"}]}]},"mux":{"enabled":false},"streamSettings":{"network":"ws","security":"tls","tlsSettings":{"serverName":"edge.example","allowInsecure":false},"wsSettings":{"path":"/bridge","maxEarlyData":64,"earlyDataHeaderName":"Sec-WebSocket-Protocol"}}}]}`, map[string]string{"network": "ws", "transport-path": "/bridge", "ws-opts.max-early-data": "64", "ws-opts.early-data-header-name": "Sec-WebSocket-Protocol", "sni": "edge.example", "skip-cert-verify": "false"}},
+		{"V2Ray Base64", "v2ray", "v2ray", base64.StdEncoding.EncodeToString([]byte("vmess://" + base64.StdEncoding.EncodeToString([]byte(vmess)))), map[string]string{"transport-path": "/bridge?other=1", "ws-opts.max-early-data": "64", "skip-cert-verify": "false"}},
+		{"Quantumult X", "quantumultx", "Quantumult%20X/1.0", "[server_local]\ntrojan=proxy.example:443,password=fixture,over-tls=true,tls-host=edge.example,tls-verification=true,tls-alpn=02683208687474702f312e31,tls-cert-sha256=" + pinHex + ",tag=fixture\n[filter_local]\nhost,fixture.example,fixture", map[string]string{"alpn": "h2,http/1.1", "tls-sha256": pinHex, "skip-cert-verify": "false"}},
+		{"Loon", "loon", "Loon/1.0", "[Proxy]\nfixture = Hysteria2,proxy.example,443,fixture,gecko-password-base64=bWFzaw,server-ports=\"4500:4600\",hop-interval=15,sni=edge.example,skip-cert-verify=false,tls-cert-sha256=" + pinHex + "\n[Rule]\nDOMAIN,fixture.example,fixture", map[string]string{"obfs": "gecko", "obfs-password": "mask", "ports": "4500:4600", "hop-interval": "15s", "tls-sha256": pinHex, "skip-cert-verify": "false"}},
+		{"Karing", "karing", profile.SubscriptionUserAgents[0], `{"outbounds":[{"type":"shadowsocks","tag":"fixture","server":"proxy.example","server_port":443,"method":"aes-256-gcm","password":"fixture"}]}`, nil},
+		{"Shadowsocks SIP008", "shadowsocks", "ProxySail/" + appmeta.Version, `{"version":1,"servers":[{"id":"12345678-1234-4234-8234-123456789012","remarks":"fixture","server":"proxy.example","server_port":443,"method":"aes-256-gcm","password":"fixture","plugin":"obfs-local","plugin_opts":"obfs=http;obfs-host=edge.example"}]}`, nil},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			a := testApp(t)
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.UserAgent() != fixture.agent {
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+				fmt.Fprint(w, fixture.content)
+			}))
+			defer server.Close()
+			a.client = server.Client()
+			address := server.URL + "/?format=" + fixture.format
+			if fixture.format == "karing" {
+				address = "karing://install-config?url=" + url.QueryEscape(address) + "&name=fixture"
+			}
+			sub := profile.Subscription{Name: "fixture", URL: address, KeepRules: true}
+			check := func() string {
+				t.Helper()
+				a.mu.Lock()
+				c := a.config
+				a.mu.Unlock()
+				n := c.Nodes[len(c.Nodes)-1]
+				for key, expected := range fixture.want {
+					if got := n.TextOption(key); got != expected {
+						t.Fatalf("%s = %q, want %q", key, got, expected)
+					}
+				}
+				if n.Server != "proxy.example" || n.Port == 0 {
+					t.Fatal("server parameters were lost")
+				}
+				if fixture.format == "shadowsocks" && (n.Plugin != "obfs-local" || n.PluginOpts != "obfs=http;obfs-host=edge.example") {
+					t.Fatal("SIP008 plugin configuration was lost")
+				}
+				if strings.Contains(fixture.content, "fixture.example") {
+					hasRule := false
+					for _, overlay := range c.RuleOverlays {
+						for _, id := range overlay.NodeIDs {
+							hasRule = hasRule || id == n.ID && strings.Contains(overlay.Content, "fixture.example")
+						}
+					}
+					if !hasRule {
+						t.Fatal("subscription routing rule was lost")
+					}
+				}
+				c.Selected, c.Settings.Mode = n.ID, "global"
+				out := engine.BuildConfig(c, "", "")["outbounds"]
+				raw, err := json.Marshal(map[string]any{"outbounds": out, "route": map[string]any{"final": "proxy"}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := proxysail.Check(context.Background(), raw); err != nil {
+					t.Fatal(err)
+				}
+				return n.ID
+			}
+			if count, err := a.SaveSubscriptionOptions(sub); count != 1 || err != nil {
+				t.Fatalf("add: %d, %v", count, err)
+			}
+			id := check()
+			if count, err := a.RefreshSubscription(a.GetState().Config.Subscriptions[0].ID); count != 1 || err != nil {
+				t.Fatalf("refresh: %d, %v", count, err)
+			}
+			if check() != id {
+				t.Fatal("refresh changed the unchanged node's ID")
+			}
+			if count, err := a.ImportSubscriptionOptions(sub); count != 1 || err != nil {
+				t.Fatalf("import subscription: %d, %v", count, err)
+			}
+			check()
+			path := filepath.Join(t.TempDir(), "profile.txt")
+			if err := os.WriteFile(path, []byte(fixture.content), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if count, err := a.Import(path); count != 1 || err != nil {
+				t.Fatalf("import file: %d, %v", count, err)
+			}
+			check()
+		})
+	}
+}
+
+func TestSubscriptionPreservesNodeOptionsOnAddRefreshAndImport(t *testing.T) {
+	a := testApp(t)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`proxies:
+  - {name: provider-on, type: trojan, server: 127.0.0.1, port: 443, password: fixture, udp: true, skip-cert-verify: true, tfo: true}
+  - {name: provider-off, type: trojan, server: 127.0.0.1, port: 443, password: fixture, udp: false, skip-cert-verify: false, tfo: false}
+`))
+	}))
+	defer server.Close()
+	a.client = server.Client()
+	sub := profile.Subscription{Name: "fixture", URL: server.URL, UDP: "false", Insecure: "false", FastOpen: "false"}
+	options := []string{"udp", "skip-cert-verify", "tfo"}
+	check := func(id string) []profile.Node {
+		t.Helper()
+		var owned []profile.Node
+		for _, n := range a.GetState().Config.Nodes {
+			if n.Source != id {
+				continue
+			}
+			want := "false"
+			if n.Name == "provider-on" {
+				want = "true"
+			}
+			for _, option := range options {
+				if got := n.TextOption(option); got != want {
+					t.Errorf("%s %s = %q", n.Name, option, got)
+				}
+			}
+			owned = append(owned, n)
+		}
+		if len(owned) != 2 {
+			t.Fatalf("subscription has %d nodes, want 2", len(owned))
+		}
+		return owned
+	}
+	if _, err := a.SaveSubscriptionOptions(sub); err != nil {
+		t.Fatal(err)
+	}
+	id := a.GetState().Config.Subscriptions[0].ID
+	initial := check(id)
+	// Simulate nodes already saved by the legacy overrides.
+	for _, n := range initial {
+		for _, option := range options {
+			n.SetOption(option, false)
+		}
+		if err := a.SaveNode(n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := a.RefreshSubscription(id); err != nil {
+		t.Fatal(err)
+	}
+	for i, n := range check(id) {
+		if n.ID != initial[i].ID {
+			t.Fatal("refresh replaced an existing node ID")
+		}
+	}
+	if _, err := a.ImportSubscriptionOptions(sub); err != nil {
+		t.Fatal(err)
+	}
+	check(a.GetState().Config.Subscriptions[1].ID)
+}
+
+func TestSubscriptionOptionsPersistRefreshAndAtomicFailure(t *testing.T) {
+	a := testApp(t)
+	fixture, err := os.ReadFile("../profile/testdata/karing-subscription.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := string(fixture)
+
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" || r.UserAgent() != "Provider-Agent/1" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("subscription-encryption", "true")
+		_, _ = w.Write([]byte(content))
+	}))
+	defer server.Close()
+	sub := profile.Subscription{Name: "notes", URL: server.URL, Password: "decrypt-secret", UserAgent: "Provider-Agent/1", Insecure: "true", UDP: "false", FastOpen: "true", Filter: "hk", MaxNodes: 1, KeepRules: true}
+	if count, err := a.SaveSubscriptionOptions(sub); err != nil || count != 1 {
+		t.Fatal(count, err)
+	}
+	c, err := profile.Load(a.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := c.Subscriptions[0]
+	if stored.Password != sub.Password || stored.Filter != sub.Filter || !stored.KeepRules || stored.UDP != "false" {
+		t.Fatal("options not persisted")
+	}
+	if a.GetState().Config.Subscriptions[0].Password != "" {
+		t.Fatal("password exposed in UI state")
+	}
+	if c.ActiveFile != "default" || len(c.Files) != 1 || len(c.RuleOverlays) != 1 || c.RuleOverlays[0].SubscriptionID != stored.ID || !strings.Contains(c.RuleOverlays[0].Content, "sub.proxysail.test") {
+		t.Fatal("subscription rules not kept separately")
+	}
+	nodeID := c.Nodes[0].ID
+	if _, err := a.RefreshSubscription(stored.ID); err != nil {
+		t.Fatal(err)
+	}
+	if a.GetState().Config.Nodes[0].ID != nodeID {
+		t.Fatal("refresh lost stable node ID")
+	}
+	for _, change := range []func(*profile.Subscription){func(s *profile.Subscription) { s.Filter = "nomatch" }, func(s *profile.Subscription) { s.Insecure = "false" }, func(s *profile.Subscription) { s.Password = "wrong-password" }} {
+		s := stored
+		change(&s)
+		before, _ := os.ReadFile(a.path)
+		if _, err := a.SaveSubscriptionOptions(s); err == nil {
+			t.Fatal("invalid update accepted")
+		}
+		after, _ := os.ReadFile(a.path)
+		if string(before) != string(after) {
+			t.Fatal("failed update changed original")
+		}
+	}
+	if err := a.CopyConfigFile(c.ActiveFile); err != nil {
+		t.Fatal(err)
+	}
+	state := a.GetState()
+	copy := state.Config.Files[1]
+	if err := a.ActivateConfigFile(copy.ID); err != nil {
+		t.Fatal(err)
+	}
+	stored.Password = "" // UI edits preserve the masked decryption password.
+	stored.Name, stored.KeepRules = "new notes", false
+	if _, err := a.SaveSubscriptionOptions(stored); err != nil {
+		t.Fatal(err)
+	}
+	c = a.GetState().Config
+	if len(c.Files) != 2 || len(c.RuleOverlays) != 0 || c.ActiveFile != copy.ID || c.Files[1] != copy || c.Files[0].ID != "default" {
+		t.Fatal("disabling retained rules changed user's configuration")
+	}
+	if err := a.DeleteSubscription(stored.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.GetState().Config.Nodes) != 0 || len(a.GetState().Config.Files) != 2 {
+		t.Fatal("subscription removal lost user copy")
+	}
+}
+
+func TestSubscriptionSelectsUserAgentFromLink(t *testing.T) {
+	app := testApp(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if want := r.URL.Query().Get("want"); !strings.HasPrefix(r.UserAgent(), want) {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		_, _ = w.Write([]byte("socks5://proxy.example:1080#Test"))
+	}))
+	defer server.Close()
+
+	flagged := server.URL + "/?flag=Shadowrocket&want=Shadowrocket%2F"
+	if count, err := app.ImportSubscription(flagged, false); err != nil || count != 1 {
+		t.Fatalf("import flagged link: count %d, error %v", count, err)
+	}
+	id := app.GetState().Config.Subscriptions[0].ID
+	if count, err := app.RefreshSubscription(id); err != nil || count != 1 {
+		t.Fatalf("refresh flagged link: count %d, error %v", count, err)
+	}
+	for _, test := range []struct{ query, agent string }{
+		{"?want=ProxySail%2F", ""},
+		{"?flag=shadowrocket&want=Provider-Agent", "Provider-Agent"},
+	} {
+		sub := profile.Subscription{Name: "test", URL: server.URL + "/" + test.query, UserAgent: test.agent}
+		if count, err := app.SaveSubscriptionOptions(sub); err != nil || count != 1 {
+			t.Fatalf("save subscription %s: count %d, error %v", test.query, count, err)
+		}
+	}
+}
+
+func TestClashMetaSubscriptionRetriesCompatibleEndpoint(t *testing.T) {
+	app := testApp(t)
+	agents := make(chan string, 3)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		agents <- r.UserAgent()
+		if r.UserAgent() != "ClashMeta" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		_, _ = w.Write([]byte("proxies:\n  - {name: Test, type: socks5, server: proxy.example, port: 1080}\n"))
+	}))
+	defer server.Close()
+	app.client.Transport = server.Client().Transport
+	address := server.URL + "/api/v1/client/subscribe?token=fixture"
+	if count, err := app.ImportSubscription(address, false); err != nil || count != 1 {
+		t.Fatalf("ClashMeta import: %d nodes, %v", count, err)
+	}
+	if len(agents) != 2 || !strings.HasPrefix(<-agents, "ProxySail/") || <-agents != "ClashMeta" {
+		t.Fatal("expected fallback to ClashMeta on an HTTP 403")
+	}
+	if _, err := app.ImportSubscriptionOptions(profile.Subscription{URL: address, UserAgent: "Explicit"}); err == nil {
+		t.Fatal("automatic fallback overrode the configured user agent")
+	}
+	if len(agents) != 1 || <-agents != "Explicit" {
+		t.Fatal("explicit user agent triggered an automatic retry")
+	}
+}
+
+// Saving a subscription with certificate checks enabled must negotiate HTTP/2
+// just like importing the URL directly. The optional insecure path must keep it.
+func TestSubscriptionSaveAndImportUseHTTP2(t *testing.T) {
+	app := testApp(t)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor != 2 {
+			w.WriteHeader(http.StatusHTTPVersionNotSupported)
+			return
+		}
+		_, _ = w.Write([]byte("socks5://proxy.example:1080#HTTP2"))
+	}))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	defer server.Close()
+	certs := x509.NewCertPool()
+	certs.AddCert(server.Certificate())
+	app.client.Transport.(*http.Transport).TLSClientConfig = &tls.Config{RootCAs: certs}
+
+	address := server.URL + "/subscription?flag=Shadowrocket"
+	if count, err := app.ImportSubscription(address, false); err != nil || count != 1 {
+		t.Fatalf("HTTP/2 import: count %d, error %v", count, err)
+	}
+	for _, insecure := range []string{"false", "true"} {
+		sub := profile.Subscription{Name: "HTTP/2", URL: address, Insecure: insecure, UserAgent: "Shadowrocket/1.0"}
+		if count, err := app.SaveSubscriptionOptions(sub); err != nil || count != 1 {
+			t.Fatalf("HTTP/2 save, insecure %s: count %d, error %v", insecure, count, err)
+		}
+	}
+}

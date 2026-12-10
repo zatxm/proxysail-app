@@ -1,0 +1,46 @@
+name: proxysail
+arch: ${ARCH}
+version: ${PROXYSAIL_VERSION}
+# Calendar versions contain leading zeros that the default SemVer parser drops.
+version_schema: none
+release: "1"
+description: Lightweight multiprotocol desktop proxy client
+homepage: https://github.com/zatxm/proxysail-app
+license: GPL-3.0-or-later
+rpm:
+  compression: xz
+overrides:
+  rpm:
+    depends:
+      - (libX11 or libX11-6)
+      - zenity
+      - xdg-utils
+      - (iproute or iproute2)
+      - polkit
+      - util-linux
+      - /usr/bin/pkexec
+  archlinux:
+    depends: [libx11, zenity, xdg-utils, iproute2, polkit, util-linux]
+    recommends:
+      - 'noto-fonts-cjk: Chinese, Japanese, and Korean fonts'
+      - 'xorg-xwayland: X11 compatibility on Wayland desktops'
+contents:
+  - src: build/bin/proxysail
+    dst: /usr/bin/proxysail
+    file_info:
+      mode: 0755
+  - src: build/bin/proxysail-core
+    dst: /usr/libexec/proxysail-core
+    file_info:
+      mode: 0755
+  - src: build/bin/proxysail-tun-worker
+    dst: /usr/libexec/proxysail-tun-worker
+    file_info:
+      mode: 0755
+  - src: packaging/proxysail.desktop
+    dst: /usr/share/applications/proxysail.desktop
+  - src: packaging/proxysail.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/proxysail.svg
+  - src: build/notices
+    dst: /usr/share/doc/proxysail
+    type: tree

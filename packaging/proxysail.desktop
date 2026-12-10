@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=ProxySail
+Exec=proxysail
+Icon=proxysail
+Categories=Network;
+Terminal=false
+StartupWMClass=proxysail

@@ -1,0 +1,244 @@
+name: Build mobile apps
+
+on:
+  pull_request:
+    paths:
+      - 'cmd/**'
+      - 'internal/**'
+      - 'mobile/**'
+      - 'packaging/**'
+      - 'scripts/build-mobile.sh'
+      - 'scripts/test-android.py'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/mobile.yml'
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+env:
+  GOWORK: 'off'
+  MOBILE_VERSION: ${{ inputs.tag || github.event.release.tag_name || 'v1.0.0' }}
+  PROXYSAIL_BUILD_NUMBER: ${{ github.run_number }}
+
+jobs:
+  tests:
+    name: Go tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: CGO_ENABLED=0 go test -mod=readonly -p 1 ./...
+
+  android:
+    needs: tests
+    runs-on: ubuntu-24.04
+    env:
+      HAS_ANDROID_SIGNING_KEY: ${{ secrets.PROXYSAIL_ANDROID_KEYSTORE_BASE64 != '' }}
+    outputs:
+      signing: ${{ env.HAS_ANDROID_SIGNING_KEY }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - &setup-java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - &setup-android
+        uses: android-actions/setup-android@v4
+      - &install-android-tools
+        name: Install Android build tools
+        run: |
+          set -euo pipefail
+          sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - name: Enable emulator acceleration
+        run: |
+          printf 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"\n' | sudo tee /etc/udev/rules.d/99-proxysail-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Build debug APK
+        run: |
+          set -euo pipefail
+          export PROXYSAIL_VERSION="${MOBILE_VERSION#v}"
+          ANDROID_ARCH=amd64 bash scripts/build-mobile.sh android dist/ProxySail-android-debug.apk
+      - name: Test APK on the Android emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 36
+          target: default
+          arch: x86_64
+          emulator-options: -no-window -no-snapshot -no-audio -no-boot-anim -no-metrics -gpu swiftshader -camera-back none
+          script: |
+            python3 scripts/test-android.py dist/ProxySail-android-debug.apk dist/ProxySail-Android-Emulator.png --serial "emulator-$EMULATOR_PORT"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: proxysail-android
+          path: |
+            dist/ProxySail-android-debug.apk
+            dist/ProxySail-Android-Emulator.png
+          if-no-files-found: error
+
+  android-release:
+    name: Publish Android ${{ matrix.abi }}
+    needs: android
+    if: (github.event_name == 'release' || inputs.tag != '') && needs.android.outputs.signing == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, abi: arm64 }
+          - { arch: amd64, abi: x86_64 }
+    env:
+      ANDROID_ARCH: ${{ matrix.arch }}
+      APK_ABI: ${{ matrix.abi }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - *setup-java
+      - *setup-android
+      - *install-android-tools
+      - name: Build and verify signed APK
+        id: sign
+        env:
+          RELEASE_APK_KEY: ${{ secrets.PROXYSAIL_ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.PROXYSAIL_ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.PROXYSAIL_ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.PROXYSAIL_ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          export PROXYSAIL_VERSION="${MOBILE_VERSION#v}"
+          export ANDROID_KEYSTORE="$RUNNER_TEMP/proxysail-android.keystore"
+          trap 'rm -f "$ANDROID_KEYSTORE"' EXIT
+          umask 077
+          printf '%s' "$RELEASE_APK_KEY" | base64 --decode > "$ANDROID_KEYSTORE"
+          package="dist/ProxySail-$PROXYSAIL_VERSION-Android-$APK_ABI.apk"
+          bash scripts/build-mobile.sh android "$package"
+          echo "package=$package" >> "$GITHUB_OUTPUT"
+      - name: Attach signed APK to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE: ${{ steps.sign.outputs.package }}
+        run: gh release upload "$MOBILE_VERSION" "$PACKAGE" --repo "$GITHUB_REPOSITORY" --clobber
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() && steps.sign.outcome == 'success' }}
+        with:
+          name: proxysail-android-${{ matrix.abi }}
+          path: ${{ steps.sign.outputs.package }}
+          if-no-files-found: error
+
+  ios:
+    needs: tests
+    runs-on: macos-26
+    outputs:
+      signed: ${{ steps.sign.outcome == 'success' }}
+    env:
+      HAS_IOS_SIGNING_KEY: ${{ secrets.PROXYSAIL_IOS_P12_BASE64 != '' }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Build iOS app and start it on an iPhone simulator
+        run: |
+          set -euo pipefail
+          export PROXYSAIL_VERSION="${MOBILE_VERSION#v}"
+          APPLE_SDK=iphonesimulator bash scripts/build-mobile.sh ios dist/ProxySail-iOS-Simulator.ipa
+          unzip -q dist/ProxySail-iOS-Simulator.ipa -d "$RUNNER_TEMP/proxysail-simulator"
+          device=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          print(next(d["udid"] for runtime in sorted(devices, reverse=True) if "iOS" in runtime for d in devices[runtime] if d["isAvailable"] and d["name"].startswith("iPhone")))
+          ')
+          xcrun simctl boot "$device"
+          trap 'xcrun simctl shutdown "$device" || true' EXIT
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" "$RUNNER_TEMP/proxysail-simulator/Payload/ProxySail.app"
+          xcrun simctl launch "$device" org.proxysail.mobile
+          data=$(xcrun simctl get_app_container "$device" org.proxysail.mobile data)
+          for _ in {1..20}; do
+            if test -s "$data/Library/Application Support/proxysail/config.json"; then break; fi
+            sleep 1
+          done
+          test -s "$data/Library/Application Support/proxysail/config.json"
+          xcrun simctl io "$device" screenshot dist/iPhone-Simulator.png
+      - name: Build signed iPhone release
+        id: sign
+        if: (github.event_name == 'release' || inputs.tag != '') && env.HAS_IOS_SIGNING_KEY == 'true'
+        env:
+          RELEASE_IOS_CERT: ${{ secrets.PROXYSAIL_IOS_P12_BASE64 }}
+          IOS_CERT_PASSWORD: ${{ secrets.PROXYSAIL_IOS_P12_PASSWORD }}
+          IOS_APP_PROFILE_BASE64: ${{ secrets.PROXYSAIL_IOS_APP_PROFILE_BASE64 }}
+          IOS_TUNNEL_PROFILE_BASE64: ${{ secrets.PROXYSAIL_IOS_TUNNEL_PROFILE_BASE64 }}
+          PROXYSAIL_MOBILE_ID: ${{ vars.PROXYSAIL_IOS_BUNDLE_ID || 'org.proxysail.mobile' }}
+        run: |
+          set -euo pipefail
+          export PROXYSAIL_VERSION="${MOBILE_VERSION#v}"
+          export IOS_APP_PROFILE="$RUNNER_TEMP/proxysail-app.mobileprovision"
+          export IOS_TUNNEL_PROFILE="$RUNNER_TEMP/proxysail-tunnel.mobileprovision"
+          cert="$RUNNER_TEMP/proxysail.p12"
+          keychain="$RUNNER_TEMP/proxysail-signing.keychain-db"
+          trap 'security delete-keychain "$keychain" || true; rm -f "$cert" "$IOS_APP_PROFILE" "$IOS_TUNNEL_PROFILE"' EXIT
+          umask 077
+          printf '%s' "$RELEASE_IOS_CERT" | base64 -D > "$cert"
+          printf '%s' "$IOS_APP_PROFILE_BASE64" | base64 -D > "$IOS_APP_PROFILE"
+          printf '%s' "$IOS_TUNNEL_PROFILE_BASE64" | base64 -D > "$IOS_TUNNEL_PROFILE"
+          password=$(openssl rand -hex 20)
+          security create-keychain -p "$password" "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          security import "$cert" -P "$IOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain"
+          IOS_IDENTITY=$(security find-identity -p codesigning -v "$keychain" | awk '$1 == "1)" { print $2; exit }')
+          export IOS_IDENTITY
+          APPLE_SDK=iphoneos bash scripts/build-mobile.sh ios "dist/ProxySail-$PROXYSAIL_VERSION-iOS.ipa"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: proxysail-ios
+          path: |
+            dist/*.ipa
+            dist/iPhone-Simulator.png
+          if-no-files-found: error
+
+  publish-ios:
+    name: Publish iOS
+    needs: ios
+    if: (github.event_name == 'release' || inputs.tag != '') && needs.ios.outputs.signed == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: proxysail-ios
+          path: dist
+      - name: Attach signed IPA to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$MOBILE_VERSION" "dist/ProxySail-${MOBILE_VERSION#v}-iOS.ipa" --repo "$GITHUB_REPOSITORY" --clobber

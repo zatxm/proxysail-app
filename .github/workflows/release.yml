@@ -1,0 +1,249 @@
+name: Release desktop installers
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'New release tag (vX.Y.Z)'
+        type: string
+        required: true
+      verify_only:
+        description: 'Build and test installers without publishing'
+        type: boolean
+        default: false
+  release:
+    types: [published]
+permissions:
+  contents: read
+env:
+  GOWORK: 'off'
+  CGO_ENABLED: '0'
+  RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}/${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [Linux, Windows, macOS]
+        arch: [amd64, arm64]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Validate release version
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]
+          echo "PROXYSAIL_VERSION=${BASH_REMATCH[1]}" >> "$GITHUB_ENV"
+      - name: Test application
+        if: matrix.platform == 'Linux' && matrix.arch == 'amd64'
+        run: go test -mod=readonly ./...
+      - name: Build application
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          bash scripts/notices.sh
+          TZ=Asia/Shanghai git log -1 --format=%cd --date=format-local:%y.%m%d.%H%M%S > build/app-version.txt
+          case "$PLATFORM" in
+            Linux) target=linux; suffix= ;;
+            Windows) target=windows; suffix=.exe ;;
+            macOS) target=darwin; suffix= ;;
+          esac
+          bash scripts/build-release.sh "$target" "$ARCH" "build/bin/ProxySail$suffix"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: binary-${{ matrix.platform }}-${{ matrix.arch }}
+          path: build/
+          if-no-files-found: error
+  package:
+    name: Package and test ${{ matrix.platform }}/${{ matrix.arch }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {platform: Linux, arch: amd64, runner: ubuntu-24.04}
+          - {platform: Linux, arch: arm64, runner: ubuntu-24.04-arm}
+          - {platform: Windows, arch: amd64, runner: windows-2025}
+          - {platform: Windows, arch: arm64, runner: windows-11-arm}
+          - {platform: macOS, arch: amd64, runner: macos-15-intel}
+          - {platform: macOS, arch: arm64, runner: macos-26}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: binary-${{ matrix.platform }}-${{ matrix.arch }}
+          path: build/
+      - shell: bash
+        run: |
+          echo "PROXYSAIL_VERSION=${RELEASE_TAG#v}" >> "$GITHUB_ENV"
+          read -r app_version < build/app-version.txt
+          [[ "$app_version" =~ ^[0-9]{2}\.[0-9]{4}\.[0-9]{6}$ ]]
+          echo "PROXYSAIL_APP_VERSION=$app_version" >> "$GITHUB_ENV"
+          mkdir -p dist
+      - name: Package Linux
+        if: matrix.platform == 'Linux'
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          chmod +x build/bin/ProxySail build/bin/proxysail-core build/bin/proxysail-tun-worker
+          test "$(build/bin/ProxySail --version)" = "$PROXYSAIL_APP_VERSION"
+          mv build/bin/ProxySail build/bin/proxysail
+          PROXYSAIL_PACKAGE_PREBUILT=1 bash scripts/package-linux.sh
+          case "$ARCH" in
+            amd64) machine=x86_64; nfpm_arch=x86_64; sha=2afaa5ffb5e3493402e31e7c67a5a1fb42133e3f66fc315ca0051934125561c7 ;;
+            arm64) machine=aarch64; nfpm_arch=arm64; sha=d4eee71839e92c68cbd3b101640bad32d2856fc551acae0635be9118e48c9d9c ;;
+          esac
+          nfpm_archive="$RUNNER_TEMP/nfpm.tar.gz"
+          curl -fsSL --retry 3 "https://github.com/goreleaser/nfpm/releases/download/v2.49.0/nfpm_2.49.0_Linux_$nfpm_arch.tar.gz" -o "$nfpm_archive"
+          echo "$sha  $nfpm_archive" | sha256sum -c -
+          tar -xzf "$nfpm_archive" -C "$RUNNER_TEMP" nfpm
+          "$RUNNER_TEMP/nfpm" package --config packaging/linux/nfpm.yaml --packager rpm --target "dist/proxysail-$PROXYSAIL_VERSION-1.$machine.rpm"
+          "$RUNNER_TEMP/nfpm" package --config packaging/linux/nfpm.yaml --packager archlinux --target "dist/proxysail-$PROXYSAIL_VERSION-1-$machine.pkg.tar.zst"
+      - name: Test Linux installers
+        if: matrix.platform == 'Linux'
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: bash scripts/test-linux-installers.sh "$ARCH" "$PROXYSAIL_VERSION" "$PROXYSAIL_APP_VERSION"
+      - name: Package Windows
+        if: matrix.platform == 'Windows'
+        shell: pwsh
+        env:
+          CPU: ${{ matrix.arch }}
+        run: |
+          $machine = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+          $expectedMachine = if ($env:CPU -eq 'arm64') { 'Arm64' } else { 'X64' }
+          if ($machine -ne $expectedMachine) { throw "Unexpected runner architecture: $machine" }
+          $arch = if ($env:CPU -eq 'amd64') { 'x64compatible' } else { 'arm64' }
+          $compilerSetup = Join-Path $env:RUNNER_TEMP 'inno-7.1.1.exe'
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x86.exe' -OutFile $compilerSetup
+          if ((Get-FileHash $compilerSetup).Hash -ne '03446e46f5da932e408881168c01afc59cc667cb5bc927d839c5526ace5cc0d3') { throw 'Inno Setup checksum mismatch' }
+          $compiler = Join-Path $env:RUNNER_TEMP 'inno'
+          $p = Start-Process $compilerSetup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR=`"$compiler`"" -PassThru -Wait
+          if ($p.ExitCode) { throw "Inno Setup installation failed ($($p.ExitCode))" }
+          $iscc = Join-Path $compiler 'ISCC.exe'
+          $driverArchive = Join-Path $env:RUNNER_TEMP 'wintun.zip'
+          Invoke-WebRequest 'https://www.wintun.net/builds/wintun-0.14.1.zip' -OutFile $driverArchive
+          if ((Get-FileHash $driverArchive).Hash -ne '07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51') { throw 'Wintun checksum mismatch' }
+          $drivers = Join-Path $env:RUNNER_TEMP 'wintun'
+          Expand-Archive $driverArchive -DestinationPath $drivers
+          Copy-Item "$drivers/wintun/bin/$env:CPU/wintun.dll" build/bin/wintun.dll
+          Copy-Item "$drivers/wintun/LICENSE.txt" build/bin/wintun-LICENSE.txt
+          & $iscc "/DVersion=$env:PROXYSAIL_VERSION" "/DArchitecture=$arch" "/DCPU=$env:CPU" packaging/windows/proxysail.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $setup = (Get-ChildItem dist/*-setup.exe).FullName
+          $install = Join-Path $env:RUNNER_TEMP 'ProxySail test install'
+          $data = Join-Path $env:RUNNER_TEMP 'ProxySail test data'
+          $p = Start-Process $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$install`" /DATADIR=`"$data`"" -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "Installer failed ($($p.ExitCode))" }
+          $saved = Get-ItemPropertyValue -Path HKCU:\Software\ProxySail -Name DataDir
+          if ($saved -ne $data) { throw "Installer did not save chosen data path" }
+          if (!(Test-Path "$install/proxysail-core.exe") -or !(Test-Path "$env:ProgramFiles/ProxySail/TUN/wintun.dll")) {
+            throw 'Missing network backend or Wintun driver'
+          }
+          $binary = Join-Path $install 'ProxySail.exe'
+          $versionFile = Join-Path $env:RUNNER_TEMP 'proxysail-version.txt'
+          $probe = Start-Process $binary -ArgumentList '--version' -RedirectStandardOutput $versionFile -PassThru -Wait
+          if ($probe.ExitCode -ne 0 -or (Get-Content $versionFile -Raw).Trim() -ne $env:PROXYSAIL_APP_VERSION) {
+            throw 'Installed version check failed'
+          }
+          $app = Start-Process $binary -PassThru
+          try {
+            for ($i=0; $i -lt 40 -and !(Test-Path "$data/app.lock") -and !$app.HasExited; $i++) { Start-Sleep -Milliseconds 250 }
+            if (!(Test-Path "$data/app.lock") -or $app.HasExited) { throw 'Installed application startup failed' }
+          } finally { if (!$app.HasExited) { Stop-Process -Id $app.Id -Force } }
+      - name: Package macOS
+        if: matrix.platform == 'macOS'
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          chmod +x build/bin/ProxySail build/bin/proxysail-core build/bin/proxysail-tun-worker
+          test "$(build/bin/ProxySail --version)" = "$PROXYSAIL_APP_VERSION"
+          bash packaging/macos/package.sh "$ARCH"
+      - name: Test macOS installer
+        if: matrix.platform == 'macOS'
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          if [[ $ARCH == amd64 ]]; then machine=x86_64; else machine=arm64; fi
+          test "$(uname -m)" = "$machine"
+          sudo installer -pkg "dist/ProxySail-$PROXYSAIL_VERSION-macos-$ARCH.pkg" -target /
+          app=/Applications/ProxySail.app
+          codesign --verify --strict "$app"
+          test "$(lipo -archs "$app/Contents/MacOS/ProxySail")" = "$machine"
+          test -x "$app/Contents/MacOS/proxysail-core"
+          test -x /Library/PrivilegedHelperTools/org.proxysail.tun
+          test "$("$app/Contents/MacOS/ProxySail" --version)" = "$PROXYSAIL_APP_VERSION"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: installers-${{ matrix.platform }}-${{ matrix.arch }}
+          path: |
+            dist/*.deb
+            dist/*.rpm
+            dist/*.pkg.tar.zst
+            dist/proxysail-*-linux-*.tar.gz
+            dist/*-setup.exe
+            dist/*.pkg
+          if-no-files-found: error
+  publish:
+    needs: package
+    if: ${{ !inputs.verify_only }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: installers-*
+          merge-multiple: true
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          version=${RELEASE_TAG#v}
+          assets=()
+          for arch in amd64 arm64; do
+            if [[ $arch == amd64 ]]; then machine=x86_64; else machine=aarch64; fi
+            assets+=(
+              "proxysail_${version}_$arch.deb"
+              "proxysail-$version-1.$machine.rpm"
+              "proxysail-$version-1-$machine.pkg.tar.zst"
+              "proxysail-$version-linux-$arch.tar.gz"
+              "ProxySail-$version-windows-$arch-setup.exe"
+              "ProxySail-$version-macos-$arch.pkg"
+            )
+          done
+          for asset in "${assets[@]}"; do
+            test -s "$asset"
+          done
+          sha256sum "${assets[@]}" > SHA256SUMS
+          assets+=(SHA256SUMS)
+          if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
+            # An existing tag can point to a different commit than the selected branch.
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --silent 2>/dev/null; then
+              echo "Tag already exists. Publish a Release for that tag or choose a new version." >&2
+              exit 1
+            fi
+            gh release create "$RELEASE_TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$version" --generate-notes
+          else
+            gh release upload "$RELEASE_TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          fi
+
+  mobile:
+    if: github.event_name == 'workflow_dispatch' && !inputs.verify_only
+    needs: publish
+    permissions:
+      contents: write
+    uses: ./.github/workflows/mobile.yml
+    with:
+      tag: ${{ inputs.tag }}
+    secrets: inherit

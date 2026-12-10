@@ -1,2 +1,52 @@
-# proxysail-app
-轻量跨平台代理客户端，低CPU和内存占用，支持多协议、TUN、DNS设置、规则分流与连接日志。 Lightweight cross-platform proxy client with low CPU and memory usage, multi-protocol support, TUN, DNS controls, rule-based routing, and connection logs.
+# ProxySail
+
+**简体中文** · [English](README.en.md)
+
+ProxySail是一款轻量代理客户端，支持Linux、Windows、macOS、Android和iOS，设计上注重降低CPU和内存占用。你可以导入节点或订阅，选择按规则分流或全局转发，并在应用内管理DNS和连接日志。
+
+## 安装
+
+前往 [GitHub Releases](https://github.com/zatxm/proxysail-app/releases)，选择对应系统和处理器的安装包。Intel 和 AMD 的 x86-64 电脑选 `amd64` 或 `x86_64`，64 位 ARM 电脑选 `arm64` 或 `aarch64`。Apple 芯片的 Mac 选 `arm64`，Intel 芯片的 Mac 选 `amd64`。
+
+| 系统 | 安装包 | 安装方法 |
+| --- | --- | --- |
+| Ubuntu、Debian、Linux Mint | `.deb` | `sudo apt install ./文件名.deb` |
+| Fedora | `.rpm` | `sudo dnf install ./文件名.rpm` |
+| openSUSE | `.rpm` | `sudo zypper install ./文件名.rpm` |
+| Arch Linux、Manjaro、EndeavourOS、Arch Linux ARM | `.pkg.tar.zst` | `sudo pacman -U ./文件名.pkg.tar.zst` |
+| 其他使用 glibc 的 Linux 发行版 | `-linux-*.tar.gz` | 解压后以普通桌面用户运行 `./install.sh` |
+| Windows | `-setup.exe` | 运行安装程序，分别选择程序安装目录和数据目录 |
+| macOS | `.pkg` | 打开安装包，安装后从“应用程序”启动 ProxySail |
+
+Linux 用户请以普通桌面用户从应用菜单启动。ProxySail 需要 X11 或 XWayland 环境和 X11 客户端库（`libX11.so.6`），文件选择需要 Zenity。使用通用压缩包时，请通过系统的包管理器安装这些依赖。要卸载通用包，可在解压目录运行 `./uninstall.sh`。
+
+运行期间，点击托盘菜单可以显示主窗口或退出。图标位于 Linux 桌面面板、Windows 通知区或 macOS 菜单栏。GNOME 面板若未显示托盘图标，请启用 AppIndicator 扩展。
+
+### 手机端
+
+Android 6及以上可安装 Releases 中对应架构的 APK。大多数手机选 `-Android-arm64.apk`，Intel 或 AMD 设备和 x86-64 模拟器选 `-Android-x86_64.apk`。导入并选中节点后，选择**规则**或**全局**，首次连接时按系统提示授权 VPN。
+
+iOS 15及以上可导入WireGuard节点，选中后使用**全局**连接，并按提示授权VPN。安装iOS包需要适用于该设备的签名构建，或通过TestFlight安装。
+
+## 连接
+
+1. 在**首页**点击右上角的**更多**并选择**导入**，粘贴节点链接或订阅地址，也可以上传配置文件。手动输入节点信息时点击**创建**。
+2. 选中节点并设置**代理**。**规则**按当前配置分流，**全局**通过选中节点转发。
+3. 打开**连接**。需要使用本地代理的应用，可填入**设置 → 代理**页面显示的地址和端口。
+
+使用**延迟测试**比较节点。在本地节点或订阅标题栏的**更多**中选择**自动选择**，可以单独开启该组的自动选择，已开启的组标题栏会显示闪电图标。节点和订阅的修改、复制、分享和删除也在各自的**更多**中。连接时，如果当前所选节点的组已开启，就会选用组内延迟最低的可用节点。为正在连接的组开启后，会立即测速。**全局+TUN**可接管系统 TCP 和 UDP 流量。请使用对应平台的安装包，并在系统提示时授权。Linux 还需要 TUN 设备以及 `ip` 和 `pkexec` 命令。
+
+## 路由、DNS 和日志
+
+- 在**设置 → 代理**可允许局域网设备连接、开启用户名和密码认证，或设置前置代理。
+- 在**设置 → 路由规则**切换规则配置、管理自定义规则、选择国家和地区或调整更新频率。订阅自带的规则只作用于该订阅的节点。
+- 在**DNS设置**修改解析器、运行查询诊断或打开 DNS 泄漏检测。没有 DNS 内核时（如手机端），泄漏检测直接打开网页检测。
+- 在**数据**页可分别开启代理日志和 DNS 日志，并设置自动清理间隔。代理日志在每个连接结束时记录目标、匹配规则、出站节点、持续时间和上下行流量，被拒绝或失败的连接立即记录；明文 HTTP 请求另记 URL 和请求方法。HTTPS 保持加密，日志可查看加密连接的目标地址。日志页的**应用日志**显示 ProxySail 自身的事件，如连接、断开、更新与错误。
+
+## 备份与数据目录
+
+在**设置 → 备份**点击「立即备份」可保存整份应用配置，最多保留三份。已满时须先删除一份才能再创建。还原时，代理模式、网络共享与认证、前置代理、TCP/UDP、测速和延迟测试等设置也会一起恢复。日志开关和保留天数会恢复；历史日志、缓存和当前连接不会随备份迁移。已安装的规则库会随完整备份一起压缩。点击备份记录的「下载备份」可保存迁移文件。在另一台电脑点击「导入备份」，确认后恢复设置。首页**更多**中的「导出节点」可单独迁移节点与订阅。备份可能包含代理凭据，请妥善保管。若节点通过路径引用外部证书，换机时还需将证书放到对应路径。
+
+数据目录在 Linux 和 macOS 默认使用 `~/.proxysail`。Windows 使用安装时选择的目录，默认是 `%USERPROFILE%\.proxysail`。卸载会保留数据目录。
+
+[第三方许可说明](THIRD_PARTY.md)

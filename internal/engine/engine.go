@@ -1,0 +1,371 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"github.com/goccy/go-json"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sync"
+	"time"
+
+	"github.com/zatxm/proxysail-app/internal/coreipc"
+	"github.com/zatxm/proxysail-app/internal/profile"
+	"github.com/zatxm/proxysail-app/internal/routing"
+	"github.com/zatxm/proxysail-app/internal/traffic"
+	"github.com/zatxm/proxysail-app/internal/tunmode"
+	"go.uber.org/zap"
+)
+
+type Status struct {
+	Connected     bool   `json:"connected"`
+	StartedAt     int64  `json:"startedAt"`
+	Upload        int64  `json:"upload"`
+	Download      int64  `json:"download"`
+	UploadRate    int64  `json:"uploadRate"`
+	DownloadRate  int64  `json:"downloadRate"`
+	Connections   int    `json:"connections"`
+	Error         string `json:"error"`
+	CoreAvailable bool   `json:"coreAvailable"`
+}
+
+type Engine struct {
+	mu      sync.Mutex
+	runtime coreipc.Session
+	mobile  coreipc.Launcher
+	cancel  context.CancelFunc
+
+	traffic                    *traffic.Store
+	trafficQueue               *trafficQueue
+	dnsPorts                   []int
+	dnsServers                 []any
+	dnsConfig                  profile.Config
+	fallbackGroups             []fallbackGroup
+	fallbackReservations       []net.Listener
+	front                      *proxyFront
+	path, dir, control, secret string
+	done                       chan struct{}
+	status                     Status
+	lastSample                 time.Time
+	log                        *zap.Logger
+}
+
+func New(path, dir string, log *zap.Logger) *Engine {
+	if log == nil {
+		log = zap.NewNop()
+	}
+	return &Engine{path: path, dir: dir, log: log}
+}
+func FindCore() string                                      { exe, _ := os.Executable(); return exe }
+func (e *Engine) CorePath() string                          { return e.path }
+func (e *Engine) Start(c profile.Config) error              { return e.StartContext(context.Background(), c) }
+func (e *Engine) SetMobileLauncher(launch coreipc.Launcher) { e.mobile = launch }
+func (e *Engine) StartContext(ctx context.Context, c profile.Config) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if e.runtime != nil {
+		return errors.New("请先断开连接")
+	}
+	if err := os.MkdirAll(e.dir, 0700); err != nil {
+		return err
+	}
+	success := false
+	defer func() {
+		if !success {
+			e.cleanup()
+		}
+	}()
+	node := selectedNode(c)
+	mobile := e.mobile != nil
+	ios := mobile && runtime.GOOS == "ios"
+	useTunnel := mobile || c.Settings.Mode == "tun"
+	if c.Settings.Mode != "direct" && node.ID == "" {
+		return errors.New("请先选择一个节点")
+	}
+	if ios && (node.Kind() != "wireguard" || c.Settings.Mode != "global" || c.Settings.Proxy.Upstream.Enabled) {
+		return errors.New("iOS 需要选择 WireGuard 节点，并关闭前置代理")
+	}
+	if c.Settings.Mode == "rule" {
+		var parsed routing.Parsed
+		var err error
+		if c.Routing != nil {
+			parsed = *c.Routing
+		} else {
+			parsed, err = profile.EffectiveRouting(c)
+			if err != nil {
+				return err
+			}
+		}
+		if err = profile.InsertCustomRouting(&parsed, c.Rules); err != nil {
+			return err
+		}
+		c.Rules = nil
+		if err = routing.ResolveSets(ctx, &parsed, e.path, e.dir); err != nil {
+			return err
+		}
+		c.Routing = &parsed
+	}
+	publicPort := c.Settings.Port
+	useFront := c.Settings.Mode == "rule" && c.Routing != nil && len(c.Routing.Rewrites) > 0
+	if c.Routing != nil {
+		for _, rule := range c.Routing.Rules {
+			useFront = useFront || c.Settings.Mode == "rule" && rule.Type == "USER-AGENT"
+		}
+	}
+	useFront = useFront && !mobile
+	// Reserve the public port before allocating private listeners.
+	var reservations []net.Listener
+	if !mobile {
+		reservation, portErr := net.Listen("tcp", net.JoinHostPort(c.Settings.Proxy.ListenHost(), fmt.Sprint(publicPort)))
+		if portErr != nil {
+			return fmt.Errorf("本地代理端口不可用：%w", portErr)
+		}
+		reservations = append(reservations, reservation)
+	}
+	releaseReservations := func() {
+		for _, l := range reservations {
+			l.Close()
+		}
+		reservations = nil
+	}
+	defer releaseReservations()
+	reserve := func() (int, error) {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return 0, err
+		}
+		reservations = append(reservations, l)
+		return l.Addr().(*net.TCPAddr).Port, nil
+	}
+	if useFront {
+		var err error
+		c.Settings.Port, err = reserve()
+		if err != nil {
+			return err
+		}
+		c.ForceProxyPort, err = reserve()
+		if err != nil {
+			return err
+		}
+		c.ForceDirectPort, err = reserve()
+		if err != nil {
+			return err
+		}
+		c.PolicyPorts = map[string]int{}
+		for _, rule := range c.Routing.Rules {
+			if rule.Type == "USER-AGENT" && rule.Action != "proxy" && rule.Action != "direct" && rule.Action != "reject" && c.PolicyPorts[rule.Action] == 0 {
+				c.PolicyPorts[rule.Action], err = reserve()
+				if err != nil {
+					return err
+				}
+			}
+		}
+	}
+	e.secret = profile.ID()
+	controlPort, controlErr := reserve()
+	if controlErr != nil {
+		return controlErr
+	}
+	config := buildConfig(c, net.JoinHostPort("127.0.0.1", fmt.Sprint(controlPort)), e.secret, useTunnel)
+	if c.Settings.DNS != nil && (c.Settings.DNS.Persist || c.Settings.DNS.FakeIP) {
+		config["experimental"].(map[string]any)["cache_file"] = map[string]any{"enabled": true, "path": filepath.Join(e.dir, "dns-cache"), "cache_id": "proxysail", "store_dns": c.Settings.DNS.Persist, "store_fakeip": c.Settings.DNS.FakeIP}
+	}
+	var err error
+	if useFront {
+		in := config["inbounds"].([]any)[0].(map[string]any)
+		in["listen"] = "127.0.0.1"
+		delete(in, "users")
+	}
+	if err := e.preparePolicies(ctx, c, config); err != nil {
+		return err
+	}
+	if useTunnel {
+		in := tunmode.Inbound(c.Settings.UDP.Seconds())
+		inbounds := config["inbounds"].([]any)
+		route := config["route"].(map[string]any)
+		if mobile {
+			in["auto_route"], in["strict_route"], in["dns_mode"] = false, false, "disabled"
+			inbounds = nil
+			if ios {
+				experimental := config["experimental"].(map[string]any)
+				delete(experimental, "clash_api")
+				delete(experimental, "cache_file")
+				route["rules"] = []any{}
+			} else {
+				in["dns_mode"] = "hijack"
+			}
+		}
+		config["inbounds"] = append(inbounds, in)
+		if !ios {
+			route["rules"] = append([]any{map[string]any{"inbound": []string{"tun-in"}, "port": []int{53}, "action": "hijack-dns"}}, route["rules"].([]any)...)
+		}
+		if !mobile {
+			route["auto_detect_interface"] = true
+		}
+	}
+
+	var ports []int
+	release := func() {}
+	if !mobile {
+		ports, release, err = configureDNSChecks(config)
+	}
+	if err != nil {
+		return err
+	}
+	defer release()
+	raw, err := json.Marshal(config)
+	if err != nil {
+		return err
+	}
+	// The lifetime belongs to Stop; a completed UI operation must not terminate the core.
+	runCtx, cancel := context.WithCancel(context.Background())
+	e.cancel = cancel
+	stopStartup := context.AfterFunc(ctx, cancel)
+	defer stopStartup()
+	var record func(traffic.Entry)
+	if e.traffic != nil {
+		e.trafficQueue = newTrafficQueue(e.traffic, e.log)
+		record = e.trafficQueue.push
+	}
+	release()
+	releaseReservations()
+	startup, cancelStartup := context.WithTimeout(runCtx, 100*time.Second)
+	defer cancelStartup()
+	request := coreipc.Request{Op: "start", Config: raw, TUN: useTunnel, Logging: e.logging(c.Settings.ProxyLog)}
+	var session coreipc.Session
+	if mobile {
+		session, err = e.mobile(startup, request, record)
+	} else {
+		program, findErr := coreipc.Executable(e.path)
+		if findErr != nil {
+			return findErr
+		}
+		session, err = coreipc.Launch(startup, program, request, record)
+	}
+	if err != nil {
+		return err
+	}
+	e.runtime = session
+	e.control = session.ControllerAddress()
+	e.done = make(chan struct{})
+	for _, group := range e.fallbackGroups {
+		go monitorFallback(e.control, e.secret, e.done, group)
+	}
+	e.dnsPorts = ports
+	e.dnsServers = config["dns"].(map[string]any)["servers"].([]any)
+	e.dnsConfig = c
+	if useFront {
+		e.front, err = newProxyFront(publicPort, c.Settings.Port, c.ForceProxyPort, c.ForceDirectPort, *c.Routing, c.Settings.Proxy, c.PolicyPorts, e.path)
+		if err != nil {
+			e.cleanup()
+			return err
+		}
+	}
+
+	stopStartup()
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	success = true
+	e.status = Status{Connected: true, CoreAvailable: true, StartedAt: time.Now().UnixMilli()}
+	e.lastSample = time.Now()
+	return nil
+}
+func (e *Engine) cleanup() {
+	if e.cancel != nil {
+		e.cancel()
+		e.cancel = nil
+	}
+	if e.done != nil {
+		close(e.done)
+		e.done = nil
+	}
+	e.closePolicies()
+	if e.front != nil {
+		e.front.Close()
+		e.front = nil
+	}
+	if e.runtime != nil {
+		e.runtime.Close()
+		e.runtime = nil
+	}
+	// After the runtime stops logging, flush its connection records.
+	if e.trafficQueue != nil {
+		e.trafficQueue.close()
+		e.trafficQueue = nil
+	}
+	e.dnsPorts = nil
+	e.dnsServers = nil
+	e.dnsConfig = profile.Config{}
+}
+func (e *Engine) Stop() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.cleanup()
+	e.status = Status{CoreAvailable: true}
+}
+func (e *Engine) Connected() bool { return e.State().Connected }
+func (e *Engine) State() Status {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.status.CoreAvailable = true
+	e.status.Connected = e.connected()
+	return e.status
+}
+func (e *Engine) Snapshot() Status {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.connected() {
+		e.status.CoreAvailable = true
+		return e.status
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	response, err := e.runtime.Call(ctx, coreipc.Request{Op: "stats"})
+	if err != nil || response.Stats == nil {
+		return e.status
+	}
+	stats := response.Stats
+	now := time.Now()
+	elapsed := now.Sub(e.lastSample).Seconds()
+	up, down := int64(stats.Uplink), int64(stats.Downlink)
+	if elapsed > 0 {
+		e.status.UploadRate = int64(float64(up-e.status.Upload) / elapsed)
+		e.status.DownloadRate = int64(float64(down-e.status.Download) / elapsed)
+	}
+	e.status.Upload, e.status.Download, e.status.Connections = up, down, int(stats.Connections)
+	e.lastSample = now
+	return e.status
+}
+func selectedNode(c profile.Config) profile.Node {
+	for _, n := range c.Nodes {
+		if n.ID == c.Selected {
+			return n
+		}
+	}
+	return profile.Node{}
+}
+
+func (e *Engine) connected() bool {
+	if e.runtime == nil {
+		return false
+	}
+	select {
+	case <-e.runtime.Done():
+		message := "ProxySail网络后端已退出"
+		if err := e.runtime.Err(); err != nil {
+			message += "：" + err.Error()
+		}
+		e.cleanup()
+		e.status = Status{CoreAvailable: true, Error: message}
+		return false
+	default:
+	}
+	return true
+}
