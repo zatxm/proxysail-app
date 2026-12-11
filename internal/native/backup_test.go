@@ -2,92 +2,221 @@ package native
 
 import (
 	"testing"
-	"time"
 
-	"github.com/zatxm/proxysail-app/internal/desktop"
+	"github.com/zalando/go-keyring"
+	"github.com/zatxm/proxysail-app/internal/cloudbackup"
 	"github.com/zatxm/proxysail-app/internal/profile"
 )
 
-func TestBackupLimitAndRestoreFlow(t *testing.T) {
-	u := testUI(t)
-	for i := 0; i < desktop.MaxBackups; i++ {
-		if _, err := u.backend.CreateBackup(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	u.state = u.backend.GetState()
-	u.createBackup()
-	if u.busy || u.confirm != nil || len(u.backend.Backups()) != desktop.MaxBackups {
-		t.Fatal("a full backup list accepted another backup")
-	}
-	id := u.state.Backups[0].ID
-	u.restoreBackup(id)
-	waitJob(t, u)
-	if u.err != "" || u.notice != "备份已还原" || len(u.state.Backups) != desktop.MaxBackups {
-		t.Fatalf("restore: error=%q notice=%q backups=%d", u.err, u.notice, len(u.state.Backups))
-	}
-	u.notice = "previous message"
-	u.deleteBackup(id)
-	waitJob(t, u)
-	if u.err != "" || u.notice != "" || len(u.state.Backups) != desktop.MaxBackups-1 {
-		t.Fatalf("delete: error=%q notice=%q backups=%d", u.err, u.notice, len(u.state.Backups))
-	}
-}
-
 func TestNativeWindowBackups(t *testing.T) {
-	t.Setenv("TZ", "Asia/Shanghai")
 	u := testUI(t)
-	u.notify = requestIdle
+	if _, err := u.backend.CreateBackup(); err != nil {
+		t.Fatal(err)
+	}
+	u.navigate("settings")
+	u.openBackups()
 	v, err := newView(u)
 	if err != nil {
 		t.Fatal(err)
 	}
-	active = v
-	defer func() { active = nil; v.dispose() }()
-	wait := func() {
-		t.Helper()
-		deadline := time.Now().Add(5 * time.Second)
-		for u.busy && time.Now().Before(deadline) {
-			pump()
-			time.Sleep(time.Millisecond)
-		}
-		pump()
-		if u.busy || u.err != "" {
-			t.Fatalf("job: busy=%v error=%s", u.busy, u.err)
-		}
-	}
-	for i := 0; i < desktop.MaxBackups; i++ {
-		if _, err := u.backend.CreateBackup(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	u.state = u.backend.GetState()
-	u.navigate("settings")
-	u.openBackups()
+	defer v.dispose()
 	v.render()
-	pump()
-	for _, text := range []string{"还原备份", "下载备份", "删除备份"} {
-		found := false
-		for _, w := range v.widgets {
-			if w.text == text {
-				found = true
+	v.tester.Step()
+
+	button := func(text string) *widget {
+		t.Helper()
+		for _, c := range v.controls {
+			if c.widget.text == text && c.widget.visible {
+				return c.widget
 			}
 		}
-		if !found {
-			t.Fatal("missing backup action", text)
+		t.Fatalf("missing button %q", text)
+		return nil
+	}
+	for _, name := range []string{"自动同步", "立即同步", "覆盖云端备份", "从云端恢复"} {
+		if w := button(name); !w.visible || w.enabled {
+			t.Fatalf("%s must be visible and disabled until a service is configured", name)
 		}
+	}
+	export := button("导出加密备份")
+	if button("恢复备份").parent != export.parent || len(u.backend.Backups()) != 1 {
+		t.Fatal("local actions not grouped or existing backups were removed")
+	}
+	for label, icon := range map[string]string{
+		"导出加密备份": "export", "恢复备份": "restore-backup", "立即同步": "sync",
+		"覆盖云端备份": "cloud-upload", "从云端恢复": "cloud-download", "添加同步服务": "plus",
+	} {
+		control := button(label)
+		if !hasClass(control.classes, "backup-icon") || !hasClass(control.classes, "icon-"+icon) {
+			t.Fatalf("%s is missing its SshSail icon", label)
+		}
+	}
+	card := button("应用设置").parent.parent
+	icons := map[string]bool{}
+	previous := 0
+	for _, name := range []string{"应用设置", "节点和订阅", "代理", "TCP/UDP", "路由规则", "DNS设置", "数据设置"} {
+		control := button(name)
+		if control.parent.parent != card || control.id <= previous {
+			t.Fatalf("%s is outside the ordered backup categories", name)
+		}
+		previous = control.id
+		icon := ""
+		for _, w := range v.widgets {
+			if w.parent == control.parent && w.kind == "icon" {
+				icon = w.icon
+			}
+		}
+		if icon == "" || icons[icon] {
+			t.Fatalf("%s lacks its own icon", name)
+		}
+		icons[icon] = true
+	}
+	export.click()
+	v.inputs["backup.password"].edit("password-one")
+	v.inputs["backup.confirm"].edit("password-two")
+	button("继续").click()
+	if u.popup == nil || u.popup.kind != "backup-password" {
+		t.Fatal("password mismatch should keep the dialog open")
+	}
+	u.closePopup()
+	v.flush()
+
+	button("添加同步服务").click()
+	proxy := v.inputs["sync.proxy"]
+	if proxy == nil || !hasClass(proxy.classes, "switch") || v.inputs["sync.direct"] != nil {
+		t.Fatal("sync settings must use a single proxy switch")
+	}
+	proxy.click()
+	if u.field("sync.proxy").Text() != "true" || u.popup == nil || u.popup.kind != "sync-target" {
+		t.Fatal("proxy switch should not open another dialog")
+	}
+	v.inputs["sync.endpoint"].edit("https://dav.example.org")
+	button("保存").click()
+	waitJob(t, u)
+	v.flush()
+	prefs, err := u.backend.SyncPreferences()
+	if err != nil || !prefs.Active().UseAppProxy || u.popup != nil {
+		t.Fatalf("proxy setting was not saved: %v", err)
+	}
+	if !hasClass(button("修改").classes, "backup-icon") || !hasClass(button("更多").classes, "backup-icon") {
+		t.Fatal("the sync service row is missing the SshSail actions")
 	}
 	u.changeSettings(func(s *profile.Settings) { s.Language = "en" })
-	wait()
+	waitJob(t, u)
+	v.flush()
 	assertEnglishWidgets(t, v)
-	for _, c := range v.controls {
-		button := c.widget
-		if button.text == "立即备份" {
-			if button.enabled || button.tooltip != backupLimitHint {
-				t.Fatal("full backup list lacks a disabled add button and hint")
+}
+
+func TestSyncServiceFormMatchesProviderLayout(t *testing.T) {
+	keyring.MockInit()
+	u := testUI(t)
+	u.navigate("settings")
+	u.openBackups()
+	v, err := newView(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.dispose()
+	v.render()
+	u.editSyncTarget(cloudbackup.Target{})
+	v.flush()
+	v.tester.Step()
+	input := func(key, title string) *widget {
+		t.Helper()
+		w := v.inputs["sync."+key]
+		if w == nil || w.fieldTitle != title {
+			t.Fatalf("missing %q with title %q", key, title)
+		}
+		return w
+	}
+	button := func(text string) *widget {
+		t.Helper()
+		for _, c := range v.controls {
+			if c.widget.text == text && c.widget.visible {
+				return c.widget
 			}
-			return
+		}
+		t.Fatalf("missing button %q", text)
+		return nil
+	}
+	kind, panel, save := input("kind", "同步服务"), v.popupRoot, button("保存")
+	for _, pair := range [][2]string{{"endpoint", "服务器地址"}, {"user", "用户"}, {"secret", "密码"}, {"file", "文件"}, {"password", "备份密码"}} {
+		input(pair[0], pair[1])
+	}
+	button("保存").click()
+	waitJob(t, u)
+	v.flush()
+	if v.popupRoot != panel || u.err != "" {
+		t.Fatal("invalid service should show feedback inline")
+	}
+	kind.edit("S3")
+	v.tester.Step()
+	if v.popupRoot != panel || v.inputs["sync.kind"] != kind || button("保存") != save {
+		t.Fatal("changing service replaced the dialog or its footer")
+	}
+	region, bucket := input("region", "区域").pointer.Bounds(), input("bucket", "存储桶").pointer.Bounds()
+	user, secret := input("user", "访问密钥ID").pointer.Bounds(), input("secret", "访问密钥").parent.pointer.Bounds()
+	if region.Y != bucket.Y || region.X >= bucket.X || user.Y != secret.Y || user.X >= secret.X || !v.inputs["sync.pathStyle"].pointer.Checked() {
+		t.Fatal("S3 should use the paired rows and default to path-style addressing", region, bucket, user, secret)
+	}
+	input("endpoint", "端点").edit("https://storage.example.org")
+	input("bucket", "存储桶").edit("backups")
+	input("user", "访问密钥ID").edit("fixture-access-id")
+	input("secret", "访问密钥").edit("fixture-token")
+	input("password", "备份密码").edit("fixture-backup-password")
+	v.inputs["sync.proxy"].click()
+	save.click()
+	waitJob(t, u)
+	v.flush()
+	p := u.syncPrefs.Active()
+	if u.popup != nil || p.Kind != "S3" || p.VirtualHost || !p.UseAppProxy || p.Region != "us-east-1" || p.URL != "https://storage.example.org/backups/proxysail/backup.psbak" || p.KeyRef == "" || p.PassRef == "" {
+		t.Fatal("S3 form did not save the selected settings")
+	}
+	button("修改").click()
+	v.tester.Step()
+	kind = input("kind", "同步服务")
+	kind.edit("GitHub Gist")
+	input("url", "代码片段ID（可选）")
+	input("api", "API地址（可选）")
+	button("创建私密代码片段")
+	button("使用GitHub CLI登录").click()
+	if v.inputs["sync.secret"].parent.visible {
+		t.Fatal("CLI sign-in should hide the token input")
+	}
+	kind.edit("GitLab")
+	input("endpoint", "服务器地址（可选）")
+	input("file", "文件路径")
+	kind.edit(cloudbackup.OneDrive)
+	input("directory", "文件目录")
+	input("file", "文件名")
+	button("浏览器授权")
+	if v.inputs["sync.secret"] != nil {
+		t.Fatal("OneDrive should use a public OAuth client without a secret")
+	}
+	kind.edit("S3")
+	if input("endpoint", "端点").nativeText() != p.Endpoint || input("bucket", "存储桶").nativeText() != p.Bucket || !v.inputs["sync.proxy"].pointer.Checked() {
+		t.Fatal("switching back lost the saved service settings")
+	}
+	field := input("password", "备份密码")
+	if field.nativeText() != "" {
+		t.Fatal("saved password was loaded before an explicit reveal")
+	}
+	for _, c := range v.controls {
+		if c.widget.parent == field.parent && c.widget.text == "显示密码" {
+			c.widget.click()
+			break
 		}
 	}
-	t.Fatal("add backup button missing")
+	waitJob(t, u)
+	v.flush()
+	if field.nativeText() != "fixture-backup-password" {
+		t.Fatal("the password eye did not load the saved secret")
+	}
+	input("endpoint", "端点").edit("")
+	button("停止同步").click()
+	waitJob(t, u)
+	v.flush()
+	if u.syncPrefs.ActiveID != "" || len(u.syncPrefs.Targets) != 1 || u.syncPrefs.Targets[0] != p {
+		t.Fatal("stopping sync should retain the saved service")
+	}
 }

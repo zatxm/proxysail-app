@@ -2,18 +2,23 @@ package native
 
 import (
 	"fmt"
-	"github.com/goccy/go-json"
-	"github.com/zatxm/proxysail-app/internal/profile"
-	"github.com/zatxm/proxysail-app/internal/traffic"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/goccy/go-json"
+	"github.com/zatxm/proxysail-app/internal/desktop"
+	"github.com/zatxm/proxysail-app/internal/profile"
+	"github.com/zatxm/proxysail-app/internal/traffic"
 )
 
 func TestNativeWindowNetworkDataAndDNSQuery(t *testing.T) {
-	u := testUI(t)
+	root := t.TempDir()
+	logger, logs, closeLog := desktop.NewLogger(root)
+	t.Cleanup(func() { _ = closeLog() })
+	u := testUIWithLogger(t, root, logger, logs)
 	u.notify = requestIdle
 	v, err := newView(u)
 	if err != nil {
@@ -63,8 +68,16 @@ func TestNativeWindowNetworkDataAndDNSQuery(t *testing.T) {
 		b, _ := json.Marshal(traffic.Entry{Kind: "proxy", Time: time.Now().Format(time.RFC3339Nano), URL: fmt.Sprintf("request-%03d.invalid:443", i), Network: "TCP", Policy: "direct", Rule: "FINAL"})
 		data = append(data, append(b, '\n')...)
 	}
-	if err = os.WriteFile(filepath.Join(dir, "proxy-2026-10-27.jsonl"), data, 0600); err != nil {
+	proxyFile := filepath.Join(dir, "proxy-2026-10-27.jsonl")
+	if err = os.WriteFile(proxyFile, data, 0600); err != nil {
 		t.Fatal(err)
+	}
+	dns, _ := json.Marshal(traffic.Entry{Kind: "dns", Domain: "retained.invalid"})
+	if err = os.WriteFile(filepath.Join(dir, "dns-2026-10-27.jsonl"), append(dns, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for i := range traffic.PageSize + 2 {
+		logger.Info(fmt.Sprintf("app-fixture-%02d", i))
 	}
 	find("查看日志").click()
 	waitJob(t, u)
@@ -73,10 +86,16 @@ func TestNativeWindowNetworkDataAndDNSQuery(t *testing.T) {
 		t.Fatal("network log first page")
 	}
 	body, list := v.body, v.logContainer
+	pager := v.logPager.pointer.Bounds()
+	v.editorScroll.scrollPosition(250)
+	pump()
+	if v.editorScroll.scrollPosition(-1) <= 0 || v.logPager.pointer.Bounds() != pager {
+		t.Fatal("long logs must scroll independently of pagination")
+	}
 	clickPage("Next page")
 	waitJob(t, u)
 	pump()
-	if v.body != body || v.logContainer != list || u.networkPolling.Load() || u.networkPage.Number != 1 {
+	if v.body != body || v.logContainer != list || u.networkPolling.Load() || u.networkPage.Number != 1 || v.editorScroll.scrollPosition(-1) != 0 {
 		t.Fatal("log pagination rebuilt page")
 	}
 	clickPage("Last page")
@@ -86,7 +105,8 @@ func TestNativeWindowNetworkDataAndDNSQuery(t *testing.T) {
 		t.Fatal("oldest log inaccessible")
 	}
 	refresh, viewport := find("刷新"), v.editorScroll
-	if err = os.WriteFile(filepath.Join(dir, "proxy-2026-10-27.jsonl"), append(data, data[:strings.IndexByte(string(data), '\n')+1]...), 0600); err != nil {
+	first := data[:strings.IndexByte(string(data), '\n')+1]
+	if err = os.WriteFile(proxyFile, append(data, first...), 0600); err != nil {
 		t.Fatal(err)
 	}
 	refresh.click()
@@ -106,19 +126,63 @@ func TestNativeWindowNetworkDataAndDNSQuery(t *testing.T) {
 	}
 	u.closePopup()
 	pump()
-	u.back()
-	pump()
-	find("清空日志").click()
-	pump()
-	find("确认").click()
+	clearSelected := func(kind, prompt string) {
+		t.Helper()
+		find("清空日志").click()
+		pump()
+		if u.confirm == nil || u.confirm.id != kind || u.confirm.prompt != prompt {
+			t.Fatal("confirmation must identify the selected log kind", kind)
+		}
+		find("确认").click()
+		waitJob(t, u)
+		pump()
+		if u.popup != nil || u.notice != "" || v.logPager.visible || u.networkQuery.Load().(logQuery) != (logQuery{Kind: kind}) {
+			t.Fatal("clearing a log must keep its tab open and return to the first page", kind)
+		}
+	}
+	checkCount := func(kind string, count int) {
+		t.Helper()
+		page, err := u.backend.NetworkLogs(kind, 0)
+		if err != nil || page.Total != count {
+			t.Fatal("unexpected log count", kind, page.Total, err)
+		}
+	}
+	clearSelected("proxy", "清空代理日志？")
+	checkCount("proxy", 0)
+	checkCount("dns", 1)
+	if err := os.WriteFile(proxyFile, first, 0600); err != nil {
+		t.Fatal(err)
+	}
+	find("DNS日志").click()
 	waitJob(t, u)
 	pump()
-	if u.popup != nil || u.notice != "" {
-		t.Fatal("delete success produced feedback")
+	if card, view := v.logContainer.pointer.Bounds(), v.editorScroll.pointer.Bounds(); u.networkPage.Total != 1 || card.H <= 0 || card.H >= view.H/2 || v.logPager.visible {
+		t.Fatal("one DNS record should fit without pagination", card, view)
 	}
-	page, err := u.backend.NetworkLogs("proxy", 0)
-	if err != nil || page.Total != 0 {
-		t.Fatal("clear logs", err)
+	clearSelected("dns", "清空DNS日志？")
+	checkCount("dns", 0)
+	checkCount("proxy", 1)
+	find("应用日志").click()
+	pump()
+	if !v.logPager.visible {
+		t.Fatal("app history was cleared along with network logs or is missing pagination")
+	}
+	clickPage("Last page")
+	pump()
+	if q := u.networkQuery.Load().(logQuery); q.Kind != "app" || q.Page == 0 {
+		t.Fatal("app log pagination did not change pages", q)
+	}
+	var oldest bool
+	for _, w := range v.widgets {
+		oldest = oldest || w.text == "app-fixture-00"
+	}
+	if !oldest {
+		t.Fatal("the oldest app fixture is unreachable")
+	}
+	clearSelected("app", "清空应用日志？")
+	checkCount("proxy", 1)
+	if len(logs.List()) != 0 {
+		t.Fatal("clearing app logs left records")
 	}
 	u.navigate("settings")
 	pump()

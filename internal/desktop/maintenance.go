@@ -20,11 +20,11 @@ func (a *App) httpTestNodeContext(ctx context.Context, node profile.Node, s prof
 	}
 	return a.engine.ProbeHTTP(ctx, node, s)
 }
-func (a *App) ClearLogs() error {
-	if err := a.logs.Clear(); err != nil {
-		return err
+func (a *App) ClearLogs(kind string) error {
+	if kind == "app" {
+		return a.logs.Clear()
 	}
-	return a.networkLogs.Clear()
+	return a.networkLogs.Clear(kind)
 }
 func (a *App) pruneLogs() {
 	days := a.config.Settings.LogRetention

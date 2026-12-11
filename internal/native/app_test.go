@@ -13,7 +13,12 @@ import (
 
 func testUI(t *testing.T) *UI {
 	t.Helper()
-	backend, err := desktop.New(t.TempDir(), "", zap.NewNop(), &desktop.Logs{})
+	return testUIWithLogger(t, t.TempDir(), zap.NewNop(), &desktop.Logs{})
+}
+
+func testUIWithLogger(t *testing.T, dir string, logger *zap.Logger, logs *desktop.Logs) *UI {
+	t.Helper()
+	backend, err := desktop.New(dir, "", logger, logs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,11 +37,11 @@ func testUI(t *testing.T) *UI {
 func waitJob(t *testing.T, u *UI) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
-	for (u.busy || u.testing || u.logPending || u.backingUp) && time.Now().Before(deadline) {
+	for (u.busy || u.testing || u.logPending) && time.Now().Before(deadline) {
 		u.drain()
 		time.Sleep(time.Millisecond)
 	}
-	if u.busy || u.testing || u.logPending || u.backingUp {
+	if u.busy || u.testing || u.logPending {
 		t.Fatal("UI job did not finish")
 	}
 }

@@ -11,9 +11,9 @@ import (
 	"testing"
 
 	"github.com/zatxm/fego/v26"
+	"github.com/zatxm/fego/v26/ui"
 	"time"
 
-	"github.com/zatxm/proxysail-app/internal/desktop"
 	"github.com/zatxm/proxysail-app/internal/profile"
 	"github.com/zatxm/proxysail-app/internal/traffic"
 )
@@ -51,8 +51,38 @@ func TestLogTabSelectionAndEmptyPadding(t *testing.T) {
 		if active != 1 || !empty {
 			t.Fatal(kind, active, empty)
 		}
+		card, viewport := v.logContainer.pointer.Bounds(), v.editorScroll.pointer.Bounds()
+		if card.Y != viewport.Y || card.H <= 0 || card.H >= viewport.H/2 || v.logPager.visible {
+			t.Fatal("empty logs need a compact top-aligned card without pagination", kind, card, viewport)
+		}
 	}
 }
+
+func TestPhoneLogToolbarFits(t *testing.T) {
+	u := testUI(t)
+	v := &nativeView{ui: u, widgets: map[int]*widget{}, nav: map[string]*widget{}, mobile: true, compact: true}
+	u.view = v
+	v.buildRoot()
+	v.tester = ui.NewDocumentTester(v.doc, 320, 680)
+	defer v.dispose()
+	u.page, u.detail = "data", "network-logs"
+	v.render()
+	for _, language := range []string{"zh", "en"} {
+		u.state.Config.Settings.Language = language
+		v.refresh()
+		v.tester.Step()
+		body := v.body.pointer.Bounds()
+		for _, w := range v.widgets {
+			if hasClass(w.classes, "backup-tab") || w.text == "刷新" || w.text == "清空日志" {
+				r := w.pointer.Bounds()
+				if r.W == 0 || r.X < body.X || r.X+r.W > body.X+body.W+1 {
+					t.Fatalf("log control %q overflows the %s mobile toolbar: %v in %v", w.text, language, r, body)
+				}
+			}
+		}
+	}
+}
+
 func TestRulesFrameFitsRows(t *testing.T) {
 	u := testUI(t)
 	v, e := newView(u)
@@ -212,7 +242,7 @@ func TestHomeSearchRespondsToIconAndExportNoticeWraps(t *testing.T) {
 	t.Fatal("missing export notice")
 }
 
-func TestConnectionTimerDisplayAndBackupLimit(t *testing.T) {
+func TestConnectionTimerDisplay(t *testing.T) {
 	u := testUI(t)
 	v, err := newView(u)
 	if err != nil {
@@ -233,19 +263,6 @@ func TestConnectionTimerDisplayAndBackupLimit(t *testing.T) {
 		t.Fatal("timer did not reset", v.uptime.text)
 	}
 
-	u.navigate("settings")
-	u.openBackups()
-	u.state.Backups = make([]desktop.BackupInfo, desktop.MaxBackups)
-	v.render()
-	for _, c := range v.controls {
-		if c.widget.text == "立即备份" {
-			if c.widget.enabled || c.widget.tooltip != backupLimitHint {
-				t.Fatal("backup limit did not disable the button or show the hint")
-			}
-			return
-		}
-	}
-	t.Fatal("new backup button missing")
 }
 
 func TestRoutingSelectionFollowsRoundedFrame(t *testing.T) {

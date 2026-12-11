@@ -13,6 +13,7 @@ import (
 func TestThemeSelectorUsesSunAndCrescent(t *testing.T) {
 	u := testUI(t)
 	u.navigate("settings")
+	u.openDetail("general")
 	v, err := newView(u)
 	if err != nil {
 		t.Fatal(err)

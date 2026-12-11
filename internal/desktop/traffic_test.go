@@ -90,12 +90,19 @@ func TestIndependentTrafficSettingsAndClear(t *testing.T) {
 	if err != nil || loaded.Settings.ProxyLog || !loaded.Settings.DNSLog {
 		t.Fatal("logging settings not persisted", err)
 	}
-	if err = a.ClearLogs(); err != nil {
+	if err = a.ClearLogs("proxy"); err != nil {
 		t.Fatal(err)
 	}
 	p, _ = a.NetworkLogs("proxy", 0)
 	d, _ = a.NetworkLogs("dns", 0)
-	if p.Total != 0 || d.Total != 0 {
-		t.Fatal("clear left logs")
+	if p.Total != 0 || d.Total == 0 {
+		t.Fatal("clearing proxy logs did not preserve DNS history")
+	}
+	if err = a.ClearLogs("dns"); err != nil {
+		t.Fatal(err)
+	}
+	d, _ = a.NetworkLogs("dns", 0)
+	if d.Total != 0 {
+		t.Fatal("clearing DNS logs left records")
 	}
 }

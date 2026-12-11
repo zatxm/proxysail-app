@@ -278,19 +278,24 @@ func (s *Store) Page(kind string, number int) (Page, error) {
 	}
 	return p, nil
 }
-func (s *Store) Clear() error { return s.prune(0, true) }
+func (s *Store) Clear(kind string) error {
+	if kind != "proxy" && kind != "dns" {
+		return fmt.Errorf("invalid log kind")
+	}
+	return s.prune(0, kind)
+}
 func (s *Store) Prune(days int) error {
 	if days == 0 {
 		return nil
 	}
-	return s.prune(days, false)
+	return s.prune(days, "")
 }
-func (s *Store) prune(days int, all bool) error {
+func (s *Store) prune(days int, only string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// Removed files must not keep receiving records through open handles.
-	s.closeFile(0)
-	s.closeFile(1)
+	if only != "" {
+		s.closeFile(kindIndex(only))
+	}
 	names, err := os.ReadDir(s.dir)
 	if os.IsNotExist(err) {
 		return nil
@@ -308,16 +313,19 @@ func (s *Store) prune(days int, all bool) error {
 		if !ok || kind != "proxy" && kind != "dns" {
 			continue
 		}
-		if !all && date >= cutoff {
+		if only == "" && date >= cutoff || only != "" && kind != only {
 			continue
 		}
 		path := filepath.Join(s.dir, name)
-		if err := os.Remove(path); err != nil {
+		k := kindIndex(kind)
+		if f := s.files[k]; f != nil && f.Name() == path {
+			s.closeFile(k)
+		}
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return err
 		}
 		delete(s.indexes, path)
+		s.revision[k].Add(1)
 	}
-	s.revision[0].Add(1)
-	s.revision[1].Add(1)
 	return nil
 }

@@ -30,9 +30,16 @@ type Logs struct {
 // Write receives each encoded JSON entry. The in-memory copy keeps the fields
 // (errors, counts) after the message so the UI shows the whole event.
 func (l *Logs) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	written := len(b)
+	var err error
+	if l.buffer != nil {
+		written, err = l.buffer.Write(b)
+	}
 	var item map[string]any
 	if json.Unmarshal(b, &item) != nil {
-		return len(b), nil
+		return written, err
 	}
 	entry := LogEntry{}
 	entry.Time, _ = item["ts"].(string)
@@ -50,14 +57,19 @@ func (l *Logs) Write(b []byte) (int, error) {
 	for _, key := range keys {
 		entry.Message += " " + key + "=" + fmt.Sprint(item[key])
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
 	if len(l.entries) >= 200 {
 		copy(l.entries, l.entries[1:])
 		l.entries = l.entries[:199]
 	}
 	l.entries = append(l.entries, entry)
-	return len(b), nil
+	return written, err
+}
+
+func (l *Logs) Sync() error {
+	if l.buffer == nil {
+		return nil
+	}
+	return l.buffer.Sync()
 }
 
 func (l *Logs) List() []LogEntry {
@@ -74,29 +86,36 @@ func NewLogger(dir string) (*zap.Logger, *Logs, func() error) {
 	logs.file, logs.buffer = file, buffered
 	config := zap.NewProductionEncoderConfig()
 	config.EncodeTime = zapcore.ISO8601TimeEncoder
-	logger := zap.New(zapcore.NewCore(zapcore.NewJSONEncoder(config), zapcore.NewMultiWriteSyncer(buffered, zapcore.AddSync(logs)), zap.InfoLevel))
+	logger := zap.New(zapcore.NewCore(zapcore.NewJSONEncoder(config), logs, zap.InfoLevel))
 	return logger, logs, func() error { _ = buffered.Stop(); return file.Close() }
 }
 
 func (l *Logs) Clear() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.file != nil {
-		if l.buffer != nil {
-			// Write pending entries before rotating them away.
-			_ = l.buffer.Sync()
-		}
-		if err := l.file.Rotate(); err != nil {
-			return err
-		}
-		dir := filepath.Dir(l.file.Filename)
-		entries, _ := os.ReadDir(dir)
-		for _, entry := range entries {
-			if !entry.IsDir() && strings.HasPrefix(entry.Name(), "app-") {
-				_ = os.Remove(filepath.Join(dir, entry.Name()))
+	if l.file == nil {
+		l.entries = nil
+		return nil
+	}
+	if err := l.Sync(); err != nil {
+		return err
+	}
+	if err := l.file.Rotate(); err != nil {
+		return err
+	}
+	l.entries = nil
+	dir := filepath.Dir(l.file.Filename)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() && strings.HasPrefix(name, "app-") && strings.HasSuffix(name, ".log") {
+			if err := os.Remove(filepath.Join(dir, name)); err != nil && !os.IsNotExist(err) {
+				return err
 			}
 		}
 	}
-	l.entries = nil
 	return nil
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/zatxm/proxysail-app/internal/appmeta"
 	"github.com/zatxm/proxysail-app/internal/desktop"
 	"github.com/zatxm/proxysail-app/internal/i18n"
+	"github.com/zatxm/proxysail-app/internal/profile"
 	"github.com/zatxm/proxysail-app/internal/resident"
 	icons "github.com/zatxm/proxysail-app/packaging"
 	"go.uber.org/zap"
@@ -64,6 +65,7 @@ type control struct {
 }
 
 type nativeView struct {
+	lastWindow                                          windowState
 	tray                                                *fego.Tray
 	logger                                              *zap.Logger
 	theme                                               string
@@ -104,8 +106,8 @@ type nativeView struct {
 	delayLabels                                         map[string]*widget
 	logContainer, logPager                              *widget
 	logSignature                                        string
-	backupList, backupCreate                            *widget
-	backupRows                                          []desktop.BackupInfo
+	renderedLogPage                                     logQuery
+	syncControl                                         *widget
 	// Fego wraps plain labels in dialogs itself; reflowing labels there would
 	// be measured before the dialog fits its width.
 	buildingPopup bool
@@ -190,8 +192,12 @@ func Run(backend *desktop.App, logger *zap.Logger) error {
 		v.dispose()
 	}()
 	var openErr error
+	restoreBackend := selectDisplayBackend(u.state.Config.Settings.Display)
+	defer restoreBackend()
 	fegoApp.WhenReady(func() {
-		opts := fego.WindowOptions{Title: title, Width: 1160, Height: 800, Content: display{v}}
+		initial := initialWindow(u.state.DataDir, u.state.Config.Settings)
+		v.lastWindow = initial
+		opts := fego.WindowOptions{Title: title, Width: initial.Width, Height: initial.Height, Content: display{v}}
 		if !mobile {
 			opts.MinWidth, opts.MinHeight = minWindowWidth, minWindowHeight
 		}
@@ -217,11 +223,26 @@ func Run(backend *desktop.App, logger *zap.Logger) error {
 			}
 			v.tray = tray
 		}
-		v.window.OnReady(func() { releaseMemory() })
+		v.window.OnReady(func() {
+			if !mobile {
+				v.window.SetMaximized(initial.Maximized)
+				if !initial.Maximized && runtime.GOOS == "linux" {
+					v.window.SetSize(initial.Width, initial.Height)
+				}
+			}
+			u.checkAppUpdate(true)
+			releaseMemory()
+		})
 		go u.poll()
+		go u.runAppUpdates()
+		go u.runCloudSync()
 		go u.backend.RunRuleUpdates(u.done)
 	})
 	err = fegoApp.Run()
+	v.saveWindowState()
+	if err == nil && u.restartApp {
+		return ErrAppRestart
+	}
 	if openErr != nil {
 		return openErr
 	}
@@ -325,6 +346,8 @@ func (v *nativeView) create(kind string, p props) *widget {
 	v.next++
 	w := &widget{view: v, id: v.next, kind: kind, text: p.text, classes: p.classes, placeholder: p.placeholder, value: p.value, visible: true, enabled: !p.disabled, expand: p.expand, readonly: p.readOnly}
 	switch kind {
+	case "backup-card":
+		w.pointer = ui.Card().Radius(12).Padding(0).Gap(0).FillWidth()
 	case "box", "qr":
 		if p.horizontal {
 			w.pointer = ui.Row().AlignItems(ui.Center)
@@ -371,10 +394,25 @@ func (v *nativeView) create(kind string, p props) *widget {
 		w.pointer = ui.Separator()
 	case "icon":
 		w.icon = p.text
-		w.pointer = w.lineIcon(20)
+		if hasClass(p.classes, "backup-glyph") {
+			w.pointer = backupGlyph(w.icon)
+		} else {
+			w.pointer = w.lineIcon(20)
+		}
 	case "button":
 		if strings.Contains(p.classes, "switch") {
 			w.pointer = ui.Switch("", false).OnToggle(func(bool) { w.activate() })
+		} else if hasClass(p.classes, "backup-icon") {
+			w.pointer = ui.Box(backupGlyph(buttonIcon(p.classes))).Size(34, 34).Center().Radius(7).OnClick(w.activate)
+		} else if hasClass(p.classes, "backup-back") {
+			w.buttonCaption = ui.Text(w.displayText())
+			w.pointer = ui.Row(backupGlyph("back"), w.buttonCaption).OnClick(w.activate)
+		} else if hasClass(p.classes, "backup-dialog-action") {
+			if hasClass(p.classes, "primary") {
+				w.pointer = ui.PrimaryButton(w.displayText(), w.activate)
+			} else {
+				w.pointer = ui.Button(w.displayText(), w.activate)
+			}
 		} else if lineButton(p.classes) {
 			w.activityIcon = w.lineIcon(18)
 			w.pointer = ui.Row(w.activityIcon).Gap(7).Clip().OnClick(w.activate)
@@ -662,6 +700,10 @@ func (w *widget) setLoading(b bool) {
 		return
 	}
 	w.loading = b
+	if hasClass(w.classes, "backup-icon") || hasClass(w.classes, "backup-dialog-action") {
+		w.pointer.Busy(b)
+		return
+	}
 	w.localize()
 	if w.activityIcon != nil {
 		if w.kind == "box" {
@@ -715,7 +757,7 @@ func copyClipboard(s string) {
 }
 
 // Minimum desktop client area, in logical pixels.
-const minWindowWidth, minWindowHeight = 960, 594
+const minWindowWidth, minWindowHeight = profile.MinWindowWidth, profile.MinWindowHeight
 
 type display struct{ v *nativeView }
 type eventView struct {
@@ -724,6 +766,9 @@ type eventView struct {
 }
 
 func (d display) Mount(h fego.Host) fego.View {
+	if window, ok := h.(*fego.Window); ok && !d.v.mobile {
+		h = scaledWindow{window, d.v}
+	}
 	view := d.v.doc.Mount(h)
 	d.v.events = view
 	return eventView{view, d.v}
@@ -742,7 +787,8 @@ func (d eventView) Event(e fego.Event) {
 	}
 	if e.Kind == fego.Resize && e.Width > 0 && e.Height > 0 {
 		v := d.v
-		scale := max(1, e.Scale)
+		v.captureWindowState()
+		scale := max(0.1, v.ui.state.Config.Settings.WindowPreset.FitScale(e.Width, e.Height, e.Scale))
 		compact := float32(e.Width)/scale < 940
 		changed := compact != v.compact
 		v.compact = compact
@@ -759,6 +805,11 @@ func (d eventView) Event(e fego.Event) {
 	d.View.Event(e)
 	d.v.pruneMobileNodeRows()
 }
+
+func (d eventView) Close() {
+	d.v.captureWindowState()
+	d.View.Close()
+}
 func (v *nativeView) send(e fego.Event) {
 	if v.tester != nil {
 		v.tester.Send(e)
@@ -772,7 +823,7 @@ func (w *widget) focus() {
 	if w.view.tester != nil {
 		scale = w.view.tester.Scale
 	} else if w.view.window != nil {
-		_, _, scale = w.view.window.Size()
+		_, _, scale = (scaledWindow{w.view.window, w.view}).Size()
 	}
 	x, y := (r.X+2)*scale, (r.Y+r.H/2)*scale
 	w.view.send(fego.Event{Kind: fego.PointerDown, X: x, Y: y, Button: 1})

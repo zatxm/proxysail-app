@@ -62,16 +62,31 @@ func TestPagedLogsPersistenceAndSwitches(t *testing.T) {
 	if _, err = os.Stat(stale); !os.IsNotExist(err) {
 		t.Fatal("retention did not prune")
 	}
-	if err = s.Clear(); err != nil {
+	dns, _ = s.Page("dns", 0)
+	if err = s.Clear("proxy"); err != nil {
+		t.Fatal(err)
+	}
+	p, _ = s.Page("proxy", 0)
+	kept, _ := s.Page("dns", 0)
+	if p.Total != 0 || kept.Total != dns.Total || kept.Revision != dns.Revision {
+		t.Fatal("clearing proxy logs affected the DNS history", p.Total, kept.Total)
+	}
+	if err = s.Record(Entry{Kind: "proxy", URL: "after-clear"}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Clear("dns"); err != nil {
 		t.Fatal(err)
 	}
 	p, _ = s.Page("proxy", 0)
 	dns, _ = s.Page("dns", 0)
-	if p.Total != 0 || dns.Total != 0 {
-		t.Fatal("clear left indexed logs")
+	if dns.Total != 0 || p.Total != 1 || p.Entries[0].URL != "after-clear" {
+		t.Fatal("clearing DNS logs affected new proxy records", p.Total, dns.Total)
 	}
 	if _, err = s.Page("../app", 0); err == nil {
 		t.Fatal("invalid log kind accepted")
+	}
+	if err = s.Clear(""); err == nil {
+		t.Fatal("clear accepted an unspecified log kind")
 	}
 }
 func mustFiles(t *testing.T, dir string) []string {

@@ -7,18 +7,21 @@ import (
 	qrcode "github.com/skip2/go-qrcode"
 	"github.com/zatxm/fego/v26/ui"
 	"github.com/zatxm/proxysail-app/internal/appmeta"
+	"github.com/zatxm/proxysail-app/internal/desktop"
 	"github.com/zatxm/proxysail-app/internal/routing"
 	"github.com/zatxm/proxysail-app/internal/traffic"
+	"strconv"
 )
 
 type popup struct {
-	networkLog                         *traffic.Entry
-	routingRule                        routing.Rule
-	kind, title, link, bitmap, qrError string
-	deletion                           *deletion
-	previous                           *popup
-	checkingUpdate                     bool
-	releaseTag                         string
+	networkLog                             *traffic.Entry
+	routingRule                            routing.Rule
+	kind, title, link, bitmap, qrError     string
+	deletion                               *deletion
+	previous                               *popup
+	releaseTag                             string
+	release                                desktop.AppRelease
+	backupAction, backupTarget, backupPath string
 }
 
 func (u *UI) share(kind, id, name string) {
@@ -51,6 +54,9 @@ func (u *UI) closePopup() {
 			u.confirm = nil
 		}
 		if u.popup != nil {
+			if u.popup.kind == "sync-target" || u.popup.kind == "backup-password" {
+				u.clearBackupSecrets()
+			}
 			u.popup = u.popup.previous
 		}
 		u.err = ""
@@ -110,7 +116,6 @@ func (v *nativeView) syncPopup() {
 		u.popup = nil
 	}
 	if v.popupShown != u.popup {
-		v.updateCheck = nil
 		if v.popupRoot != nil {
 			old := v.popupRoot
 			for id, w := range v.widgets {
@@ -144,6 +149,10 @@ func (v *nativeView) syncPopup() {
 			p := u.popup
 			v.buildingPopup = true
 			defer func() { v.buildingPopup = false }()
+			if p.kind == "sync-target" || p.kind == "backup-password" {
+				v.showBackupDialog(p)
+				return
+			}
 			title := "分享"
 			if p.kind != "share" {
 				title = p.title
@@ -184,10 +193,24 @@ func (v *nativeView) syncPopup() {
 				v.pack(box, v.popupError)
 			} else if p.kind == "app-update" {
 				width, height = 460, 0
-				v.pack(box, v.dataLabel(p.releaseTag, "node-name"),
-					v.box("", true, 10, false, v.spacer(),
-						v.button("稍后", "secondary", false, false, u.closePopup),
-						v.button("更新", "primary icon-external", false, false, func() { u.openExternal(p.link) })))
+				v.pack(box, v.dataLabel(p.releaseTag, "node-name"))
+				if p.release.Asset.Name != "" {
+					v.pack(box, v.label("确定后下载并安装更新，完成后自动重启。当前连接将断开。", "help wrap"))
+				}
+				v.pack(box, v.box("", true, 10, false, v.spacer(),
+					v.button("稍后", "secondary", false, false, u.closePopup),
+					v.button("更新", "primary icon-external", false, false, func() { u.installAppRelease(p.release) })))
+			} else if p.kind == "update-progress" {
+				width, height = 440, 0
+				status := v.label("正在下载并校验安装包", "node-name")
+				percent := v.dataLabel("0%", "help")
+				percent.update = func() {
+					percent.setText(strconv.Itoa(u.updatePercent) + "%")
+					if u.updatePercent == 100 {
+						status.setText("正在安装更新")
+					}
+				}
+				v.pack(box, status, percent)
 			} else if p.kind == "about" {
 				width, height = 480, 0
 				keyWidth := float32(110)
@@ -200,8 +223,7 @@ func (v *nativeView) syncPopup() {
 					v.pack(box, v.box("", true, 10, false, append([]*widget{key}, values...)...))
 				}
 				row("名称", v.dataLabel(appmeta.Name, "node-name wrap"))
-				v.updateCheck = v.button("检查更新", "link icon-only compact-icon icon-refresh", false, false, func() { u.checkForUpdate(p) })
-				row("版本号", v.dataLabel(appmeta.Version, "node-name inline-text"), v.updateCheck, v.spacer())
+				row("版本号", v.dataLabel(appmeta.Version, "node-name inline-text"), v.spacer())
 				row("Golang版本", v.dataLabel(runtime.Version(), "node-name wrap"))
 				row(toolkitName+"版本", v.dataLabel(toolkitVersion(), "node-name wrap"))
 				if showAboutMemory {
@@ -211,6 +233,9 @@ func (v *nativeView) syncPopup() {
 					memory.setTooltip(memoryTooltip)
 					row("内存", memory)
 				}
+			} else if p.kind == "window-presets" {
+				width, height = 460, 0
+				v.windowPresetFields(box)
 			} else if p.kind == "routing-group" {
 				width, height = 560, 0
 				v.routingGroupFields(box)

@@ -41,7 +41,12 @@ func (v *nativeView) configNameField(placeholder string, readOnly bool) *widget 
 }
 
 func (v *nativeView) configContentField(readOnly bool) *widget {
-	content := v.input("fileContent", "", true, false, readOnly)
+	if readOnly {
+		content := v.create("entry", props{value: v.ui.field("fileContent").Text(), readOnly: true, classes: "wrap"})
+		v.inputs["fileContent"] = content
+		return v.formRow("配置内容", content)
+	}
+	content := v.input("fileContent", "", true, false, false)
 	content.pointer.FillHeight()
 	row := v.formRow("配置内容", content)
 	row.setExpand(true)

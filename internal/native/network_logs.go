@@ -2,10 +2,11 @@ package native
 
 import (
 	"fmt"
-	"github.com/zatxm/proxysail-app/internal/traffic"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/zatxm/proxysail-app/internal/traffic"
 )
 
 type logQuery struct {
@@ -22,16 +23,17 @@ func (u *UI) fetchNetworkLogs(kind string, page int) {
 	u.logRequest++
 	request := u.logRequest
 	u.networkPolling.Store(false)
+	u.networkQuery.Store(logQuery{kind, page})
+	if u.networkPage.Kind != kind {
+		u.networkPage = traffic.Page{Kind: kind}
+	}
 	if kind == "app" {
 		u.logControl = 0
 		u.logPending = false
-		u.networkQuery.Store(logQuery{kind, 0})
 		u.appLogPolling.Store(true)
-		u.networkPage = traffic.Page{Kind: kind}
 		u.notify()
 		return
 	}
-	u.networkQuery.Store(logQuery{kind, page})
 	u.appLogPolling.Store(false)
 	u.logControl = u.actionID
 	u.logPending = true
@@ -62,7 +64,9 @@ func (u *UI) fetchNetworkLogs(kind string, page int) {
 	}()
 }
 func (u *UI) confirmClearLogs() {
-	u.confirm = &deletion{kind: "logs", name: "清空日志"}
+	kind := u.networkQuery.Load().(logQuery).Kind
+	prompt := map[string]string{"proxy": "清空代理日志？", "dns": "清空DNS日志？", "app": "清空应用日志？"}[kind]
+	u.confirm = &deletion{kind: "logs", id: kind, prompt: prompt}
 	u.notify()
 }
 func (v *nativeView) networkLogPage() {
@@ -82,9 +86,17 @@ func (v *nativeView) networkLogPage() {
 		q := u.networkQuery.Load().(logQuery)
 		u.fetchNetworkLogs(q.Kind, q.Page)
 	})
-	v.pack(v.body, v.box("", true, 10, false, tab("proxy", "代理日志"), tab("dns", "DNS日志"), tab("app", "应用日志"), v.spacer(), refresh, v.button("清空日志", "link icon-only icon-delete", false, false, u.confirmClearLogs)))
-	v.logContainer = v.box("", false, 0, false)
-	v.listViewport(v.logContainer)
+	tabs := v.box("", true, 10, false, tab("proxy", "代理日志"), tab("dns", "DNS日志"), tab("app", "应用日志"))
+	clearLogs := v.button("清空日志", "link icon-only icon-delete", false, false, u.confirmClearLogs)
+	if v.mobile {
+		actions := v.box("", true, 8, false, v.spacer(), refresh, clearLogs)
+		v.pack(v.body, v.box("", false, 6, false, tabs, actions))
+	} else {
+		v.pack(tabs, v.spacer(), refresh, clearLogs)
+		v.pack(v.body, tabs)
+	}
+	v.logContainer = v.box("panel group list-frame", false, 0, false)
+	v.fitListViewport(v.logContainer)
 	v.logPager = v.box("", false, 0, false)
 	v.pack(v.body, v.logPager)
 	v.refreshNetworkLogs()
@@ -152,12 +164,10 @@ func (v *nativeView) refreshNetworkLogs() {
 	}
 	p := u.networkPage
 	signature := fmt.Sprintf("%s:%d:%d:%d", p.Kind, p.Number, p.Revision, p.Total)
-	if signature == v.logSignature {
+	q := logQuery{p.Kind, p.Number}
+	if !v.replaceLogRows(q, signature) {
 		return
 	}
-	v.logSignature = signature
-	v.clear(v.logContainer)
-	v.clear(v.logPager)
 	for i, e := range p.Entries {
 		e := e
 		if i > 0 {
@@ -174,44 +184,62 @@ func (v *nativeView) refreshNetworkLogs() {
 		row := v.box("node-row", true, 10, false, v.box("", false, 6, true, lines...), v.button("日志详情", "link icon-only icon-info", false, false, func() { u.popup = &popup{kind: "network-log", title: "日志详情", networkLog: &e}; u.notify() }))
 		v.pack(v.logContainer, row)
 	}
-	if len(p.Entries) == 0 {
-		v.pack(v.logContainer, v.box("empty", false, 0, false, v.label("暂无日志", "help")))
-	}
-	v.logPager.setVisible(p.Total > traffic.PageSize)
-	if p.Total <= traffic.PageSize {
-		return
-	}
-	pages := (p.Total + traffic.PageSize - 1) / traffic.PageSize
-	v.pack(v.logPager, v.pageBar(p.Number, pages, p.Total, func(next int) {
-		u.fetchNetworkLogs(p.Kind, next)
-	}))
+	v.finishLogRows(q, len(p.Entries), p.Total)
 }
 
 // refreshAppLogs lists the app's own events, newest first.
 func (v *nativeView) refreshAppLogs() {
-	logs := v.ui.backend.GetLogs()
-	signature := "app:" + strconv.Itoa(len(logs))
+	u := v.ui
+	logs := u.backend.GetLogs()
+	q := u.networkQuery.Load().(logQuery)
+	if last := max(0, (len(logs)-1)/traffic.PageSize); q.Page > last {
+		q.Page = last
+		u.networkQuery.Store(q)
+	}
+	signature := fmt.Sprintf("app:%d:%d", q.Page, len(logs))
 	if n := len(logs); n > 0 {
 		signature += ":" + logs[n-1].Time + logs[n-1].Message
 	}
-	if signature == v.logSignature {
+	if !v.replaceLogRows(q, signature) {
 		return
 	}
-	v.logSignature = signature
-	v.clear(v.logContainer)
-	v.clear(v.logPager)
-	v.logPager.setVisible(false)
-	for i := len(logs) - 1; i >= 0; i-- {
+	end := len(logs) - q.Page*traffic.PageSize
+	start := max(0, end-traffic.PageSize)
+	for i := end - 1; i >= start; i-- {
 		e := logs[i]
-		if i < len(logs)-1 {
+		if i < end-1 {
 			v.pack(v.logContainer, v.create("separator", props{}))
 		}
 		level := v.dataLabel(strings.ToUpper(e.Level), "log-level level-"+e.Level)
 		head := v.box("", true, 10, false, level, v.dataLabel(logTime(e.Time), "help inline-text"))
 		v.pack(v.logContainer, v.box("node-row", false, 6, false, head, v.dataLabel(e.Message, "log-message wrap")))
 	}
-	if len(logs) == 0 {
+	v.finishLogRows(q, end-start, len(logs))
+}
+
+func (v *nativeView) replaceLogRows(q logQuery, signature string) bool {
+	if signature == v.logSignature {
+		return false
+	}
+	if v.renderedLogPage != q {
+		v.editorScroll.scrollPosition(0)
+	}
+	v.renderedLogPage, v.logSignature = q, signature
+	v.clear(v.logContainer)
+	v.clear(v.logPager)
+	return true
+}
+
+func (v *nativeView) finishLogRows(q logQuery, count, total int) {
+	if count == 0 {
 		v.pack(v.logContainer, v.box("empty", false, 0, false, v.label("暂无日志", "help")))
+	}
+	v.logPager.setVisible(total > traffic.PageSize)
+	if v.logPager.visible {
+		pages := (total + traffic.PageSize - 1) / traffic.PageSize
+		v.pack(v.logPager, v.pageBar(q.Page, pages, total, func(next int) {
+			v.ui.fetchNetworkLogs(q.Kind, next)
+		}))
 	}
 }
 

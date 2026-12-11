@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/zatxm/fego/v26/ui"
-	"github.com/zatxm/proxysail-app/internal/desktop"
 	"github.com/zatxm/proxysail-app/internal/profile"
 )
 
@@ -205,7 +204,7 @@ func (v *nativeView) setPageScroll(enabled bool) {
 		v.pack(v.scroll, v.main)
 		return
 	}
-	// The node viewport needs the window's remaining height below the fixed toolbar.
+	// Pages with a dedicated list viewport manage scrolling below the toolbar.
 	v.scroll.content.Children()
 	v.frame.content.Children(v.header.pointer, v.main.pointer)
 	v.main.parent, v.scroll.parent = v.frame, nil
@@ -257,8 +256,10 @@ func (v *nativeView) render() {
 	v.clear(v.body)
 	v.editorScroll = nil
 	homeNodes := u.page == "home" && u.editor == "" && u.detail == ""
-	v.setPageScroll(!homeNodes)
-	v.body.setExpand(homeNodes || u.editor == "node" || u.editor == "config-file" || u.editor == "config-view" || u.editor == "config-import" || u.editor == "import" || u.editor == "dns-settings" || u.detail == "routing-control" || u.detail == "network-logs" || u.detail == "dns-query" || u.detail == "routing-groups" || u.page == "rules")
+	customRules := u.page == "rules" && u.editor == ""
+	routingControl := u.detail == "routing-control" && u.editor == ""
+	v.setPageScroll(!(homeNodes || showLogs || customRules || routingControl))
+	v.body.setExpand(homeNodes || u.editor == "node" || u.editor == "config-file" || u.editor == "config-import" || u.editor == "import" || u.editor == "dns-settings" || u.detail == "routing-control" || u.detail == "network-logs" || u.detail == "dns-query" || u.detail == "routing-groups" || u.page == "rules")
 	v.controls = []control{{v.back, false, false}, {v.save, true, false}}
 	for _, row := range v.bannerRows {
 		for _, w := range v.widgets {
@@ -283,7 +284,8 @@ func (v *nativeView) render() {
 	v.nodeScroll = nil
 	v.logContainer = nil
 	v.logSignature = ""
-	v.backupList, v.backupCreate, v.backupRows = nil, nil, nil
+	v.syncControl = nil
+	v.updateCheck = nil
 	titles := map[string]string{"config": "路由规则", "rules": "自定义规则", "logs": "代理日志"}
 	title := titles[u.page]
 	if u.editor != "" {
@@ -293,13 +295,16 @@ func (v *nativeView) render() {
 		title = "添加节点"
 	}
 	if u.detail != "" && u.editor == "" {
-		if t, ok := map[string]string{"rule-test": "测试规则", "routing-control": "分流控制", "routing-groups": "策略组", "dns": "DNS 诊断", "proxy": "代理日志", "backups": "备份", "test-settings": "连通性测试", "tcp-settings": "TCP", "udp-settings": "UDP", "proxy-settings": "代理", "dns-query": "查询诊断", "network-logs": "查看日志", "about": "关于"}[u.detail]; ok {
+		if t, ok := map[string]string{"general": "通用", "rule-test": "测试规则", "routing-control": "分流控制", "routing-groups": "策略组", "dns": "DNS 诊断", "proxy": "代理日志", "backups": "备份和同步", "test-settings": "连通性测试", "tcp-settings": "TCP", "udp-settings": "UDP", "proxy-settings": "代理", "dns-query": "查询诊断", "network-logs": "查看日志", "about": "关于"}[u.detail]; ok {
 			title = t
 		}
 	}
 	v.title.setText(title)
 	v.save.setVisible(u.editor != "" && u.editor != "config-view")
 	child := u.editor != "" || u.detail != "" || u.page == "config" || u.page == "rules" || u.page == "logs"
+	if u.page == "settings" && u.detail == "backups" && u.editor == "" {
+		child = false // The backup page uses SshSail's own settings header.
+	}
 	v.back.setVisible(child)
 	v.title.setVisible(child)
 	v.header.setVisible(child)
@@ -371,16 +376,14 @@ func (v *nativeView) flush() {
 }
 func (v *nativeView) refresh() {
 	u := v.ui
+	u.showPendingAppUpdate()
 	v.refreshBanners()
 	v.syncPopup()
 	v.applyTheme()
 	v.refreshLanguage()
-	if v.backupList != nil && !slices.Equal(v.backupRows, u.state.Backups) {
-		v.renderBackupRows()
-	}
-	checkingUpdate := v.updateCheck != nil && u.popup != nil && u.popup.checkingUpdate
+	checkingUpdate := u.checkingUpdate || u.updatingApp
 	for _, w := range v.widgets {
-		w.setLoading(u.busy && w.id == u.busyControl || u.testing && w.id == u.testControl || w.id == u.logControl || u.backingUp && w == v.backupCreate || checkingUpdate && w == v.updateCheck)
+		w.setLoading(u.busy && w.id == u.busyControl || u.testing && w.id == u.testControl || w.id == u.logControl || w == v.syncControl || checkingUpdate && w == v.updateCheck)
 		if w.update != nil && !u.busy {
 			w.update()
 		}
@@ -390,10 +393,7 @@ func (v *nativeView) refresh() {
 	}
 	for _, c := range v.controls {
 		disabled := c.disabled
-		if hasClass(c.widget.classes, "backup-action") {
-			disabled = disabled || u.backingUp || c.widget == v.backupCreate && len(u.state.Backups) >= desktop.MaxBackups
-		}
-		disabled = disabled || c.widget.id == u.logControl || checkingUpdate && c.widget == v.updateCheck
+		disabled = disabled || c.widget.id == u.logControl || c.widget == v.syncControl || checkingUpdate && c.widget == v.updateCheck
 		canDismiss := hasClass(c.widget.classes, "banner-close") || hasClass(c.widget.classes, "dialog-dismiss")
 		locked := u.editor == "node" && u.nodeLocked(u.draft.ID) && c.widget != v.back && !canDismiss
 		c.widget.setEnabled(!u.busy && !disabled && !locked)
@@ -715,7 +715,7 @@ func nodeDelayText(delays map[string]int64, id string) string {
 func (v *nativeView) rules() {
 	u := v.ui
 	v.pack(v.body, v.box("", true, 10, false, v.label(fmt.Sprintf("分流规则  %d", len(u.state.Config.Rules)), "section-title"), v.spacer(), v.button("添加", "primary tight-icon", true, false, func() { u.editCustomRule(profile.Rule{Type: "domain_suffix", Action: "direct"}) })))
-	list := v.box("", false, 0, false)
+	list := v.box("panel group list-frame", false, 0, false)
 	start, end, pager := v.listRange("custom-rules", len(u.state.Config.Rules))
 	for i := start; i < end; i++ {
 		r := u.state.Config.Rules[i]
@@ -758,9 +758,9 @@ func (v *nativeView) rules() {
 		v.pack(list, row)
 	}
 	if len(u.state.Config.Rules) == 0 {
-		v.pack(list, v.box("empty", false, 0, false, v.label("暂无分流规则", "help")))
+		v.pack(list, v.box("empty", false, 0, false, v.label("暂无规则", "help")))
 	}
-	v.listViewport(list)
+	v.fitListViewport(list)
 	if pager != nil {
 		v.pack(v.body, pager)
 	}
@@ -811,7 +811,7 @@ func (u *UI) saveCustomRule() {
 }
 func (v *nativeView) editor() *widget {
 	u := v.ui
-	full := u.editor == "node" || u.editor == "config-file" || u.editor == "config-view" || u.editor == "config-import" || u.editor == "import" || u.editor == "dns-settings"
+	full := u.editor == "node" || u.editor == "config-file" || u.editor == "config-import" || u.editor == "import" || u.editor == "dns-settings"
 	class := "panel editor"
 	if u.editor == "dns-settings" {
 		class = "editor"

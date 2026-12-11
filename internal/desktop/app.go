@@ -30,6 +30,7 @@ import (
 )
 
 type App struct {
+	syncMu sync.Mutex
 	ruleUpdateMu     sync.Mutex
 	flagMu           sync.Mutex
 	flagGeneration   string

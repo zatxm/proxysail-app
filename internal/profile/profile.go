@@ -78,6 +78,12 @@ type Settings struct {
 	Language         string        `json:"language,omitempty"`
 	AutoSelectGroups []string      `json:"autoSelectGroups,omitempty"`
 	Appearance       string        `json:"appearance,omitempty"`
+	StartupWindow    string        `json:"startupWindow,omitempty"`
+	WindowSizes      []WindowSize  `json:"windowSizes,omitzero"`
+	WindowPreset     WindowSize    `json:"windowPreset,omitzero"`
+	Display          string        `json:"display,omitempty"`
+	AutoCheckUpdates bool          `json:"autoCheckUpdates,omitempty"`
+	UpdateViaProxy   bool          `json:"updateViaProxy,omitempty"`
 	// Legacy controls are decoded for migration, then discarded.
 	LegacyAutoSelect bool     `json:"autoSelect,omitempty"`
 	TestMethod       string   `json:"testMethod,omitempty"`
@@ -211,6 +217,9 @@ func (s Settings) RulesUpdateDays() int {
 }
 
 func (s Settings) Validate() error {
+	if err := s.validateWindow(); err != nil {
+		return err
+	}
 	if s.RuleUpdateDays < 0 || s.RuleUpdateDays > 7 || !ruledata.ValidRegion(s.RuleRegion) {
 		return errors.New("规则更新间隔或国家和地区无效")
 	}

@@ -58,9 +58,19 @@ func TestNativeWindowRoutingControls(t *testing.T) {
 		t.Fatal("default rule controls or list scroll")
 	}
 	track := v.editorScroll.pointer.Bounds()
-	frame := v.editorScroll.parent.pointer.Bounds()
-	if track.Y-frame.Y < 8 || frame.Y+frame.H-(track.Y+track.H) < 8 {
-		t.Fatal("scrollbar track reaches the rounded corners", track, frame)
+	var list *widget
+	for _, w := range v.widgets {
+		if w.parent == v.editorScroll && hasClass(w.classes, "list-frame") {
+			list = w
+			break
+		}
+	}
+	if list == nil {
+		t.Fatal("routing rules are missing their card")
+	}
+	frame := list.pointer.Bounds()
+	if track.X+track.W-(frame.X+frame.W) < scrollbarGutter {
+		t.Fatal("scrollbar track overlaps the rounded card", track, frame)
 	}
 	trackX := track.X + track.W - 4
 	v.tester.Click(trackX, track.Y+track.H-2)
@@ -124,6 +134,28 @@ func TestNativeWindowRoutingControls(t *testing.T) {
 	pump()
 	if u.field("routingSearch").Text() != "first.invalid" {
 		t.Fatal("Enter did not submit the rule search")
+	}
+	v.inputs["routingSearch"].edit("missing.invalid")
+	v.inputs["routingSearch"].dispatch("submit", "")
+	pump()
+	var empty *widget
+	for _, w := range v.widgets {
+		if w.text == "暂无记录" {
+			empty = w
+		}
+	}
+	if empty == nil {
+		t.Fatal("empty route results must show their placeholder")
+	}
+	label, card := empty.pointer.Bounds(), empty.parent.parent.pointer.Bounds()
+	viewport := v.editorScroll.pointer.Bounds()
+	if label.X-card.X < 16 || card.Y != viewport.Y || card.H >= viewport.H/2 || v.editorScroll.scrollPosition(-1) != 0 {
+		t.Fatal("empty route card should fit its inset text without scrolling", label, card, viewport)
+	}
+	for _, c := range v.controls {
+		if c.widget.classes == "page-bar" {
+			t.Fatal("empty route results show pagination")
+		}
 	}
 	v.inputs["routingSearch"].edit("")
 	v.inputs["routingSearch"].dispatch("submit", "")
@@ -205,7 +237,7 @@ func TestNativeWindowRoutingControls(t *testing.T) {
 	host := v.inputs["matchHost"]
 	host.edit("nothing.invalid")
 	next = v.next
-	find("测试规则").click()
+	find("测试").click()
 	waitJob(t, u)
 	pump()
 	if !strings.Contains(u.result, "Manual group") || v.inputs["matchHost"] != host || v.next != next {
@@ -259,4 +291,21 @@ func TestStrategyGroupPagination(t *testing.T) {
 		}
 	}
 	t.Fatal("missing list frame")
+}
+
+func TestRoutingPolicyOptionsStripNodeFlags(t *testing.T) {
+	u := testUI(t)
+	const name = "🇸🇬 【亚洲】新加坡01 | 直连"
+	const label = "【亚洲】新加坡01 | 直连"
+	const ref = "node:singapore"
+	u.state.Config.Nodes = []profile.Node{{ID: "singapore", Name: name}}
+	for _, opt := range u.groupPolicyOptions() {
+		if opt.value == ref {
+			if opt.label != label || u.policyLabel(ref) != label || u.state.Config.Nodes[0].Name != name {
+				t.Fatal("node flag must be removed from its display label only", opt.label)
+			}
+			return
+		}
+	}
+	t.Fatal("node is missing from the policy options")
 }

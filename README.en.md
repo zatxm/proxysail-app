@@ -18,7 +18,7 @@ Download the installer for your operating system and processor from [GitHub Rele
 | Windows | `-setup.exe` | Run the installer and choose where to keep the app and your data |
 | macOS | `.pkg` | Open the installer, then launch ProxySail from Applications |
 
-On Linux, open ProxySail from your application menu as your desktop user. ProxySail needs an X11 or XWayland session and the X11 client library (`libX11.so.6`). File dialogs use Zenity. The archive installer expects you to install these dependencies with your distribution's package manager. Run `./uninstall.sh` from the extracted archive to remove that installation.
+On Linux, open ProxySail from your application menu as your desktop user. ProxySail supports Wayland and X11. X11 and XWayland need the X11 client library (`libX11.so.6`). File dialogs use Zenity. For the archive installer, install these dependencies with your distribution's package manager. Run `./uninstall.sh` from the extracted archive to remove that installation.
 
 While ProxySail is running, use its tray icon to show the main window or quit. The icon appears in the Linux desktop panel, Windows notification area, or macOS menu bar. On GNOME, enable the AppIndicator extension if the panel does not show tray icons.
 
@@ -43,9 +43,19 @@ Use **Latency test** to compare nodes. Choose **Auto select** from a node group�
 - Open **DNS settings** to change resolvers, run a query, or open the DNS leak test. Without a DNS core, as on phones, the leak test opens the web check directly.
 - In **Data**, turn on proxy or DNS logging and set an automatic cleanup interval. Proxy logs record each connection when it ends, with its destination, matched rule, outbound node, duration, and upload/download traffic; rejected or failed connections are recorded immediately, and plaintext HTTP requests also record the URL and method. HTTPS remains encrypted, so logs show the connection target for encrypted requests. The **App logs** tab shows ProxySail's own events, such as connecting, disconnecting, updates, and errors.
 
-## Back up and find your data
+## General settings
 
-Choose **Back up now** in **Settings → Backups** to save the entire app configuration. ProxySail holds up to three backups. Delete one before creating another. Restoring also brings back the proxy mode, LAN sharing and credentials, upstream proxy, TCP/UDP preferences, speed and latency test settings, and logging preferences. When a rule database is installed, the backup includes it in a compressed archive. Use **Download backup** on a saved backup to move it to another computer. On that computer, choose **Import backup** and confirm to replace the current settings. Log history, caches, and live connections are excluded. Use **Export nodes** in the Home **More** menu to transfer just nodes and subscriptions. Backups may contain proxy credentials. If a node refers to an external certificate by path, copy that file to the corresponding path on the new device.
+Open **Settings → General** to change the language and theme. On desktop you can also choose the startup window state and a resolution preset. A preset scales the content inside the window. On Linux, restart ProxySail after changing the window system.
+
+Use **App updates** to see your current version or check for updates. Automatic updates check when enabled, at startup, and every six hours while ProxySail is running. On desktop, turn on **Proxy** in this section to check for updates and download installers over your current ProxySail connection.
+
+## Backup and sync
+
+Open **Settings → Backup and sync**. Choose **Export encrypted backup** to create a `.psbak` file or **Restore backup** to open one. Enter the password you set when exporting. Existing backup files can also be restored from the `backups` folder in your data directory.
+
+Choose which data to back up or sync. **App settings** includes all General and Connectivity test settings. **Proxy** covers the local listener, network sharing, and upstream proxy. You can select **TCP/UDP** and **DNS settings** separately. **Data settings** includes the proxy and DNS logging switches and the log retention period. Log history, caches, and live connections stay on the device. Copy any external certificate files referenced by nodes separately.
+
+Add a sync service, then select **Sync now**. Services include WebDAV, S3, GitHub Gist, Gitee, Gitea, GitLab, Google Drive, OneDrive, and Baidu Netdisk. Use the same cloud file and backup password on both devices. If both devices change the same category, ProxySail reports a conflict. Review the changes, then choose **Restore from cloud** or **Overwrite cloud backup**. On desktop you can save credentials and enable automatic sync. The service's **Proxy** switch uses your active ProxySail connection. Local backups include the downloaded rule database.
 
 The data folder defaults to `~/.proxysail` on Linux and macOS. Windows uses the folder chosen during installation, defaulting to `%USERPROFILE%\.proxysail`. Uninstalling the app keeps this folder.
 

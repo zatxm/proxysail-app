@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/zatxm/proxysail-app/internal/cloudbackup"
 	"github.com/zatxm/proxysail-app/internal/desktop"
 	"github.com/zatxm/proxysail-app/internal/profile"
 	"github.com/zatxm/proxysail-app/internal/traffic"
@@ -40,47 +41,58 @@ type deletion struct {
 	run            func()
 }
 type UI struct {
-	networkQuery                       atomic.Value
-	networkPolling                     atomic.Bool
-	appLogPolling                      atomic.Bool
-	memoryVisible                      atomic.Bool
-	networkPage                        traffic.Page
-	logRequest                         uint64
-	logControl                         int
-	logPending                         bool
-	history                            []screen
-	popup                              *popup
-	expanded                           map[string]bool
-	fileID, detail                     string
-	result                             string
-	version                            atomic.Int64
-	traffic                            atomic.Bool
-	backend                            *desktop.App
-	state                              desktop.State
-	status                             desktop.Status
-	page, editor                       string
-	draft                              profile.Node
-	rule                               profile.Rule
-	confirm                            *deletion
-	busy                               bool
-	backingUp                          bool
-	actionID, busyControl, testControl int
-	testing                            bool
-	testNotice                         string
-	savingSettings                     bool
-	err, notice                        string
-	fields                             map[string]*field
-	delays                             map[string]int64
-	connectedProbe                     context.CancelFunc
-	connectedProbeID                   string
-	connectedDelay                     int64
-	updates                            chan update
-	done                               chan struct{}
-	notify                             func()
-	view                               *nativeView
-	dirty, nodesDirty, resetScroll     bool
-	fileDialogOpen                     bool
-	focus                              string
+	syncPrefs                               cloudbackup.Preferences
+	syncDraft                               cloudbackup.Target
+	syncBusy                                bool
+	syncStatus                              string
+	syncAction, syncTarget                  string
+	syncTests                               map[string]syncProbe
+	nextCloudSync                           time.Time
+	checkingUpdate, updatingApp, restartApp bool
+	nextAppCheck                            time.Time
+	pendingRelease                          *desktop.AppRelease
+	appUpdateStatus                         string
+	updatePercent                           int
+	networkQuery                            atomic.Value
+	networkPolling                          atomic.Bool
+	appLogPolling                           atomic.Bool
+	memoryVisible                           atomic.Bool
+	networkPage                             traffic.Page
+	logRequest                              uint64
+	logControl                              int
+	logPending                              bool
+	history                                 []screen
+	popup                                   *popup
+	expanded                                map[string]bool
+	fileID, detail                          string
+	result                                  string
+	version                                 atomic.Int64
+	traffic                                 atomic.Bool
+	backend                                 *desktop.App
+	state                                   desktop.State
+	status                                  desktop.Status
+	page, editor                            string
+	draft                                   profile.Node
+	rule                                    profile.Rule
+	confirm                                 *deletion
+	busy                                    bool
+	actionID, busyControl, testControl      int
+	testing                                 bool
+	testNotice                              string
+	savingSettings                          bool
+	err, notice                             string
+	fields                                  map[string]*field
+	delays                                  map[string]int64
+	connectedProbe                          context.CancelFunc
+	connectedProbeID                        string
+	connectedDelay                          int64
+	updates                                 chan update
+	done                                    chan struct{}
+	notify                                  func()
+	view                                    *nativeView
+	dirty, nodesDirty, resetScroll          bool
+	fileDialogOpen                          bool
+	focus                                   string
 }
 
 func newUI(backend *desktop.App, notify func()) *UI {
@@ -88,6 +100,7 @@ func newUI(backend *desktop.App, notify func()) *UI {
 	u.networkQuery.Store(logQuery{Kind: "proxy"})
 	u.networkPage.Kind = "proxy"
 	u.state = backend.GetState()
+	u.syncPrefs, _ = backend.SyncPreferences()
 	for id, ms := range u.state.NodeDelays {
 		u.delays[id] = ms
 	}
@@ -217,8 +230,6 @@ func (u *UI) drain() {
 							u.delays[id] = ms
 						}
 						before, after := u.state.Config, next.state.Config
-						// Backup operations update their own list, including while another job is running.
-						next.state.Backups = u.state.Backups
 						u.state = *next.state
 						if before.Settings.Port != after.Settings.Port && u.field("port").Text() == strconv.Itoa(before.Settings.Port) {
 							u.field("port").SetText(strconv.Itoa(after.Settings.Port))
@@ -590,8 +601,12 @@ func (u *UI) deleteConfirmed() {
 		return
 	}
 	if d.kind == "logs" {
-		u.logRequest++
-		u.logPending, u.logControl = false, 0
+		u.submit(func() error { return u.backend.ClearLogs(d.id) }, func() {
+			u.confirm = nil
+			u.networkPage = traffic.Page{Kind: d.id}
+			u.fetchNetworkLogs(d.id, 0)
+		})
+		return
 	}
 	var removed []string
 	for _, n := range u.state.Config.Nodes {
@@ -609,9 +624,6 @@ func (u *UI) deleteConfirmed() {
 		if d.kind == "file" {
 			return u.backend.DeleteConfigFile(d.id)
 		}
-		if d.kind == "logs" {
-			return u.backend.ClearLogs()
-		}
 		if d.kind == "subscription" {
 			return u.backend.DeleteSubscription(d.id)
 		}
@@ -622,9 +634,7 @@ func (u *UI) deleteConfirmed() {
 		}
 		u.confirm = nil
 		u.notice = ""
-		if d.kind == "logs" && u.detail == "network-logs" {
-			u.fetchNetworkLogs(u.networkQuery.Load().(logQuery).Kind, 0)
-		} else if u.page == "home" && u.editor == "" && u.detail == "" {
+		if u.page == "home" && u.editor == "" && u.detail == "" {
 			u.nodesDirty = true
 			u.notify()
 		} else {

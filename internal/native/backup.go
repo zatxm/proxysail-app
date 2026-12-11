@@ -1,95 +1,149 @@
 package native
 
 import (
-	"fmt"
-	"slices"
-	"time"
+	"context"
 
+	"github.com/zatxm/fego/v26/ui"
 	"github.com/zatxm/proxysail-app/internal/desktop"
 )
 
-const backupLimitHint = "备份已满，请删除一份后再创建"
-
 func (u *UI) openBackups() { u.openDetail("backups") }
+
 func (v *nativeView) backupsPage() {
 	u := v.ui
-	imp := v.button("导入备份", "link icon-only icon-upload backup-action", false, false, func() {
-		u.pickFile("导入备份", "*", func(path string) {
-			if path != "" {
-				u.confirm = &deletion{kind: "backup-restore", prompt: "导入将替换全部设置，是否继续？", run: func() {
-					u.submit(func() error { return u.backend.ImportBackup(path) }, func() { u.render() })
-				}}
-				u.notify()
-			}
-		})
-	})
-	v.backupCreate = v.button("立即备份", "link icon-only icon-add backup-action", false, false, u.createBackup)
-	v.backupList = v.box("panel group", false, 0, false)
-	v.pack(v.body, v.box("", true, 8, false, v.spacer(), imp, v.backupCreate), v.backupList)
-	v.renderBackupRows()
+	back := v.button("设置", "backup-back icon-back", false, false, u.back)
+	back.setTooltip("返回设置")
+	title := v.label("备份和同步", "")
+	title.pointer.Bold().FontSize(20)
+	header := v.box("", true, 16, false, back, title)
+	header.pointer.FillWidth()
+	v.pack(v.body, header)
+
+	export := v.backupIconButton("export", "导出加密备份", u.syncBusy,
+		func() { u.backupPassword("export", "", "") })
+	restore := v.backupIconButton("restore-backup", "恢复备份", u.syncBusy, u.pickBackup)
+	text := v.label("加密备份文件", "")
+	text.setExpand(true)
+	local := v.box("", true, 10, false, v.backupIcon("save"), text, export, restore)
+	local.pointer.Height(52).Padding(0, 18).FillWidth()
+	v.backupSection("本地备份", v.backupCard(local))
+	v.cloudBackupPage()
 }
 
-func (v *nativeView) renderBackupRows() {
-	v.backupRows = v.ui.state.Backups
-	v.clear(v.backupList)
-	tip := "立即备份"
-	if len(v.backupRows) >= desktop.MaxBackups {
-		tip = backupLimitHint
-	}
-	v.backupCreate.setTooltip(tip)
-	if len(v.backupRows) == 0 {
-		v.pack(v.backupList, v.box("empty", false, 0, false, v.label("暂无备份", "help")))
-	}
-	for i, b := range v.backupRows {
+func (v *nativeView) backupIcon(name string) *widget {
+	return v.create("icon", props{text: name, classes: "backup-glyph"})
+}
+
+func (v *nativeView) backupIconButton(icon, label string, disabled bool, action func()) *widget {
+	return v.button(label, "backup-icon icon-only icon-"+icon, false, disabled, action)
+}
+
+func (v *nativeView) backupCard(rows ...*widget) *widget {
+	card := v.create("backup-card", props{})
+	for i, row := range rows {
 		if i > 0 {
-			v.pack(v.backupList, v.create("separator", props{}))
+			separator := v.create("separator", props{})
+			separator.pointer.FillWidth()
+			v.pack(card, separator)
 		}
-		v.pack(v.backupList, v.backupRow(b))
+		v.pack(card, row)
 	}
+	return card
 }
-func (v *nativeView) backupRow(b desktop.BackupInfo) *widget {
-	u := v.ui
-	created := b.CreatedAt
-	if t, err := time.Parse(time.RFC3339Nano, b.CreatedAt); err == nil {
-		created = t.Local().Format("2006-01-02 15:04:05")
+
+func (v *nativeView) backupSection(title string, content *widget, actions ...*widget) {
+	heading := v.label(title, "")
+	heading.pointer.Bold()
+	if len(actions) > 0 {
+		heading.setExpand(true)
+		heading = v.box("", true, 4, false, append([]*widget{heading}, actions...)...)
+		heading.pointer.FillWidth()
 	}
-	restore := v.button("还原备份", "link icon-only icon-refresh backup-action", false, false, func() {
-		u.confirm = &deletion{kind: "backup-restore", prompt: "导入将替换全部设置，是否继续？", run: func() { u.restoreBackup(b.ID) }}
-		u.notify()
-	})
-	download := v.button("下载备份", "link icon-only icon-download backup-action", false, false, func() { u.downloadBackup(b.ID) })
-	remove := v.button("删除备份", "link icon-only icon-delete backup-action", false, false, func() {
-		u.confirm = &deletion{kind: "backup", prompt: fmt.Sprintf("删除备份「%s」？", created), run: func() { u.deleteBackup(b.ID) }}
-		u.notify()
-	})
-	return v.box("group-row", true, 8, false, v.icon("layers"), v.box("", false, 0, true, v.dataLabel(created, "node-name wrap")), restore, download, remove)
+	section := v.box("", false, 10, false, heading, content)
+	section.pointer.FillWidth()
+	v.pack(v.body, section)
 }
-func (u *UI) createBackup() {
-	if u.backingUp || len(u.state.Backups) >= desktop.MaxBackups {
-		return
+
+func (v *nativeView) backupSecretField(key, title, placeholder string, reveal func()) *widget {
+	field := v.input(key, placeholder, false, true, false)
+	v.formRow(title, field)
+	field.setExpand(true)
+	var eye *widget
+	show := false
+	eye = v.backupIconButton("eye", "显示密码", false, func() {
+		show = !show
+		field.pointer.Password(!show)
+		icon, label := "eye", "显示密码"
+		if show {
+			icon, label = "eye-off", "隐藏密码"
+		}
+		eye.setClasses("button backup-icon icon-only icon-" + icon)
+		eye.setText(label)
+		eye.pointer.Children(backupGlyph(icon))
+		if show && reveal != nil {
+			reveal()
+		}
+	})
+	return v.backupInputGroup(field, eye)
+}
+
+func (v *nativeView) backupInputGroup(field, action *widget) *widget {
+	group := v.box("", true, 0, false)
+	group.pointer = ui.InputGroup(field.pointer, nil, action.pointer).FillWidth()
+	group.content = group.pointer
+	field.parent, action.parent = group, group
+	return group
+}
+
+func (v *nativeView) showBackupDialog(p *popup) {
+	service := p.kind == "sync-target"
+	body := v.box("", false, 10, service)
+	body.pointer.FillWidth()
+	ctx, cancel := context.WithCancel(context.Background())
+	if service {
+		v.syncTargetFields(ctx, body)
+	} else {
+		v.backupPasswordFields(body)
 	}
-	u.backingUp = true
-	u.notify()
-	go func() {
-		_, err := u.backend.CreateBackup()
-		list := u.backend.Backups()
-		u.post(update{background: true, apply: func() {
-			u.backingUp = false
-			u.state.Backups = list
-			if err != nil {
-				u.err = err.Error()
-			}
-		}})
-	}()
-}
-func (u *UI) restoreBackup(id string) {
-	u.submit(func() error { return u.backend.RestoreBackup(id) }, func() { u.notice = "备份已还原"; u.render() })
-}
-func (u *UI) deleteBackup(id string) {
-	u.submit(func() error { return u.backend.DeleteBackup(id) }, func() {
-		u.state.Backups = slices.DeleteFunc(slices.Clone(u.state.Backups), func(b desktop.BackupInfo) bool { return b.ID == id })
+	panel := v.create("box", props{})
+	panel.pointer = ui.Dialog(v.translate(p.title), body.pointer).Width(440)
+	if service {
+		panel.pointer.Width(590).Height(632)
+	}
+	panel.content, body.parent = panel.pointer, panel
+	v.popupRoot = panel
+	v.doc.ShowDialogWithDismiss(panel.pointer, func() {
+		cancel()
+		u := v.ui
+		if u.popup == p {
+			u.clearBackupSecrets()
+			u.popup = p.previous
+			u.err = ""
+			u.notify()
+		}
 	})
 }
-func (u *UI) downloadBackup(id string) {
-	u.saveFile(func(directory string) (string, error) { return u.backend.ExportBackupTo(id, directory) })
+
+func (v *nativeView) settingsSection(title string, content *widget, actions ...*widget) {
+	heading := v.label(title, "node-name")
+	heading.pointer.Bold()
+	if len(actions) != 0 {
+		heading = v.box("", true, 4, false, append([]*widget{heading, v.spacer()}, actions...)...)
+	}
+	v.pack(v.body, v.box("", false, 10, false, heading, content))
+}
+
+func (u *UI) pickBackup() {
+	u.pickFile("恢复备份", "*", func(path string) {
+		if desktop.IsEncryptedBackup(path) {
+			u.backupPassword("import", "", path)
+			return
+		}
+		if path != "" {
+			u.confirm = &deletion{kind: "backup-restore", prompt: "导入将替换全部设置，是否继续？", run: func() {
+				u.submit(func() error { return u.backend.ImportBackup(path) }, u.render)
+			}}
+			u.notify()
+		}
+	})
 }

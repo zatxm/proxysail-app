@@ -35,13 +35,14 @@ func (u *UI) policyOptions() []option {
 		opts = append(opts, option{g.Ref(), g.Name})
 	}
 	for _, n := range u.state.Config.Nodes {
-		opts = append(opts, option{"node:" + n.ID, n.Name})
+		name, _ := profile.SplitNodeFlag(n.Name)
+		opts = append(opts, option{"node:" + n.ID, name})
 	}
 	return opts
 }
 
 // policyText is policyLabel for raw labels: built-in actions are translated,
-// node and group names are user content and stay as written.
+// node and group names are user content.
 func (u *UI) policyText(value string) string {
 	label := u.policyLabel(value)
 	for _, a := range actions {
@@ -79,7 +80,8 @@ func (u *UI) policyLabel(value string) string {
 	if ok {
 		for _, n := range u.state.Config.Nodes {
 			if n.ID == id {
-				return n.Name
+				name, _ := profile.SplitNodeFlag(n.Name)
+				return name
 			}
 		}
 	}
@@ -259,7 +261,7 @@ func (v *nativeView) routingControlPage() {
 		v.pack(bar, v.box("", true, 6, false, v.label("未匹配时", "field-label tight-label"), final, add))
 	}
 	v.pack(v.body, bar)
-	list := v.box("", false, 0, false)
+	list := v.box("panel group list-frame", false, 0, false)
 	query := strings.ToLower(strings.TrimSpace(u.field("routingSearch").Text()))
 	matches := make([]int, 0, len(entries))
 	for i, entry := range entries {
@@ -317,10 +319,10 @@ func (v *nativeView) routingControlPage() {
 			v.pack(row, v.button("上移", "link icon-only icon-up", true, i == 0, func() { move(-1) }), v.button("下移", "link icon-only icon-down", true, i == len(entries)-1, func() { move(1) }), v.button("删除", "link icon-only icon-delete", true, false, remove))
 		}
 	}
-	if len(entries) == 0 {
-		v.pack(list, v.label("暂无分流规则", "empty help"))
+	if len(matches) == 0 {
+		v.pack(list, v.box("empty", false, 0, false, v.label("暂无记录", "help")))
 	}
-	v.listViewport(list)
+	v.fitListViewport(list)
 	if pager != nil {
 		v.pack(v.body, pager)
 	}
@@ -368,7 +370,7 @@ func (v *nativeView) routingTestPage() {
 		field("matchPort", "目标端口", "443"),
 		v.formRow("网络协议", network),
 		field("matchAgent", "User-Agent（可选）", ""),
-		v.box("", true, 8, false, v.spacer(), v.button("测试规则", "primary icon-test", false, false, test))))
+		v.box("", true, 8, false, v.spacer(), v.button("测试", "primary icon-test", false, false, test))))
 	card := v.box("panel", false, 12, false, v.box("", true, 8, false, v.icon("route"), v.label("匹配结果", "field-label")), result)
 	card.setVisible(u.result != "")
 	v.pack(v.body, card)

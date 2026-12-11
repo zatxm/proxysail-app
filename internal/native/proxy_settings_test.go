@@ -137,16 +137,14 @@ func TestNativeWindowProxySettings(t *testing.T) {
 	pump()
 	u.editProxy("upstream")
 	pump()
-	checkSwitchHint("upstream", "启用前置代理", "通过前置代理连接节点，直连流量不经过它")
+	address := v.inputs["proxy.upstreamURL"]
+	if address == nil || address.visible || address.nativeText() != "" || address.placeholder != "socks5://127.0.0.1:1081" {
+		t.Fatal("the URL input must start empty and hidden")
+	}
 	button("启用前置代理").click()
 	pump()
-	checkRows([]string{"type", "server", "upstreamPort", "upstreamUser", "upstreamPassword"}, []string{"类型", "地址", "端口", "用户", "密码"})
-
-	if u.field("proxy.type").Text() != "socks5" || v.inputs["proxy.server"].placeholder != "IP" {
-		t.Fatal("upstream defaults")
-	}
-	v.inputs["proxy.server"].edit("127.0.0.1")
-	v.inputs["proxy.upstreamPort"].edit("0")
+	checkRows([]string{"upstreamURL"}, []string{"URL"})
+	address.edit("socks5://127.0.0.1:0")
 	u.saveProxySection("upstream")
 	pump()
 	if u.popup == nil || u.popup.kind != "message" {
@@ -154,20 +152,44 @@ func TestNativeWindowProxySettings(t *testing.T) {
 	}
 	u.closePopup()
 	pump()
-	v.inputs["proxy.upstreamPort"].edit("65535")
-	v.inputs["proxy.upstreamUser"].edit("up-user")
-	v.inputs["proxy.upstreamPassword"].edit("up-key")
-	v.inputs["proxy.type"].edit("http")
-	pump()
-	if v.inputs["proxy.upstreamPassword"].nativeText() != "up-key" {
-		t.Fatal("type change lost draft")
-	}
+	const upstreamURL = "http://up%40user:up%3Akey@[::1]:65535"
+	v.inputs["proxy.upstreamURL"].edit(upstreamURL)
 	u.saveProxySection("upstream")
 	waitJob(t, u)
 	pump()
 	s := u.backend.GetState().Config.Settings
-	if u.err != "" || u.popup != nil || v.body != summary || s.Port != 1089 || !s.Proxy.AllowLAN || !s.Proxy.Authentication || s.Proxy.Password != "private-key" || s.Proxy.Upstream.Type != "http" || s.Proxy.Upstream.Password != "up-key" {
+	want := profile.UpstreamProxy{Enabled: true, Type: "http", Server: "::1", Port: 65535, Username: "up@user", Password: "up:key"}
+	if u.err != "" || u.popup != nil || v.body != summary || s.Port != 1089 || !s.Proxy.AllowLAN || !s.Proxy.Authentication || s.Proxy.Password != "private-key" || s.Proxy.Upstream != want {
 		t.Fatal("proxy save", u.err)
+	}
+	var foundURL bool
+	for _, w := range v.widgets {
+		if w.kind == "entry" && w.readonly && w.nativeText() == upstreamURL {
+			foundURL = true
+		}
+		if w.text == "地址" {
+			t.Fatal("the upstream summary still has a separate address label")
+		}
+	}
+	if !foundURL {
+		t.Fatal("upstream proxy summary omitted the URL")
+	}
+	u.editProxy("upstream")
+	pump()
+	if address = v.inputs["proxy.upstreamURL"]; !address.visible || address.nativeText() != upstreamURL {
+		t.Fatal("opening the proxy dialog did not prefill the existing URL")
+	}
+	button("启用前置代理").click()
+	pump()
+	if address.visible {
+		t.Fatal("disabling the upstream proxy did not hide its URL")
+	}
+	u.saveProxySection("upstream")
+	waitJob(t, u)
+	pump()
+	want.Enabled = false
+	if u.backend.GetState().Config.Settings.Proxy.Upstream != want {
+		t.Fatal("disabling the upstream proxy discarded its URL")
 	}
 	u.editProxy("sharing")
 	pump()

@@ -451,6 +451,7 @@ func TestNativeWindow(t *testing.T) {
 	}
 	v.nav["settings"].click()
 	pump()
+	click("通用")
 	var theme *widget
 	for _, c := range v.controls {
 		if c.widget.kind == "select" && len(c.widget.options) == 2 && c.widget.options[0].value == "light" {
@@ -463,8 +464,8 @@ func TestNativeWindow(t *testing.T) {
 	}
 	theme.edit("dark")
 	wait()
-	if u.detail != "" || v.theme != "dark" {
-		t.Fatal("theme opened a separate page or was not applied")
+	if u.detail != "general" || v.theme != "dark" {
+		t.Fatal("theme should apply within General")
 	}
 	for _, page := range []string{"home", "data", "settings"} {
 		v.nav[page].click()

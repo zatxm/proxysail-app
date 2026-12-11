@@ -168,9 +168,25 @@ func TestNativeWindowRoutingLayout(t *testing.T) {
 		if !v.back.visible || v.save.visible == readOnly {
 			t.Fatal("configuration editor navigation or save visibility")
 		}
-		_, y, _, height := v.inputs["fileContent"].bounds()
+		content := v.inputs["fileContent"]
+		_, y, _, height := content.bounds()
 		_, bodyY, _, bodyH := v.body.bounds()
-		if height < bodyH/2 || bodyY+bodyH-y-height > 32 || v.scroll.scrollPosition(-1) != 0 {
+		if readOnly {
+			var title *widget
+			for _, w := range v.widgets {
+				if w.parent == content.parent && w.text == "配置内容" {
+					title = w
+				}
+			}
+			if title == nil {
+				t.Fatal("missing configuration content title")
+			}
+			_, titleY, _, titleH := title.bounds()
+			viewport := v.scroll.pointer.Bounds()
+			if y-titleY-titleH > 10 || height <= 0 || float32(bodyH) >= viewport.H-32 || v.scroll.content.Bounds().H > viewport.H {
+				t.Fatal("short config must sit below its title and fit without scrolling", y, height, titleY, titleH, bodyH, viewport)
+			}
+		} else if height < bodyH/2 || bodyY+bodyH-y-height > 32 || v.scroll.scrollPosition(-1) != 0 {
 			t.Fatal("configuration content does not fill the available height", y, height, bodyY, bodyH)
 		}
 		for _, w := range v.widgets {
@@ -282,7 +298,7 @@ func TestNativeWindowRoutingLayout(t *testing.T) {
 		t.Fatal("IP-only help should be under the IP field")
 	}
 	ip.edit("203.0.113.17")
-	find("测试规则").click()
+	find("测试").click()
 	pumpUI()
 	if u.result == "" || u.popup != nil {
 		t.Fatal("IP-only rule test should produce a result")
@@ -399,6 +415,32 @@ func TestCustomRulesPaginationBoundary(t *testing.T) {
 	}
 	defer v.dispose()
 	clickPage := pageClicker(t, v)
+	compactCard := func(label string) {
+		t.Helper()
+		v.tester.Step()
+		for _, w := range v.widgets {
+			if w.text == label && w.kind == "label" {
+				var card *widget
+				for p := w.parent; p != v.editorScroll && p != nil; p = p.parent {
+					if hasClass(p.classes, "list-frame") {
+						card = p
+						break
+					}
+				}
+				if card == nil {
+					t.Fatal("rule list is missing its card")
+				}
+				box, viewport := card.pointer.Bounds(), v.editorScroll.pointer.Bounds()
+				if box.Y != viewport.Y || box.H <= 0 || box.H >= viewport.H/2 || v.editorScroll.scrollPosition(-1) != 0 {
+					t.Fatal("short rule list should fit without scrolling", box, viewport)
+				}
+				return
+			}
+		}
+		t.Fatal("missing rule list text", label)
+	}
+	v.render()
+	compactCard("暂无规则")
 	for i := range pageSize {
 		u.state.Config.Rules = append(u.state.Config.Rules, profile.Rule{Type: "domain", Value: fmt.Sprintf("rule-%d.invalid", i), Action: "direct"})
 	}
@@ -410,15 +452,27 @@ func TestCustomRulesPaginationBoundary(t *testing.T) {
 	}
 	u.state.Config.Rules = append(u.state.Config.Rules, profile.Rule{Type: "domain", Value: "last.invalid", Action: "direct"})
 	v.render()
+	v.tester.Step()
+	var pager *widget
+	for _, c := range v.controls {
+		if c.widget.classes == "page-bar" {
+			pager = c.widget
+			break
+		}
+	}
+	if pager == nil {
+		t.Fatal("41 rules must show the pager")
+	}
+	header, pagerBounds := v.header.pointer.Bounds(), pager.pointer.Bounds()
+	v.editorScroll.scrollPosition(250)
+	v.tester.Step()
+	if v.editorScroll.scrollPosition(-1) <= 0 || v.header.pointer.Bounds() != header || pager.pointer.Bounds() != pagerBounds {
+		t.Fatal("scrolling the rules moved the header or pager")
+	}
 	clickPage("Next page")
 	v.flush()
 	if u.field("page.custom-rules").Text() != "1" {
 		t.Fatal("41st rule should be on the second page")
 	}
-	for _, w := range v.widgets {
-		if w.text == "last.invalid" {
-			return
-		}
-	}
-	t.Fatal("second page is missing the last rule")
+	compactCard("last.invalid")
 }

@@ -97,7 +97,14 @@ func (v *nativeView) connectivityPage() {
 			v.box("", true, 10, false, v.icon(icon), v.label(title, "connectivity-title")),
 			row)
 		if !speed {
-			v.pack(panel, v.box("", true, 32, false, v.settingValue("超时时长（秒）", func() string { return strconv.Itoa(u.state.Config.Settings.TestSeconds()) }), v.settingValue("并发数量", func() string { return strconv.Itoa(u.state.Config.Settings.TestWorkers()) })))
+			stat := func(label string, value func() int) *widget {
+				number := v.dataLabel(strconv.Itoa(value()), "node-name inline-text")
+				number.update = func() { number.setText(strconv.Itoa(value())) }
+				return v.box("", true, 12, false, v.label(label, "field-label tight-label"), number)
+			}
+			v.pack(panel, v.box("", true, 32, false,
+				stat("超时时长（秒）", func() int { return u.state.Config.Settings.TestSeconds() }),
+				stat("并发数量", func() int { return u.state.Config.Settings.TestWorkers() })))
 		}
 		v.pack(v.body, panel)
 	}

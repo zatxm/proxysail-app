@@ -207,7 +207,7 @@ func (w *widget) style() {
 	if is("switch") {
 		e.Width(43).SetChecked(is("switch-on"))
 	}
-	if w.kind != "button" || is("nav-item") || is("switch") {
+	if w.kind != "button" || is("nav-item") || is("switch") || is("backup-icon") || is("backup-back") || is("backup-dialog-action") {
 		return
 	}
 	switch {
@@ -404,6 +404,20 @@ func (w *widget) paintLineIcon(p *ui.Painter, icon string) {
 		path(pair(3, 7), pair(3, -3), pair(6, -3), pair(6, 7))
 	case "test":
 		path(pair(-8, 0), pair(-4, 0), pair(-2, -6), pair(1, 7), pair(4, -2), pair(6, 0), pair(8, 0))
+	case "sliders":
+		for _, track := range []struct{ y, knob float32 }{{-5, -3}, {0, 2}, {5, -1}} {
+			line(-7, track.y, track.knob-2, track.y)
+			ring(track.knob, track.y, 2)
+			line(track.knob+2, track.y, 7, track.y)
+		}
+	case "globe":
+		ring(0, 0, 7.5)
+		line(-7.5, 0, 7.5, 0)
+		var meridian ui.Path
+		meridian.MoveTo(x, y-7.5)
+		meridian.CubicTo(x-5, y-5, x-5, y+5, x, y+7.5)
+		meridian.CubicTo(x+5, y+5, x+5, y-5, x, y-7.5)
+		p.StrokePath(&meridian, 1.25, c)
 	case "more":
 		for _, dx := range []float32{-6, 0, 6} {
 			p.Circle(x+dx, y, 1.5, c)
@@ -418,13 +432,15 @@ func (w *widget) paintLineIcon(p *ui.Painter, icon string) {
 		drop.Close()
 		p.StrokePath(&drop, 1.25, c)
 		arc(0, 2.5, 3.2, 0.3, 1.3)
-	case "browser":
+	case "window", "browser":
 		path(pair(-8, -6), pair(8, -6), pair(8, 6), pair(-8, 6), pair(-8, -6))
 		line(-8, -3, 8, -3)
 		p.Circle(x-6, y-4.5, 0.7, c)
 		p.Circle(x-4, y-4.5, 0.7, c)
-		ring(0, 1.5, 2.6)
-		line(1.9, 3.4, 4, 5.4)
+		if icon == "browser" {
+			ring(0, 1.5, 2.6)
+			line(1.9, 3.4, 4, 5.4)
+		}
 	case "sun", "settings":
 		if icon == "sun" {
 			ring(0, 0, 3.6)

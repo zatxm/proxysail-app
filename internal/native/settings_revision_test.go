@@ -157,49 +157,4 @@ func TestNativeWindowSettingsRevision(t *testing.T) {
 	if len(u.state.Config.Files) != 2 || u.notice != "" {
 		t.Fatal("rule copy must refresh quietly", u.err, u.notice)
 	}
-	u.navigate("settings")
-	pump()
-	u.openBackups()
-	pump()
-	for _, c := range v.controls {
-		if c.widget.text == "从文件还原" {
-			t.Fatal("file restore action remains")
-		}
-	}
-	create, list, toolbar := button("立即备份"), v.backupList, button("立即备份").parent
-	create.click()
-	v.flush()
-	if !u.backingUp || u.busy || !create.loading || create.enabled || !v.back.enabled || !v.nav["home"].enabled {
-		t.Fatal("backup must show progress without locking navigation")
-	}
-	waitJob(t, u)
-	pump()
-	if len(u.state.Backups) != 1 || u.notice != "" || v.backupList != list || create.parent != toolbar || create.loading || !create.enabled {
-		t.Fatal("settings backup")
-	}
-	button("导入备份")
-	button("立即备份").click()
-	waitJob(t, u)
-	pump()
-	if len(u.state.Backups) != 2 {
-		t.Fatal("second settings backup")
-	}
-	button("删除备份").click()
-	pump()
-	if u.popup == nil || u.popup.kind != "confirm" {
-		t.Fatal("backup delete must be a popup")
-	}
-	button("取消").click()
-	pump()
-	if len(u.backend.Backups()) != 2 {
-		t.Fatal("cancel removed backup")
-	}
-	button("删除备份").click()
-	pump()
-	button("确认").click()
-	waitJob(t, u)
-	pump()
-	if len(u.backend.Backups()) != 1 || u.notice != "" {
-		t.Fatal("backup not deleted")
-	}
 }

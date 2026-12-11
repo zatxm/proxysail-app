@@ -1,7 +1,9 @@
 package native
 
 import (
+	"errors"
 	"net"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -12,13 +14,7 @@ func (u *UI) openProxy() { u.openDetail("proxy-settings") }
 func (u *UI) editProxy(section string) {
 	s := u.state.Config.Settings
 	p := s.Proxy
-	for key, value := range map[string]string{"port": strconv.Itoa(s.Port), "username": p.Username, "password": p.Password, "type": p.Upstream.Type, "server": p.Upstream.Server, "upstreamPort": strconv.Itoa(p.Upstream.Port), "upstreamUser": p.Upstream.Username, "upstreamPassword": p.Upstream.Password} {
-		if key == "type" && value == "" {
-			value = "socks5"
-		}
-		if key == "upstreamPort" && p.Upstream.Port == 0 {
-			value = ""
-		}
+	for key, value := range map[string]string{"port": strconv.Itoa(s.Port), "username": p.Username, "password": p.Password, "upstreamURL": upstreamProxyURL(p.Upstream)} {
 		u.field("proxy." + key).SetText(value)
 	}
 	for key, value := range map[string]bool{"lan": p.AllowLAN, "auth": p.Authentication, "upstream": p.Upstream.Enabled} {
@@ -42,7 +38,17 @@ func (u *UI) saveProxySection(section string) {
 		s.Proxy.Password = text("password")
 	}
 	if section == "upstream" {
-		s.Proxy.Upstream = profile.UpstreamProxy{Enabled: text("upstream") == "true", Type: text("type"), Server: strings.TrimSpace(text("server")), Port: number("upstreamPort"), Username: strings.TrimSpace(text("upstreamUser")), Password: text("upstreamPassword")}
+		if text("upstream") == "true" {
+			proxy, err := parseUpstreamProxyURL(text("upstreamURL"))
+			if err != nil {
+				u.err = err.Error()
+				u.notify()
+				return
+			}
+			s.Proxy.Upstream = proxy
+		} else {
+			s.Proxy.Upstream.Enabled = false
+		}
 	}
 
 	if err := s.Validate(); err != nil {
@@ -56,7 +62,11 @@ func (u *UI) saveProxySection(section string) {
 
 func (v *nativeView) copySetting(title string, value func() string, visible func() bool) *widget {
 	entry := v.create("entry", props{value: value(), readOnly: true, expand: true, classes: "wrap"})
-	row := v.box("", true, 12, false, v.label(title, "field-label tight-label"), entry, v.button("复制", "link icon-only icon-copy", false, false, func() { copyClipboard(value()) }))
+	row := v.box("", true, 12, false)
+	if title != "" {
+		v.pack(row, v.label(title, "field-label tight-label"))
+	}
+	v.pack(row, entry, v.button("复制", "link icon-only icon-copy", false, false, func() { copyClipboard(value()) }))
 	row.update = func() {
 		row.setVisible(visible())
 		if entry.nativeText() != value() {
@@ -66,6 +76,41 @@ func (v *nativeView) copySetting(title string, value func() string, visible func
 	row.update()
 	return row
 }
+
+func upstreamProxyURL(p profile.UpstreamProxy) string {
+	if p.Server == "" {
+		return ""
+	}
+	scheme := p.Type
+	if scheme == "" {
+		scheme = "socks5"
+	}
+	address := url.URL{Scheme: scheme, Host: net.JoinHostPort(p.Server, strconv.Itoa(p.Port))}
+	if p.Username != "" {
+		address.User = url.User(p.Username)
+		if p.Password != "" {
+			address.User = url.UserPassword(p.Username, p.Password)
+		}
+	}
+	return address.String()
+}
+
+func parseUpstreamProxyURL(text string) (profile.UpstreamProxy, error) {
+	address, err := url.Parse(strings.TrimSpace(text))
+	if err != nil || address.Host == "" || address.Scheme == "" ||
+		(address.EscapedPath() != "" && address.EscapedPath() != "/") ||
+		address.ForceQuery || address.RawQuery != "" || address.Fragment != "" {
+		return profile.UpstreamProxy{}, errors.New("请填写有效的前置代理地址")
+	}
+	port, _ := strconv.Atoi(address.Port())
+	proxy := profile.UpstreamProxy{Enabled: true, Type: address.Scheme, Server: address.Hostname(), Port: port}
+	if address.User != nil {
+		proxy.Username = address.User.Username()
+		proxy.Password, _ = address.User.Password()
+	}
+	return proxy, nil
+}
+
 func (v *nativeView) proxyPage() {
 	u := v.ui
 	s := func() profile.Settings { return u.state.Config.Settings }
@@ -77,10 +122,9 @@ func (v *nativeView) proxyPage() {
 		v.settingsSummary("network-sharing", "网络共享", func() { u.editProxy("sharing") }, v.settingValue("允许局域网设备连接", func() string { return v.translate(onOff(s().Proxy.AllowLAN)) }), auth, v.copySetting("用户", func() string { return s().Proxy.Username }, credentials), v.copySetting("密码", func() string { return s().Proxy.Password }, credentials))
 	}
 	enabled := func() bool { return s().Proxy.Upstream.Enabled }
-	v.settingsSummary("route", "前置代理", func() { u.editProxy("upstream") }, v.settingValue("启用前置代理", func() string { return v.translate(onOff(enabled())) }), v.copySetting("地址", func() string {
-		p := s().Proxy.Upstream
-		return p.Type + "://" + net.JoinHostPort(p.Server, strconv.Itoa(p.Port))
-	}, enabled), v.copySetting("用户", func() string { return s().Proxy.Upstream.Username }, func() bool { return enabled() && s().Proxy.Upstream.Username != "" }), v.copySetting("密码", func() string { return s().Proxy.Upstream.Password }, func() bool { return enabled() && s().Proxy.Upstream.Password != "" }))
+	v.settingsSummary("route", "前置代理", func() { u.editProxy("upstream") },
+		v.settingValue("启用前置代理", func() string { return v.translate(onOff(enabled())) }),
+		v.copySetting("", func() string { return upstreamProxyURL(s().Proxy.Upstream) }, enabled))
 }
 func (v *nativeView) proxyFields(box *widget, section string) {
 	u := v.ui
@@ -124,23 +168,8 @@ func (v *nativeView) proxyFields(box *widget, section string) {
 		authGroup := v.box("", false, 14, false, switchRow("访问认证", "auth", auth), auth)
 		v.pack(box, switchRow("允许局域网设备连接", "lan", authGroup, hint), authGroup)
 	case "upstream":
-		hint := v.label("HTTP前置代理支持TCP；UDP协议需使用支持UDP的SOCKS5前置代理。", "help wrap")
-		hint.setVisible(u.field("proxy.type").Text() == "http")
-		choice := v.selectWidget(u.field("proxy.type").Text(), []option{{"socks5", "SOCKS5"}, {"http", "HTTP"}}, false, func(value string) {
-			u.field("proxy.type").SetText(value)
-			hint.setVisible(value == "http")
-			fitNativeDialog()
-		})
-		choice.setExpand(true)
-		v.inputs["proxy.type"] = choice
-		fields := v.box("", false, 12, false,
-			v.formRow("类型", choice),
-			field("server", "地址", "IP"),
-			field("upstreamPort", "端口", "1–65535"),
-			field("upstreamUser", "用户", "可选"),
-			field("upstreamPassword", "密码", "可选"),
-			hint)
-		v.pack(box, switchRow("启用前置代理", "upstream", fields, v.label("通过前置代理连接节点，直连流量不经过它", "help wrap")), fields)
+		address := field("upstreamURL", "URL", "socks5://127.0.0.1:1081")
+		v.pack(box, switchRow("启用前置代理", "upstream", address), address)
 	}
 	v.dialogActions(box, func() { u.saveProxySection(section) })
 }

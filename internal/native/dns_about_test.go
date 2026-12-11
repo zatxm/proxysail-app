@@ -227,10 +227,6 @@ func TestNativeWindowDNSAndAbout(t *testing.T) {
 	if u.popup == nil || u.popup.kind != "about" || v.popupRoot == nil {
 		t.Fatal("About must be a popup")
 	}
-	update := button("检查更新")
-	if !update.enabled || !hasClass(update.classes, "icon-only") {
-		t.Fatal("update check must be an available icon button")
-	}
 	versions := map[string]bool{runtime.Version(): false, toolkitVersion(): false, appmeta.Name: false, appmeta.Version: false}
 	for _, w := range v.widgets {
 		if _, ok := versions[w.text]; ok {
@@ -239,6 +235,9 @@ func TestNativeWindowDNSAndAbout(t *testing.T) {
 		if strings.Contains(w.text, "项目目录") || w.text == "文件目录" || w.text == u.state.DataDir {
 			t.Fatal("About must not show project or data directories")
 		}
+		if w.text == "检查更新" {
+			t.Fatal("About must not show update controls")
+		}
 	}
 	for value, found := range versions {
 		if !found {
@@ -246,18 +245,24 @@ func TestNativeWindowDNSAndAbout(t *testing.T) {
 		}
 	}
 	var opened string
-	about := u.popup
+	u.closePopup()
+	pump()
+	button("通用").click()
+	pump()
+	if u.detail != "general" || !button("检查更新").enabled {
+		t.Fatal("General must show the available update button")
+	}
 	installed := time.Date(2026, 12, 7, 7, 36, 56, 0, time.UTC)
 	release := desktop.AppRelease{Tag: "v26.1207.153656", VersionTime: installed, Page: "https://github.com/zatxm/proxysail-app/releases/tag/v26.1207.153656"}
-	u.showAppRelease(about, release, installed)
+	u.showAppRelease(nil, release, installed)
 	pump()
-	if u.popup.kind != "message" || u.popup.link != "当前没有可用的更新。" || u.popup.previous != about {
+	if u.popup.kind != "message" || u.popup.link != "当前没有可用的更新。" || u.popup.previous != nil {
 		t.Fatal("same version should be reported as current")
 	}
 	u.closePopup()
-	u.showAppRelease(about, release, installed.Add(-time.Second))
+	u.showAppRelease(nil, release, installed.Add(-time.Second))
 	pump()
-	if u.popup.kind != "app-update" || u.popup.releaseTag != release.Tag || u.popup.previous != about {
+	if u.popup.kind != "app-update" || u.popup.releaseTag != release.Tag || u.popup.previous != nil {
 		t.Fatal("new release dialog")
 	}
 	button("更新").click()
@@ -276,8 +281,8 @@ func TestNativeWindowDNSAndAbout(t *testing.T) {
 	}
 	button("稍后").click()
 	pump()
-	if u.popup != about {
-		t.Fatal("leaving the update dialog should return to About")
+	if u.popup != nil || u.detail != "general" {
+		t.Fatal("leaving the update dialog should return to General")
 	}
 	u.closePopup()
 	pump()
@@ -307,7 +312,7 @@ func TestNativeWindowDNSAndAbout(t *testing.T) {
 	}
 	u.closePopup()
 	pump()
-	if u.editor != "" || u.detail != "" || u.page != "settings" {
-		t.Fatal("About changed navigation")
+	if u.editor != "" || u.detail != "general" || u.page != "settings" {
+		t.Fatal("dialogs changed navigation")
 	}
 }

@@ -24,6 +24,7 @@ func TestInlineValuesAtDisplayScale(t *testing.T) {
 		"node count":           v.label("173 个", "help inline-text").pointer,
 		"node delay":           v.label("14998ms", "help inline-text").pointer,
 		"rule number":          v.label("19876", "help inline-text").pointer,
+		"test concurrency":     v.dataLabel("20", "node-name inline-text").pointer,
 		"page total":           phonePageTotal("/ 2000 · 79999条"),
 	}
 	for name, label := range values {
@@ -93,10 +94,18 @@ func TestNativeWindowSettingsSummaryAndTextScroll(t *testing.T) {
 	pump()
 	text := v.inputs["fileContent"]
 	original := text.nativeText()
-	text.scrollPosition(200)
+	viewport := v.scroll.pointer.Bounds()
+	header := v.header.pointer.Bounds()
+	beforePosition := text.pointer.Bounds()
+	v.tester.Send(fego.Event{Kind: fego.Scroll, X: beforePosition.X + 20, Y: beforePosition.Y + 10, DY: 200})
 	pump()
-	if text.scrollPosition(-1) < 1 || v.scroll.scrollPosition(-1) != 0 {
-		t.Fatal("readonly config must scroll internally", text.scrollPosition(-1), v.scroll.scrollPosition(-1))
+	if v.scroll.scrollPosition(-1) < 1 || text.pointer.Bounds().Y >= beforePosition.Y || v.header.pointer.Bounds() != header {
+		t.Fatal("long config must scroll with the page below a fixed toolbar", text.pointer.Bounds(), beforePosition)
+	}
+	v.scroll.scrollPosition(100_000)
+	pump()
+	if rect := text.pointer.Bounds(); rect.Y+rect.H > viewport.Y+viewport.H {
+		t.Fatal("the end of the readonly config is clipped", rect, viewport)
 	}
 	text.edit("wrong")
 	if text.nativeText() != original {

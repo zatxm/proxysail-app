@@ -49,14 +49,20 @@ func TestNativeWindowRuleDataSettings(t *testing.T) {
 	}
 	u.navigate("settings")
 	wait()
+	general := find("通用")
+	for _, name := range []string{"备份和同步", "连通性测试", "代理泄漏检测", "关于"} {
+		if find(name).parent != general.parent {
+			t.Fatalf("%s must be grouped with General", name)
+		}
+	}
 	_, proxyY, _, _ := find("代理").bounds()
 	_, ruleY, _, _ := find("路由规则").bounds()
 	_, dnsY, _, _ := find("DNS设置").bounds()
 	_, testY, _, _ := find("连通性测试").bounds()
 	_, leakY, _, _ := find("代理泄漏检测").bounds()
 	_, aboutY, _, _ := find("关于").bounds()
-	if !(proxyY < ruleY && ruleY < dnsY && dnsY < testY && testY < leakY && leakY < aboutY) {
-		t.Fatalf("settings order: %d %d %d %d %d %d", proxyY, ruleY, dnsY, testY, leakY, aboutY)
+	if !(testY < leakY && leakY < aboutY && aboutY < proxyY && proxyY < ruleY && ruleY < dnsY) {
+		t.Fatalf("settings order: %d %d %d %d %d %d", testY, leakY, aboutY, proxyY, ruleY, dnsY)
 	}
 	find("路由规则").click()
 	wait()

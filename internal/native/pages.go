@@ -53,6 +53,9 @@ func (v *nativeView) group(title string, rows ...*widget) {
 	if title != "" {
 		v.pack(v.body, v.label(title, "section-title"))
 	}
+	v.pack(v.body, v.settingsCard(rows...))
+}
+func (v *nativeView) settingsCard(rows ...*widget) *widget {
 	group := v.box("panel group", false, 0, false)
 	for i, row := range rows {
 		if i > 0 {
@@ -60,7 +63,7 @@ func (v *nativeView) group(title string, rows ...*widget) {
 		}
 		v.pack(group, row)
 	}
-	v.pack(v.body, group)
+	return group
 }
 func (u *UI) editConfigFile(f profile.ConfigFile) {
 	u.fileID = f.ID
@@ -247,7 +250,7 @@ func (v *nativeView) dataPage() {
 		v.pack(v.body, v.box("stats-grid", true, 14, false, cards...))
 	}
 
-	v.pack(v.body, v.box("", true, 8, false, v.label("日志", "section-title"), v.spacer(), v.button("查看日志", "link icon-only icon-logs", false, false, u.openNetworkLogs), v.button("清空日志", "link icon-only icon-delete", false, false, u.confirmClearLogs)))
+	v.pack(v.body, v.box("", true, 8, false, v.label("日志", "section-title"), v.spacer(), v.button("查看日志", "link icon-only icon-logs", false, false, u.openNetworkLogs)))
 	retention := v.selectWidget(strconv.Itoa(u.state.Config.Settings.LogRetention), []option{{"0", "关闭"}, {"1", "1 天"}, {"3", "3 天"}, {"7", "7 天"}, {"30", "30 天"}}, false, func(value string) {
 		days, _ := strconv.Atoi(value)
 		u.changeSettings(func(s *profile.Settings) { s.LogRetention = days })
@@ -307,39 +310,17 @@ func (v *nativeView) settingsPage() {
 		v.tcpPage()
 		return
 	}
-	language := v.selectWidget(u.state.Config.Settings.Language, []option{{"zh", "中文"}, {"en", "English"}}, false, func(value string) { u.changeSettings(func(s *profile.Settings) { s.Language = value }) })
-	language.update = func() {
-		language.setOptions([]option{{"zh", "中文"}, {"en", "English"}}, u.state.Config.Settings.Language)
+	if u.detail == "general" {
+		v.generalPage()
+		return
 	}
-	themeOptions := []option{{"light", "浅色"}, {"dark", "深色"}}
-	themeIcon := v.icon("sun")
-	theme := v.selectWidget(u.state.Config.Settings.Appearance, themeOptions, false, func(value string) { u.changeSettings(func(s *profile.Settings) { s.Appearance = value }) })
-	theme.update = func() {
-		current := u.state.Config.Settings.Appearance
-		if current == "" {
-			current = "light"
-		}
-		theme.setOptions(themeOptions, current)
-		icon := "sun"
-		if current == "dark" {
-			icon = "moon"
-		}
-		if themeIcon.icon != icon {
-			themeIcon.icon = icon
-			themeIcon.pointer.Refresh()
-		}
-	}
-	language.setClasses("compact")
-	theme.setClasses("compact")
-	languageRow := v.box("group-row", true, 10, true, v.icon("language"), v.label("语言", "node-name"), v.spacer(), language)
-	themeRow := v.box("group-row", true, 10, true, themeIcon, v.label("主题", "node-name"), v.spacer(), theme)
-	if v.mobile {
-		v.group("", languageRow, themeRow)
-	} else {
-		languageRow.setClasses("")
-		themeRow.setClasses("")
-		v.group("", v.box("group-row", true, 28, false, languageRow, themeRow))
-	}
+	v.group("应用",
+		v.settingsRow("通用", "", false, func() { u.openDetail("general") }),
+		v.settingsRow("备份和同步", "", false, u.openBackups),
+		v.settingsRow("连通性测试", "", false, u.openConnectivity),
+		v.settingsRow("代理泄漏检测", "", false, func() { u.openExternal("https://browserleaks.com/ip") }),
+		v.settingsRow("关于", appmeta.Version, false, func() { u.popup = &popup{kind: "about", title: "关于"}; u.notify() }),
+	)
 
 	dnsRow := v.settingsRow("DNS设置", "", false, u.openDNS)
 	dnsRow.setClasses(dnsRow.classes + " settings-align")
@@ -363,8 +344,6 @@ func (v *nativeView) settingsPage() {
 	default:
 		v.group("连接", proxyRow, tcpRow, udpRow, routingRow, dnsRow)
 	}
-	v.group("高级", v.settingsRow("连通性测试", "", false, u.openConnectivity), v.settingsRow("代理泄漏检测", "", false, func() { u.openExternal("https://browserleaks.com/ip") }), v.settingsRow("备份", "", false, u.openBackups), v.settingsRow("关于", appmeta.Version, false, func() { u.popup = &popup{kind: "about", title: "关于"}; u.notify() }))
-
 }
 func (u *UI) testVisibleNodes() {
 	nodes := filterNodes(u.state.Config.Nodes, u.field("search").Text())
@@ -425,9 +404,6 @@ func confirmText(d *deletion) string {
 	}
 	if d.kind == "localnodes" {
 		return "确定删除所有本地节点？"
-	}
-	if d.kind == "logs" {
-		return "清空代理日志、DNS日志和应用日志？"
 	}
 	return "删除「" + d.name + "」？"
 }

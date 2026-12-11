@@ -80,9 +80,15 @@ func (v *nativeView) listRange(key string, total int) (int, int, *widget) {
 	return start, end, pager
 }
 
-// The frame fits short lists while its viewport caps long lists to the page.
 func (v *nativeView) listViewport(list *widget) {
 	v.editorScroll = v.create("scroll", props{classes: "editor-scroll", expand: true})
 	v.pack(v.editorScroll, list)
 	v.pack(v.body, v.box("panel group list-frame scroll-frame", false, 0, true, v.editorScroll))
+}
+
+// Put the card inside the viewport so that short lists keep their natural height.
+func (v *nativeView) fitListViewport(card *widget) {
+	v.editorScroll = v.create("scroll", props{classes: "scroll-gutter", expand: true})
+	v.pack(v.editorScroll, card)
+	v.pack(v.body, v.editorScroll)
 }

@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/goccy/go-json"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
@@ -68,5 +70,21 @@ func run() error {
 	defer signal.Stop(signals)
 	go func() { <-signals; app.Shutdown(nil); _ = closeLog(); os.Exit(0) }()
 	logger.Info("application started")
-	return native.Run(app, logger)
+	err = native.Run(app, logger)
+	if !errors.Is(err, native.ErrAppRestart) {
+		return err
+	}
+	app.Shutdown(nil)
+	if err = lock.Close(); err != nil {
+		return err
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(executable)
+	if err = cmd.Start(); err != nil {
+		return err
+	}
+	return cmd.Process.Release()
 }
