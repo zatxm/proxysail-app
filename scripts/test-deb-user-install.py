@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory(prefix='proxysail-deb-user-') as temporary:
     (payload/'licenses/fixture.txt').write_text('license version 1\n')
     (payload/'licenses/fixture.txt').chmod(0o444)
     binaries = ('proxysail', 'proxysail-core')
-    for name in (*binaries, 'COPYING.fixture', 'README.md', 'README.en.md', 'THIRD_PARTY.md', 'LICENSE'):
+    for name in (*binaries, 'COPYING.fixture', 'README.md', 'README.en.md', 'LICENSE'):
         (payload/name).write_text('fixture version 1\n')
     desktop_home = work/'Desktop User'
     data = desktop_home/'.proxysail/config.json'
@@ -85,6 +85,7 @@ exec "$@"
     assert f'Exec="{target}/proxysail"' in menu.read_text()
     assert (prefix/'share/icons/hicolor/256x256/apps/proxysail.png').is_file()
     assert data.read_text() == 'preserve this profile'
+    (target/'THIRD_PARTY.md').write_text('legacy notice index\n')
     (payload/'proxysail').write_text('fixture version 2\n')
     (payload/'licenses/fixture.txt').chmod(0o644)
     (payload/'licenses/fixture.txt').write_text('license version 2\n')
@@ -95,6 +96,7 @@ exec "$@"
     run('postinst', 'configure', dict(env, SUDO_USER='another-admin'))
     assert (target/'proxysail').read_text() == 'fixture version 2\n'
     assert (target/'licenses/fixture.txt').read_text() == 'license version 2\n'
+    assert not (target/'THIRD_PARTY.md').exists()
     run('postinst', 'configure', {key: value for key, value in env.items() if key != 'SUDO_USER'})
     run('prerm', 'remove')
     assert not target.exists() and not (prefix/'bin/proxysail').is_symlink()
@@ -117,8 +119,11 @@ exec "$@"
         assert helper.isfile() and helper.uid == 0 and helper.mode == 0o755
         process.stdout.close()
         assert process.wait() == 0
-        for name in ('proxysail', 'proxysail-core', 'README.md', 'README.en.md'):
+        for name in ('proxysail', 'proxysail-core', 'README.md', 'README.en.md', 'LICENSE',
+                     'licenses/COPYING.noto-emoji', 'licenses/COPYING.shadowrocket-lua', 'licenses/routing-data-sources.json'):
             assert f'usr/share/proxysail/{name}' in names
+        assert any(name.startswith('usr/share/proxysail/licenses/modules/') for name in names)
+        assert not any(Path(name).name == 'THIRD_PARTY.md' for name in names)
         assert not any(Path(name).name in ('sing-box','sing-box-vpn','proxysail-tun','libcronet.so') for name in names)
         assert all(name.startswith('usr/share/proxysail/') or name == 'usr/libexec/proxysail-tun-worker' for name in names)
         control = work/'control'

@@ -21,6 +21,8 @@ Source: "..\..\build\bin\proxysail-tun-worker.exe"; DestDir: "{commonpf}\ProxySa
 Source: "..\..\build\bin\wintun.dll"; DestDir: "{commonpf}\ProxySail\TUN"; Flags: ignoreversion
 Source: "..\..\build\bin\wintun-LICENSE.txt"; DestDir: "{commonpf}\ProxySail\TUN"; Flags: ignoreversion
 Source: "..\..\build\notices\*"; DestDir: "{app}\notices"; Flags: recursesubdirs
+[InstallDelete]
+Type: files; Name: "{app}\notices\THIRD_PARTY.md"
 [Icons]
 Name: "{userprograms}\ProxySail"; Filename: "{app}\ProxySail.exe"; IconFilename: "{app}\proxysail.ico"; AppUserModelID: "org.proxysail.desktop"
 [Registry]

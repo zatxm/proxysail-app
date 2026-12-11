@@ -58,5 +58,3 @@ iOS 15及以上可导入WireGuard节点，选中后使用**全局**连接，并�
 添加同步服务，再使用「立即同步」。支持 WebDAV、S3、GitHub Gist、Gitee、Gitea、GitLab、Google Drive、OneDrive 和百度网盘。在不同设备使用同一云端文件和备份密码。两边都修改了同一类数据时会提示冲突。可核对后选择「从云端恢复」或「覆盖云端备份」。桌面端可保存凭据并启用自动同步。同步服务的「代理」开关使用 ProxySail 当前连接。已下载的规则库随本地备份保存。
 
 数据目录在 Linux 和 macOS 默认使用 `~/.proxysail`。Windows 使用安装时选择的目录，默认是 `%USERPROFILE%\.proxysail`。卸载会保留数据目录。
-
-[第三方许可说明](THIRD_PARTY.md)

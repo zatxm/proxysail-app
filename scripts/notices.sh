@@ -2,7 +2,8 @@
 set -euo pipefail
 dir=build/notices
 mkdir -p "$dir/modules"
-cp README.md README.en.md LICENSE THIRD_PARTY.md packaging/COPYING.* "$dir/"
+rm -f "$dir/THIRD_PARTY.md"
+cp README.md README.en.md LICENSE packaging/COPYING.* "$dir/"
 tar -xOzf internal/ruledata/assets/proxysail-core-rules.tar.gz ./sources.json > "$dir/routing-data-sources.json"
 modules=$(GOWORK=off go list -deps -f '{{with .Module}}{{.Path}} {{.Dir}}{{end}}' . | sort -u)
 while read -r name path; do

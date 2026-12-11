@@ -9,8 +9,9 @@ prefix=${PROXYSAIL_INSTALL_PREFIX:-"$HOME/.local"}
 target="$prefix/opt/proxysail"
 mkdir -p "$target" "$prefix/bin" "$prefix/share/applications" "$prefix/share/icons/hicolor/scalable/apps"
 install -m 755 proxysail proxysail-core uninstall.sh "$target/"
-install -m 644 README.md README.en.md THIRD_PARTY.md LICENSE "$target/"
+install -m 644 README.md README.en.md LICENSE "$target/"
 cp -R --remove-destination licenses "$target/"
+rm -f "$target/THIRD_PARTY.md"
 ln -sfn "$target/proxysail" "$prefix/bin/proxysail"
 install -m 644 proxysail.svg "$prefix/share/icons/hicolor/scalable/apps/proxysail.svg"
 cat > "$prefix/share/applications/proxysail.desktop" <<EOF

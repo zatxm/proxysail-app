@@ -58,5 +58,3 @@ Choose which data to back up or sync. **App settings** includes all General and 
 Add a sync service, then select **Sync now**. Services include WebDAV, S3, GitHub Gist, Gitee, Gitea, GitLab, Google Drive, OneDrive, and Baidu Netdisk. Use the same cloud file and backup password on both devices. If both devices change the same category, ProxySail reports a conflict. Review the changes, then choose **Restore from cloud** or **Overwrite cloud backup**. On desktop you can save credentials and enable automatic sync. The service's **Proxy** switch uses your active ProxySail connection. Local backups include the downloaded rule database.
 
 The data folder defaults to `~/.proxysail` on Linux and macOS. Windows uses the folder chosen during installation, defaulting to `%USERPROFILE%\.proxysail`. Uninstalling the app keeps this folder.
-
-[Third-party notices](THIRD_PARTY.md)

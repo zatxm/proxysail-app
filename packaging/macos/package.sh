@@ -8,6 +8,7 @@ install -m755 build/bin/proxysail-core "$app/Contents/MacOS/proxysail-core"
 mkdir -p "$payload/Library/PrivilegedHelperTools"
 install -m755 build/bin/proxysail-tun-worker "$payload/Library/PrivilegedHelperTools/org.proxysail.tun"
 install -m644 packaging/macos/ProxySail.icns "$app/Contents/Resources/"
+rm -f "$app/Contents/Resources/notices/THIRD_PARTY.md"
 cp -R build/notices "$app/Contents/Resources/"
 cat >"$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
