@@ -124,6 +124,25 @@ func backupGlyph(name string) *ui.Element {
 			arc(10, 10, 7, 25, 315)
 			to(17, 8)
 			path(17, 3.5, 17, 8, 12.5, 8)
+		case "port":
+			path(2.5, 4, 17.5, 4, 17.5, 13, 14, 13, 14, 16.5, 6, 16.5, 6, 13, 2.5, 13, 2.5, 4)
+			for _, x := range []float32{6, 10, 14} {
+				line(x, 5, x, 8)
+			}
+		case "info":
+			arc(10, 10, 8, 0, 360)
+			circle(10, 6.5, 1, ink)
+			line(10, 9, 10, 14)
+		case "file-link":
+			path(8, 12, 6, 14, 4, 14, 2, 12, 2, 10, 6, 6, 8, 6)
+			path(12, 8, 14, 6, 16, 6, 18, 8, 18, 10, 14, 14, 12, 14)
+			line(7, 13, 13, 7)
+		case "folder":
+			path(2, 16, 2, 5, 8, 5, 10, 7, 18, 7, 18, 16, 2, 16)
+		case "close":
+			strokeWidth = 1.12
+			line(7.2, 7.2, 12.8, 12.8)
+			line(12.8, 7.2, 7.2, 12.8)
 		case "eye":
 			stroke.MoveTo(1.5*scale, 10*scale)
 			stroke.CubicTo(4*scale, 5.6*scale, 7*scale, 4*scale, 10*scale, 4*scale)

@@ -376,9 +376,13 @@ func (v *nativeView) flush() {
 }
 func (v *nativeView) refresh() {
 	u := v.ui
-	u.showPendingAppUpdate()
 	v.refreshBanners()
 	v.syncPopup()
+	u.showPendingAppUpdate()
+	if v.popupShown != u.popup {
+		v.syncPopup()
+	}
+	v.refreshUpdateProgress()
 	v.applyTheme()
 	v.refreshLanguage()
 	checkingUpdate := u.checkingUpdate || u.updatingApp

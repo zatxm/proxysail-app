@@ -2,17 +2,15 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"github.com/goccy/go-json"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
 	"syscall"
 	"time"
 
+	"github.com/goccy/go-json"
 	"github.com/zatxm/proxysail-app/internal/appmeta"
 	"github.com/zatxm/proxysail-app/internal/desktop"
 	"github.com/zatxm/proxysail-app/internal/dnscheck"
@@ -55,7 +53,14 @@ func run() error {
 		return err
 	}
 	defer lock.Close()
-	if err := lockInstance(lock); err != nil {
+	if err = lockInstance(lock); err != nil && len(os.Args) == 2 && os.Args[1] == native.RestartAfterUpdateArg {
+		// The updated process starts before the old process releases its services and lock.
+		for deadline := time.Now().Add(20 * time.Second); err != nil && time.Now().Before(deadline); {
+			time.Sleep(100 * time.Millisecond)
+			err = lockInstance(lock)
+		}
+	}
+	if err != nil {
 		return fmt.Errorf("锁定应用数据目录失败: %w", err)
 	}
 	logger, logs, closeLog := desktop.NewLogger(dir)
@@ -70,21 +75,5 @@ func run() error {
 	defer signal.Stop(signals)
 	go func() { <-signals; app.Shutdown(nil); _ = closeLog(); os.Exit(0) }()
 	logger.Info("application started")
-	err = native.Run(app, logger)
-	if !errors.Is(err, native.ErrAppRestart) {
-		return err
-	}
-	app.Shutdown(nil)
-	if err = lock.Close(); err != nil {
-		return err
-	}
-	executable, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	cmd := exec.Command(executable)
-	if err = cmd.Start(); err != nil {
-		return err
-	}
-	return cmd.Process.Release()
+	return native.Run(app, logger)
 }

@@ -254,18 +254,42 @@ func TestNativeWindowDNSAndAbout(t *testing.T) {
 	}
 	installed := time.Date(2026, 12, 7, 7, 36, 56, 0, time.UTC)
 	release := desktop.AppRelease{Tag: "v26.1207.153656", VersionTime: installed, Page: "https://github.com/zatxm/proxysail-app/releases/tag/v26.1207.153656"}
-	u.showAppRelease(nil, release, installed)
+	u.finishAppUpdateCheck(false, release, installed, nil)
 	pump()
-	if u.popup.kind != "message" || u.popup.link != "当前没有可用的更新。" || u.popup.previous != nil {
+	if u.popup == nil || u.popup.kind != "update-check" || u.popup.title != "检查更新" || u.popup.link != "当前没有可用的更新。" {
 		t.Fatal("same version should be reported as current")
 	}
-	u.closePopup()
-	u.showAppRelease(nil, release, installed.Add(-time.Second))
+	button("确定").click()
 	pump()
-	if u.popup.kind != "app-update" || u.popup.releaseTag != release.Tag || u.popup.previous != nil {
+	u.finishAppUpdateCheck(false, release, installed.Add(-time.Second), nil)
+	pump()
+	if u.popup != nil || u.appUpdateStatus != "适用于此设备的安装包暂不可下载，请稍后重试。" {
+		t.Fatal("an unavailable installer should be reported inline")
+	}
+	release.Asset.Name = "fixture"
+	other := &popup{kind: "message", title: "提示", link: "消息"}
+	u.popup = other
+	pump()
+	u.finishAppUpdateCheck(false, release, installed.Add(-time.Second), nil)
+	pump()
+	if u.popup != other || u.pendingUpdate == nil {
+		t.Fatal("update prompt must wait until the current dialog closes")
+	}
+	u.closePopup()
+	pump()
+	if u.popup == nil || u.popup.kind != "app-update" || u.popup.title != "更新ProxySail" || u.popup.release.Tag != release.Tag {
 		t.Fatal("new release dialog")
 	}
-	button("更新").click()
+	var showsVersions bool
+	for _, w := range v.widgets {
+		if w.text == appmeta.Version+" → 26.1207.153656" {
+			showsVersions = true
+		}
+	}
+	if !showsVersions || !hasClass(button("查看版本说明").classes, "icon-only") {
+		t.Fatal("the confirmation should show the version change and a release-notes icon")
+	}
+	button("查看版本说明").click()
 	wait()
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {

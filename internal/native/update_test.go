@@ -39,8 +39,9 @@ func TestGeneralUpdateSettings(t *testing.T) {
 		t.Fatal("missing update timing")
 		return false
 	}
-	if hintVisible() || button("更新状态").visible {
-		t.Fatal("timing and status visible before enabling or checking")
+	check := button("检查更新")
+	if hintVisible() || !hasClass(check.classes, "icon-only") || check.pointer.Bounds().W != 34 {
+		t.Fatal("expected a compact check icon and timing hidden while automatic updates are off")
 	}
 	button("代理").click()
 	waitJob(t, u)
@@ -56,19 +57,56 @@ func TestGeneralUpdateSettings(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	v.flush()
-	if !hintVisible() || !button("更新状态").visible || u.appUpdateStatus != desktop.ErrUpdateProxyDisconnected.Error() {
-		t.Fatal("enabling automatic updates should show timing and attempt a check")
+	errorInline := false
+	for _, w := range v.widgets {
+		if w.kind == "label" && w.text == desktop.ErrUpdateProxyDisconnected.Error() && w.parent != nil && w.parent.visible {
+			errorInline = true
+		}
 	}
-	button("更新状态").click()
-	if u.popup == nil || u.popup.title != "更新状态" || u.popup.link != desktop.ErrUpdateProxyDisconnected.Error() {
-		t.Fatal("missing check result")
+	if !hintVisible() || !errorInline || u.popup != nil || button("检查更新") != check {
+		t.Fatal("enabling automatic updates should show timing and report errors inline without rebuilding")
 	}
-	u.closePopup()
-	v.flush()
 	button("自动更新").click()
 	waitJob(t, u)
 	v.flush()
 	if hintVisible() {
 		t.Fatal("timing still visible after disabling automatic updates")
+	}
+}
+
+func TestAppUpdateProgressCanBeDismissed(t *testing.T) {
+	u := testUI(t)
+	v, err := newView(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.dispose()
+	v.render()
+	u.updatingApp, u.updatePercent = true, 64
+	v.flush()
+	v.tester.Step()
+	progress := v.updateProgress
+	bounds := progress.layer.Bounds()
+	if v.doc.OverlayOpen() || bounds.W == 0 || bounds.X+bounds.W != float32(v.tester.Width) ||
+		bounds.Y+bounds.H != float32(v.tester.Height) || progress.title.Text() != downloadingUpdate || progress.percent.Text() != "64%" {
+		t.Fatalf("expected a nonmodal download progress card in the bottom right: %+v", bounds)
+	}
+	u.updatePercent = 100
+	v.flush()
+	v.tester.Step()
+	if progress.title.Text() != installingUpdate || progress.percent.Text() != "100%" {
+		t.Fatal("missing installation phase")
+	}
+	close := progress.close.Bounds()
+	v.tester.Click(close.X+close.W/2, close.Y+close.H/2)
+	if !u.updateProgressHidden || !u.updatingApp {
+		t.Fatal("dismissing the progress card must keep the update running")
+	}
+	u.updatingApp = false
+	v.showUpdateNotice("更新失败，请在通用设置中查看。")
+	v.flush()
+	v.tester.Step()
+	if v.doc.OverlayOpen() || v.updateNotice.layer.Bounds().W == 0 {
+		t.Fatal("installation failures should show a nonmodal notification")
 	}
 }

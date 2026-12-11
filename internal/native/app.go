@@ -41,58 +41,60 @@ type deletion struct {
 	run            func()
 }
 type UI struct {
-	syncPrefs                               cloudbackup.Preferences
-	syncDraft                               cloudbackup.Target
-	syncBusy                                bool
-	syncStatus                              string
-	syncAction, syncTarget                  string
-	syncTests                               map[string]syncProbe
-	nextCloudSync                           time.Time
-	checkingUpdate, updatingApp, restartApp bool
-	nextAppCheck                            time.Time
-	pendingRelease                          *desktop.AppRelease
-	appUpdateStatus                         string
-	updatePercent                           int
-	networkQuery                            atomic.Value
-	networkPolling                          atomic.Bool
-	appLogPolling                           atomic.Bool
-	memoryVisible                           atomic.Bool
-	networkPage                             traffic.Page
-	logRequest                              uint64
-	logControl                              int
-	logPending                              bool
-	history                                 []screen
-	popup                                   *popup
-	expanded                                map[string]bool
-	fileID, detail                          string
-	result                                  string
-	version                                 atomic.Int64
-	traffic                                 atomic.Bool
-	backend                                 *desktop.App
-	state                                   desktop.State
-	status                                  desktop.Status
-	page, editor                            string
-	draft                                   profile.Node
-	rule                                    profile.Rule
-	confirm                                 *deletion
-	busy                                    bool
-	actionID, busyControl, testControl      int
-	testing                                 bool
-	testNotice                              string
-	savingSettings                          bool
-	err, notice                             string
-	fields                                  map[string]*field
-	delays                                  map[string]int64
-	connectedProbe                          context.CancelFunc
-	connectedProbeID                        string
-	connectedDelay                          int64
-	updates                                 chan update
-	done                                    chan struct{}
-	notify                                  func()
-	view                                    *nativeView
-	dirty, nodesDirty, resetScroll          bool
-	fileDialogOpen                          bool
-	focus                                   string
+	syncPrefs                                    cloudbackup.Preferences
+	syncDraft                                    cloudbackup.Target
+	syncBusy                                     bool
+	syncStatus                                   string
+	syncAction, syncTarget                       string
+	syncTests                                    map[string]syncProbe
+	nextCloudSync                                time.Time
+	checkingUpdate, updatingApp, updateInstalled bool
+	nextAppCheck                                 time.Time
+	pendingUpdate                                *popup
+	automaticUpdatePrompt                        bool
+	appUpdateStatus, failedUpdateDir             string
+	updatePercent                                int
+	updateProgressHidden                         bool
+	networkQuery                                 atomic.Value
+	networkPolling                               atomic.Bool
+	appLogPolling                                atomic.Bool
+	memoryVisible                                atomic.Bool
+	networkPage                                  traffic.Page
+	logRequest                                   uint64
+	logControl                                   int
+	logPending                                   bool
+	history                                      []screen
+	popup                                        *popup
+	expanded                                     map[string]bool
+	fileID, detail                               string
+	result                                       string
+	version                                      atomic.Int64
+	traffic                                      atomic.Bool
+	backend                                      *desktop.App
+	state                                        desktop.State
+	status                                       desktop.Status
+	page, editor                                 string
+	draft                                        profile.Node
+	rule                                         profile.Rule
+	confirm                                      *deletion
+	busy                                         bool
+	actionID, busyControl, testControl           int
+	testing                                      bool
+	testNotice                                   string
+	savingSettings                               bool
+	err, notice                                  string
+	fields                                       map[string]*field
+	delays                                       map[string]int64
+	connectedProbe                               context.CancelFunc
+	connectedProbeID                             string
+	connectedDelay                               int64
+	updates                                      chan update
+	done                                         chan struct{}
+	notify                                       func()
+	view                                         *nativeView
+	dirty, nodesDirty, resetScroll               bool
+	fileDialogOpen                               bool
+	focus                                        string
 }
 
 func newUI(backend *desktop.App, notify func()) *UI {

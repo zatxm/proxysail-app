@@ -394,9 +394,6 @@ func (w *widget) paintLineIcon(p *ui.Painter, icon string) {
 	case "activity":
 		start := float32(time.Now().UnixMilli()%780) * (2 * math.Pi / 780)
 		arc(0, 0, 6, start, start+1.5*math.Pi)
-	case "home":
-		path(pair(-8, -1), pair(0, -8), pair(8, -1))
-		path(pair(-6, 0), pair(-6, 7), pair(-2, 7), pair(-2, 2), pair(2, 2), pair(2, 7), pair(6, 7), pair(6, 0))
 	case "data":
 		line(-8, 7, 8, 7)
 		path(pair(-6, 7), pair(-6, 0), pair(-3, 0), pair(-3, 7))

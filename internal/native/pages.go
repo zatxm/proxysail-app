@@ -274,6 +274,10 @@ func (v *nativeView) dataPage() {
 	v.group("", v.box("group-row", true, 12, false, v.box("", false, 4, true, v.label("自动删除", "node-name wrap"), v.label("超过保留天数的代理、DNS和应用日志会被删除", "help wrap")), retention), proxy, dns)
 }
 func (u *UI) changeSettings(change func(*profile.Settings)) {
+	u.changeSettingsThen(change, nil)
+}
+
+func (u *UI) changeSettingsThen(change func(*profile.Settings), applied func()) {
 	if u.busy {
 		return
 	}
@@ -281,7 +285,12 @@ func (u *UI) changeSettings(change func(*profile.Settings)) {
 	change(&s)
 	notice := u.notice
 	u.savingSettings = true
-	u.submit(func() error { return u.backend.SaveSettings(s) }, func() { u.state.Config.Settings = s })
+	u.submit(func() error { return u.backend.SaveSettings(s) }, func() {
+		u.state.Config.Settings = s
+		if applied != nil {
+			applied()
+		}
+	})
 	u.notice = notice
 }
 func (v *nativeView) settingsPage() {

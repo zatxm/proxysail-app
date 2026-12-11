@@ -10,7 +10,6 @@ import (
 	"github.com/zatxm/proxysail-app/internal/desktop"
 	"github.com/zatxm/proxysail-app/internal/routing"
 	"github.com/zatxm/proxysail-app/internal/traffic"
-	"strconv"
 )
 
 type popup struct {
@@ -19,7 +18,6 @@ type popup struct {
 	kind, title, link, bitmap, qrError     string
 	deletion                               *deletion
 	previous                               *popup
-	releaseTag                             string
 	release                                desktop.AppRelease
 	backupAction, backupTarget, backupPath string
 }
@@ -153,6 +151,11 @@ func (v *nativeView) syncPopup() {
 				v.showBackupDialog(p)
 				return
 			}
+			switch p.kind {
+			case "app-update", "update-check":
+				v.showUpdateDialog(p)
+				return
+			}
 			title := "分享"
 			if p.kind != "share" {
 				title = p.title
@@ -191,26 +194,6 @@ func (v *nativeView) syncPopup() {
 				v.popupError = v.label("", "help error")
 				v.popupError.setVisible(false)
 				v.pack(box, v.popupError)
-			} else if p.kind == "app-update" {
-				width, height = 460, 0
-				v.pack(box, v.dataLabel(p.releaseTag, "node-name"))
-				if p.release.Asset.Name != "" {
-					v.pack(box, v.label("确定后下载并安装更新，完成后自动重启。当前连接将断开。", "help wrap"))
-				}
-				v.pack(box, v.box("", true, 10, false, v.spacer(),
-					v.button("稍后", "secondary", false, false, u.closePopup),
-					v.button("更新", "primary icon-external", false, false, func() { u.installAppRelease(p.release) })))
-			} else if p.kind == "update-progress" {
-				width, height = 440, 0
-				status := v.label("正在下载并校验安装包", "node-name")
-				percent := v.dataLabel("0%", "help")
-				percent.update = func() {
-					percent.setText(strconv.Itoa(u.updatePercent) + "%")
-					if u.updatePercent == 100 {
-						status.setText("正在安装更新")
-					}
-				}
-				v.pack(box, status, percent)
 			} else if p.kind == "about" {
 				width, height = 480, 0
 				keyWidth := float32(110)

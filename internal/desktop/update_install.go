@@ -92,11 +92,12 @@ func updateFormat(executable string) string {
 	return ""
 }
 
-// InstallAppUpdate downloads a platform asset with the digest published by GitHub.
-func (a *App) InstallAppUpdate(ctx context.Context, release AppRelease, progress func(int)) (bool, error) {
+// InstallAppUpdate verifies the package before installation. An installation error
+// returns the directory containing the verified package for manual recovery.
+func (a *App) InstallAppUpdate(ctx context.Context, release AppRelease, progress func(int)) (handedOff bool, failedDirectory string, err error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	version := strings.TrimPrefix(release.Tag, "v")
 	asset := release.Asset
@@ -105,32 +106,37 @@ func (a *App) InstallAppUpdate(ctx context.Context, release AppRelease, progress
 	if !appReleaseTag.MatchString(release.Tag) || name == "" || asset.Name != name ||
 		asset.URL != releaseRoot+"/download/"+release.Tag+"/"+name ||
 		digestErr != nil || len(digest) != sha256.Size || asset.Size < 1 || asset.Size > maxUpdateSize {
-		return false, errors.New("适用于此设备的安装包暂不可下载，请稍后重试。")
+		return false, "", errors.New("适用于此设备的安装包暂不可下载，请稍后重试。")
 	}
 	client, closeClient, err := a.appUpdateClient()
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	defer closeClient()
 	directory, err := os.MkdirTemp("", "proxysail-update-*")
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
-	deferred := false
 	defer func() {
-		if !deferred {
+		if !handedOff && failedDirectory == "" {
 			_ = os.RemoveAll(directory)
 		}
 	}()
 	path := filepath.Join(directory, name)
 	if err = downloadAppUpdate(ctx, client, asset, path, progress); err != nil {
-		return false, err
+		return false, "", err
+	}
+	if err = ctx.Err(); err != nil {
+		return false, "", err
 	}
 	if err = a.Disconnect(); err != nil {
-		return false, err
+		return false, directory, err
 	}
-	deferred, err = applyAppInstaller(path, exe, version)
-	return deferred, err
+	handedOff, err = applyAppInstaller(path, exe, version)
+	if err != nil {
+		return false, directory, err
+	}
+	return handedOff, "", nil
 }
 func verifyUpdatedExecutable(executable, latest string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

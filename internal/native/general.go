@@ -6,10 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 	"unicode"
 
-	"github.com/zatxm/proxysail-app/internal/appmeta"
 	"github.com/zatxm/proxysail-app/internal/profile"
 )
 
@@ -81,43 +79,7 @@ func (v *nativeView) generalPage() {
 		v.group("窗口", rows...)
 	}
 
-	timing := fmt.Sprintf("开启时和每次启动时检查，运行期间每%d小时检查一次。", appUpdateCheckHours)
-	if !v.mobile {
-		timing = fmt.Sprintf("开启时和每次启动时检查，运行期间每%d小时检查一次。确认更新后自动下载、安装并重启。", appUpdateCheckHours)
-	}
-	auto := v.settingToggle("自动更新", func() bool { return u.state.Config.Settings.AutoCheckUpdates }, func(on bool) {
-		u.saveGeneral(func(s *profile.Settings) { s.AutoCheckUpdates = on }, func() {
-			if on {
-				u.nextAppCheck = time.Time{}
-				u.checkAppUpdate(true)
-			} else {
-				u.pendingRelease = nil
-			}
-		})
-	})
-	auto.setTooltip(timing)
-	hint := v.label(timing, "help wrap")
-	hint.setVisible(u.state.Config.Settings.AutoCheckUpdates)
-	autoInfo := v.box("", false, 4, true, v.label("自动更新", "node-name"), hint)
-	rows := []*widget{v.box("group-row", true, 10, false, v.icon("refresh"), autoInfo, auto)}
-	if !v.mobile {
-		proxy := v.settingToggle("代理", func() bool { return u.state.Config.Settings.UpdateViaProxy }, func(on bool) {
-			u.saveGeneral(func(s *profile.Settings) { s.UpdateViaProxy = on }, nil)
-		})
-		rows = append(rows, v.generalRow("layers", "代理", proxy))
-	}
-	v.updateCheck = v.button("检查更新", "secondary no-icon", false, false, func() { u.checkAppUpdate(false) })
-	status := v.button("更新状态", "link icon-only icon-info", false, false, func() {
-		u.popup = &popup{kind: "message", title: "更新状态", link: u.appUpdateStatus}
-		u.notify()
-	})
-	status.update = func() { status.setVisible(u.appUpdateStatus != "" && !u.checkingUpdate && !u.updatingApp) }
-	status.update()
-	number := v.dataLabel(appmeta.Version, "node-name inline-text")
-	number.pointer.Bold()
-	version := v.box("", false, 3, true, v.label("当前版本", "help"), number)
-	rows = append(rows, v.box("group-row", true, 10, false, v.icon("info"), version, status, v.updateCheck))
-	v.settingsSection("应用更新", v.settingsCard(rows...))
+	v.appUpdateSection()
 }
 
 func (v *nativeView) generalSelect(value string, choices []option, onSelect func(string)) *widget {

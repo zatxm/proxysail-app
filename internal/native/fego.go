@@ -23,6 +23,8 @@ import (
 	"go.uber.org/zap"
 )
 
+var homeLogo, _ = png.Decode(bytes.NewReader(icons.WindowPNG))
+
 type option struct{ value, label string }
 type props struct {
 	text, value, placeholder, classes              string
@@ -82,6 +84,8 @@ type nativeView struct {
 	editorScroll                                        *widget
 	popupRoot, popupError                               *widget
 	updateCheck                                         *widget
+	updateProgress                                      appUpdateProgress
+	updateNotice                                        appUpdateNotice
 	popupShown                                          *popup
 	bannerRows                                          [3]*widget
 	dismissedCoreError                                  string
@@ -147,7 +151,10 @@ func newView(u *UI) (*nativeView, error) {
 	v.applyTheme()
 	return v, nil
 }
-func attachWindow(v *nativeView) { v.doc = ui.View(v.shell.pointer.Fill()) }
+func attachWindow(v *nativeView) {
+	overlays := ui.Column(v.buildUpdateNotice(), v.buildUpdateProgress()).AlignItems(ui.End).Gap(0)
+	v.doc = ui.View(ui.Stack(v.shell.pointer.Fill(), overlays).AlignItems(ui.End).Justify(ui.End).Fill())
+}
 func Run(backend *desktop.App, logger *zap.Logger) error {
 	appID, title := "org.proxysail.desktop", appmeta.Name
 	mobile := runtime.GOOS == "android" || runtime.GOOS == "ios"
@@ -185,6 +192,7 @@ func Run(backend *desktop.App, logger *zap.Logger) error {
 	active = v
 	defer func() {
 		close(u.done)
+		u.clearFailedUpdate()
 		if u.connectedProbe != nil {
 			u.connectedProbe()
 		}
@@ -240,9 +248,6 @@ func Run(backend *desktop.App, logger *zap.Logger) error {
 	})
 	err = fegoApp.Run()
 	v.saveWindowState()
-	if err == nil && u.restartApp {
-		return ErrAppRestart
-	}
 	if openErr != nil {
 		return openErr
 	}
@@ -413,6 +418,8 @@ func (v *nativeView) create(kind string, p props) *widget {
 			} else {
 				w.pointer = ui.Button(w.displayText(), w.activate)
 			}
+		} else if hasClass(p.classes, "icon-home") {
+			w.pointer = ui.Row(ui.Image(homeLogo).Size(28, 28)).OnClick(w.activate)
 		} else if lineButton(p.classes) {
 			w.activityIcon = w.lineIcon(18)
 			w.pointer = ui.Row(w.activityIcon).Gap(7).Clip().OnClick(w.activate)
