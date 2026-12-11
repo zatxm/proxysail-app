@@ -67,16 +67,20 @@ func TestPhoneLogToolbarFits(t *testing.T) {
 	defer v.dispose()
 	u.page, u.detail = "data", "network-logs"
 	v.render()
-	for _, language := range []string{"zh", "en"} {
-		u.state.Config.Settings.Language = language
-		v.refresh()
-		v.tester.Step()
-		body := v.body.pointer.Bounds()
-		for _, w := range v.widgets {
-			if hasClass(w.classes, "backup-tab") || w.text == "刷新" || w.text == "清空日志" {
-				r := w.pointer.Bounds()
-				if r.W == 0 || r.X < body.X || r.X+r.W > body.X+body.W+1 {
-					t.Fatalf("log control %q overflows the %s mobile toolbar: %v in %v", w.text, language, r, body)
+	for _, width := range []int{320, 280} {
+		v.tester.Width = width
+		v.tester.Send(fego.Event{Kind: fego.Resize, Width: width, Height: v.tester.Height, Scale: v.tester.Scale})
+		for _, language := range []string{"zh", "en"} {
+			u.state.Config.Settings.Language = language
+			v.refresh()
+			v.tester.Step()
+			body := v.body.pointer.Bounds()
+			for _, w := range v.widgets {
+				if hasClass(w.classes, "backup-tab") || w.text == "刷新" || w.text == "清空日志" {
+					r := w.pointer.Bounds()
+					if r.W == 0 || r.X < body.X || r.X+r.W > body.X+body.W+1 {
+						t.Fatalf("log control %q overflows the %s mobile toolbar at %d px: %v in %v", w.text, language, width, r, body)
+					}
 				}
 			}
 		}

@@ -73,6 +73,7 @@ func (v *nativeView) networkLogPage() {
 	u := v.ui
 	tab := func(kind, title string) *widget {
 		b := v.button(title, "backup-tab no-icon", false, false, func() { u.fetchNetworkLogs(kind, 0) })
+		b.setExpand(v.mobile)
 		b.update = func() {
 			class := "button backup-tab no-icon"
 			if u.networkQuery.Load().(logQuery).Kind == kind {
