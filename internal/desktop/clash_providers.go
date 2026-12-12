@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/zatxm/proxysail-app/internal/profile"
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 )
 
 func clashProviderString(values map[string]any, key string) string {
