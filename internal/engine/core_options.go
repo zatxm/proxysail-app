@@ -56,7 +56,14 @@ func coreOptions(n profile.Node, out map[string]any) {
 	if n.Plugin != "" && n.Plugin != "none" {
 		out["plugin"], out["plugin_opts"] = n.Plugin, n.PluginOpts
 	}
+	if profile.SupportsPacketAddr(n.Kind()) && n.PacketEncoding() == "stream" {
+		out["packet_encoding"] = "stream"
+	}
 	switch n.Kind() {
+	case "anytls":
+		if text("disable-session-reuse") == "true" {
+			out["disable_session_reuse"] = true
+		}
 	case "shadowtls":
 		out["version"] = n.EffectiveOption("version", "1")
 		if out["version"] == "1" {
@@ -200,7 +207,10 @@ func coreOptions(n profile.Node, out map[string]any) {
 		set("group", "authgroup")
 		set("cookie", "cookie")
 	case "trusttunnel":
-		out["quic"] = text("quic") == "true"
+		if n.UsesQUIC() {
+			out["http_version"] = 3
+		}
+		set("client_random_auth_key", "client-random-auth-key")
 	case "juicity":
 		set("pinned_certchain_sha256", "pinned-certchain-sha256")
 		out["congestion_control"] = n.EffectiveOption("congestion-controller", "bbr")
@@ -239,6 +249,9 @@ func coreOptions(n profile.Node, out map[string]any) {
 	if profile.NodeTLSEnabled(n) || n.Kind() == "masque" || n.Kind() == "brook" && text("network") == "wss" {
 		tls := coreTLS(n)
 		out["tls"] = tls
+		if n.Kind() == "trusttunnel" && text("client-random-auth-key") != "" {
+			tls["server_name"] = strings.ToLower(strings.TrimSuffix(n.EffectiveOption("sni", n.EffectiveOption("servername", n.Server)), "."))
+		}
 		if text("ech") != "" {
 			tls["ech"] = map[string]any{"enabled": true, "config": []string{text("ech")}}
 		}

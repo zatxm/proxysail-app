@@ -2,11 +2,19 @@ package desktop
 
 import (
 	"context"
-	"github.com/zatxm/proxysail-app/internal/profile"
+	"errors"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/zatxm/proxysail-app/internal/profile"
+	"go.uber.org/zap"
 )
 
 func (a *App) httpTestNodeContext(ctx context.Context, node profile.Node, s profile.Settings) (int64, error) {
@@ -20,6 +28,47 @@ func (a *App) httpTestNodeContext(ctx context.Context, node profile.Node, s prof
 	}
 	return a.engine.ProbeHTTP(ctx, node, s)
 }
+
+var probeErrorURL = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"'<>]+`)
+
+func (a *App) reportNodeProbeFailure(node profile.Node, upstream profile.UpstreamProxy, err error) error {
+	cause := safeProbeError(node, upstream, err)
+	fields := []zap.Field{zap.String("node", node.Name), zap.String("protocol", node.Kind()), zap.String("error", cause)}
+	if upstream.Enabled {
+		address := net.JoinHostPort(upstream.Server, strconv.Itoa(upstream.Port))
+		fields = append(fields, zap.String("upstream", address))
+		cause = fmt.Sprintf("%s\n前置代理 %s", cause, address)
+	}
+	a.log.Warn("node connectivity test failed", fields...)
+	return errors.New(cause)
+}
+
+func safeProbeError(node profile.Node, upstream profile.UpstreamProxy, err error) string {
+	message := probeErrorURL.ReplaceAllString(err.Error(), "[URL]")
+	secrets := []string{node.Password, node.TextOption("username"), upstream.Username, upstream.Password}
+	if protocol, ok := profile.ProtocolByID(node.Kind()); ok {
+		for _, field := range protocol.Fields {
+			if field.Secret {
+				secrets = append(secrets, node.TextOption(field.Key))
+			}
+		}
+	}
+	slices.SortFunc(secrets, func(a, b string) int { return len(b) - len(a) })
+	pairs := make([]string, 0, 2*len(secrets))
+	for _, secret := range secrets {
+		if secret != "" {
+			pairs = append(pairs, secret, "[redacted]")
+		}
+	}
+	message = strings.NewReplacer(pairs...).Replace(message)
+	message = strings.Join(strings.Fields(message), " ")
+	const maxReasonLength = 512
+	if text := []rune(message); len(text) > maxReasonLength {
+		message = string(text[:maxReasonLength]) + "…"
+	}
+	return message
+}
+
 func (a *App) ClearLogs(kind string) error {
 	if kind == "app" {
 		return a.logs.Clear()

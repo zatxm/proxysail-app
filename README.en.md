@@ -36,6 +36,12 @@ On iOS 15 or later, import and select a WireGuard node, connect in **Global** mo
 
 Use **Latency test** to compare nodes. Choose **Auto select** from a node group’s **More** menu to toggle automatic selection for that group. A lightning icon marks groups with it turned on. The **More** menus of groups and nodes also hold edit, copy, share and delete. When connecting, ProxySail tests the group containing the selected node and uses its fastest available node if auto select is on. Turning it on for the connected group runs a test immediately. On desktop, **Global + TUN** routes system TCP and UDP traffic through ProxySail. Use a platform installer and approve the system prompt when prompted. On Linux, this mode also requires a TUN device, `ip`, and `pkexec`.
 
+### Protocol options
+
+- VLESS accepts encryption settings supplied by your provider. For XDRIVE, select the storage service and enter its location and credentials.
+- If your server supports stream PacketAddr, choose `stream` under **UDP encapsulation**.
+- TrustTunnel accepts your provider's TLS handshake authentication key. AnyTLS lets you disable session reuse per node.
+
 ## Routing, DNS, and logs
 
 - In **Settings → Proxy**, you can allow LAN devices to connect, require a username and password, or configure an upstream proxy.

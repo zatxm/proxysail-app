@@ -256,6 +256,33 @@ func TestNativeWindowDetailedProtocolForms(t *testing.T) {
 					}
 				}
 			}
+			if kind == "vless" {
+				v.inputs["opt.packet-encoding"].edit("stream")
+				pump()
+				if u.field("opt.udp").Text() != "true" {
+					t.Fatal("PacketAddr did not enable UDP forwarding")
+				}
+				v.inputs["opt.network"].edit("xdrive")
+				pump()
+				if v.inputs["server"] != nil || v.inputs["nodePort"] != nil || v.inputs["opt.xdrive.remote_folder"] == nil || v.inputs["opt.tls"] != nil {
+					t.Fatal("XDRIVE form did not replace address and port with storage settings")
+				}
+				v.inputs["opt.xdrive.service"].edit("s3")
+				pump()
+				if v.inputs["opt.xdrive.s3.endpoint"] == nil || v.inputs["opt.xdrive.secret_key"] == nil {
+					t.Fatal("XDRIVE S3 fields missing")
+				}
+				v.inputs["opt.xdrive.service"].edit("google-drive")
+				pump()
+				if v.inputs["opt.xdrive.refresh_token"] == nil || v.inputs["opt.xdrive.s3.endpoint"] != nil {
+					t.Fatal("XDRIVE Google Drive fields did not replace S3 fields")
+				}
+				v.inputs["opt.network"].edit("tcp")
+				pump()
+				if v.inputs["server"] == nil || v.inputs["nodePort"] == nil || v.inputs["opt.xdrive.service"] != nil {
+					t.Fatal("returning from XDRIVE did not restore the TCP form")
+				}
+			}
 			v.inputs["opt.tls"].click()
 			pump()
 		}

@@ -274,6 +274,26 @@ func parseSingOutbound(o map[string]any, name string) (Node, error) {
 	if kind == "snell" {
 		allowed = append(allowed, "version", "mode", "multiplex")
 	}
+	switch kind {
+	case "vless":
+		allowed = append(allowed, "encryption")
+		if network := mapString(mapObject(o, "transport"), "type"); network == "xdrive" {
+			allowed = append(allowed, "multiplex")
+		}
+	case "anytls":
+		allowed = append(allowed, "disable_session_reuse")
+	case "trusttunnel":
+		allowed = append(allowed, "client_random_auth_key", "http_version", "quic")
+	}
+	packetKind := kind
+	if kind == "shadowsocks" {
+		packetKind = "ss"
+	} else if kind == "socks" {
+		packetKind = "socks5"
+	}
+	if SupportsPacketAddr(packetKind) {
+		allowed = append(allowed, "packet_encoding")
+	}
 	if kind == "shadowsocks" || kind == "ss" {
 		allowed = append(allowed, "plugin_opts")
 	}
@@ -301,6 +321,34 @@ func parseSingOutbound(o map[string]any, name string) (Node, error) {
 		name = server
 	}
 	n := Node{ID: ID(), Type: kind, Name: name, Server: server, Port: port, Password: mapString(o, "password")}
+	put(&n, "packet-encoding", o["packet_encoding"])
+	switch kind {
+	case "vless":
+		put(&n, "encryption", o["encryption"])
+		if mux := mapObject(o, "multiplex"); mux != nil {
+			if err := unsupportedKeys(mux, "enabled", "protocol"); err != nil {
+				return Node{}, err
+			}
+			if protocol := mapString(mux, "protocol"); protocol != "" && protocol != "mux.cool" {
+				return Node{}, errors.New("XDRIVE 节点只支持 VLESS Mux.Cool")
+			}
+			put(&n, "mux", mux["enabled"])
+		}
+	case "anytls":
+		put(&n, "disable-session-reuse", o["disable_session_reuse"])
+	case "trusttunnel":
+		put(&n, "client-random-auth-key", o["client_random_auth_key"])
+		put(&n, "quic", o["quic"])
+		switch mapString(o, "http_version") {
+		case "", "0":
+		case "2":
+			n.SetOption("quic", false)
+		case "3":
+			n.SetOption("quic", true)
+		default:
+			return Node{}, errors.New("TrustTunnel HTTP 版本须为 2 或 3")
+		}
+	}
 	if kind == "hysteria2" {
 		put(&n, "ports", o["server_ports"])
 		put(&n, "hop-interval", o["hop_interval"])
@@ -331,7 +379,7 @@ func parseSingOutbound(o map[string]any, name string) (Node, error) {
 		n.SetOption("tls", false)
 	}
 	if tls := mapObject(o, "tls"); tls != nil {
-		if err := unsupportedKeys(tls, "enabled", "server_name", "insecure", "alpn", "utls", "reality"); err != nil {
+		if err := unsupportedKeys(tls, "enabled", "server_name", "insecure", "alpn", "utls", "reality", "ech"); err != nil {
 			return Node{}, err
 		}
 		if tls["certificate"] != nil || tls["certificate_path"] != nil || tls["client_certificate"] != nil || tls["client_certificate_path"] != nil {
@@ -341,6 +389,18 @@ func parseSingOutbound(o map[string]any, name string) (Node, error) {
 		put(&n, "sni", tls["server_name"])
 		put(&n, "skip-cert-verify", tls["insecure"])
 		put(&n, "alpn", tls["alpn"])
+		if ech := mapObject(tls, "ech"); ech != nil {
+			if err := unsupportedKeys(ech, "enabled", "config"); err != nil {
+				return Node{}, err
+			}
+			if mapString(ech, "enabled") == "true" {
+				config := mapList(ech, "config")
+				if len(config) != 1 {
+					return Node{}, errors.New("请提供一份内联 ECH 配置")
+				}
+				put(&n, "ech", config[0])
+			}
+		}
 		if utls := mapObject(tls, "utls"); utls != nil {
 			if err := unsupportedKeys(utls, "enabled", "fingerprint"); err != nil {
 				return Node{}, err
@@ -369,7 +429,14 @@ func parseSingOutbound(o map[string]any, name string) (Node, error) {
 			n.Type = "https"
 		}
 	}
-	if tr := mapObject(o, "transport"); tr != nil {
+	if tr := mapObject(o, "transport"); mapString(tr, "type") == "xdrive" {
+		if err := unsupportedKeys(tr, "type", "xdrive"); err != nil {
+			return Node{}, err
+		}
+		if err := importXDrive(&n, mapObject(tr, "xdrive"), false); err != nil {
+			return Node{}, err
+		}
+	} else if tr != nil {
 		network := mapString(tr, "type")
 		transportFields := []string{"type", "path", "service_name", "headers", "host", "method"}
 		if network == "ws" || network == "websocket" {
@@ -429,7 +496,8 @@ func parseV2Outbound(o map[string]any, name string) ([]Node, error) {
 	if err := unsupportedKeys(o, "protocol", "tag", "settings", "streamSettings", "mux"); err != nil {
 		return nil, err
 	}
-	if mux := mapObject(o, "mux"); mux != nil && mapString(mux, "enabled") != "false" {
+	isXDrive := mapString(o, "protocol") == "vless" && mapString(mapObject(o, "streamSettings"), "network") == "xdrive"
+	if mux := mapObject(o, "mux"); mux != nil && mapString(mux, "enabled") != "false" && !isXDrive {
 		return nil, errors.New("暂不支持导入启用旧式 V2Ray Mux 的出站")
 	}
 	kind := strings.ToLower(mapString(o, "protocol"))
@@ -443,6 +511,15 @@ func parseV2Outbound(o map[string]any, name string) ([]Node, error) {
 		return nil, fmt.Errorf("不支持的 V2Ray 出站类型 %s", kind)
 	}
 	settings := mapObject(o, "settings")
+	if isXDrive && mapString(settings, "id") != "" && settings["vnext"] == nil && settings["servers"] == nil {
+		if err := unsupportedKeys(settings, "address", "port", "id", "encryption", "flow", "level"); err != nil {
+			return nil, err
+		}
+		settings = map[string]any{"vnext": []any{map[string]any{
+			"address": settings["address"], "port": settings["port"],
+			"users": []any{map[string]any{"id": settings["id"], "encryption": settings["encryption"], "flow": settings["flow"], "level": settings["level"]}},
+		}}}
+	}
 	if err := unsupportedKeys(settings, "vnext", "servers"); err != nil {
 		return nil, err
 	}
@@ -524,7 +601,17 @@ func parseV2Outbound(o map[string]any, name string) ([]Node, error) {
 			if transport == nil {
 				transport = mapObject(stream, network+"Settings")
 			}
-			if transport != nil {
+			if isXDrive {
+				if security := mapString(stream, "security"); security != "" && security != "none" {
+					return nil, errors.New("XDRIVE 存储连接的 TLS 由存储地址配置")
+				}
+				if err := importXDrive(&n, transport, true); err != nil {
+					return nil, err
+				}
+				if mux := mapObject(o, "mux"); mux != nil {
+					put(&n, "mux", mux["enabled"])
+				}
+			} else if transport != nil {
 				if network == "xhttp" {
 					if err := importXHTTP(&n, transport); err != nil {
 						return nil, err

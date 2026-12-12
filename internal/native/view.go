@@ -642,13 +642,23 @@ func (v *nativeView) homeNodeRow(n profile.Node, last, local bool) (row, delay *
 	u := v.ui
 	delay = v.label("", "help inline-text")
 	name, _ := profile.SplitNodeFlag(n.Name)
-	offline := v.icon("unreachable")
-	offline.setTooltip("节点连通性测试失败")
+	offline := v.button("节点连通性测试失败", "link icon-only icon-unreachable danger", false, false, func() {
+		if u.status.Connected && u.status.ActiveNode == n.ID && u.connectedProbeError != "" {
+			u.popup = &popup{kind: "message", title: "节点连通性测试失败", link: u.connectedProbeError}
+			u.notify()
+		}
+	})
+	if v.mobile {
+		offline.pointer.MinWidth(44).MinHeight(44)
+	}
 	status := v.box("node-measurement", true, 0, false, delay, offline)
 	offline.update = func() {
 		active := u.status.Connected && u.status.ActiveNode == n.ID
 		failed := active && u.connectedDelay < 0
 		offline.setVisible(failed)
+		if failed && offline.tooltip != u.connectedProbeError {
+			offline.setTooltip(u.connectedProbeError)
+		}
 		delay.setVisible(!failed)
 		text := nodeDelayText(u.delays, n.ID)
 		if active {

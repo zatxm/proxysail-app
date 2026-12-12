@@ -513,7 +513,11 @@ func (a *App) TestNodeContext(ctx context.Context, id string) (int64, error) {
 	if node.ID == "" {
 		return 0, errors.New("节点不存在")
 	}
-	return a.testNodeContext(ctx, node, s)
+	ms, err := a.testNodeContext(ctx, node, s)
+	if err != nil && ctx.Err() == nil && !errors.Is(err, context.Canceled) {
+		err = a.reportNodeProbeFailure(node, s.Proxy.Upstream, err)
+	}
+	return ms, err
 }
 
 func (a *App) testNodeContext(ctx context.Context, node profile.Node, s profile.Settings) (int64, error) {

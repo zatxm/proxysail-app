@@ -7,18 +7,19 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"runtime/debug"
 	"sync"
 	"time"
 
 	json "github.com/goccy/go-json"
-	"github.com/zatxm/proxysail-core/v26"
-	"github.com/zatxm/proxysail-core/v26/native"
 	"github.com/zatxm/proxysail-app/internal/coreipc"
 	"github.com/zatxm/proxysail-app/internal/resident"
 	"github.com/zatxm/proxysail-app/internal/traffic"
 	"github.com/zatxm/proxysail-app/internal/tunbridge"
+	"github.com/zatxm/proxysail-core/v26"
+	"github.com/zatxm/proxysail-core/v26/native"
 	"go.uber.org/zap"
 )
 
@@ -233,7 +234,7 @@ func probe(ctx context.Context, req coreipc.Request, parent *proxysail.Runtime) 
 	defer transport.CloseIdleConnections()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, req.Target, nil)
 	if err != nil {
-		response.Error = err.Error()
+		response.Error = "连通性测试URL无效"
 		return response
 	}
 	start := time.Now()
@@ -246,6 +247,10 @@ func probe(ctx context.Context, req coreipc.Request, parent *proxysail.Runtime) 
 		}
 	}
 	if err != nil {
+		var requestErr *url.Error
+		if errors.As(err, &requestErr) {
+			err = requestErr.Err
+		}
 		response.Error = err.Error()
 		return response
 	}

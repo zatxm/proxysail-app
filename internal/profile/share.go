@@ -14,6 +14,9 @@ import (
 func ShareURI(n Node) string {
 	n = n.Clone()
 	NormalizeSS(&n)
+	if n.UsesXDrive() {
+		return protocolURI(n)
+	}
 	b64 := func(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
 	if n.Kind() == "brook" {
 		kind := "server"
@@ -55,6 +58,9 @@ func ShareURI(n Node) string {
 	}
 	if n.Kind() == "vmess" {
 		m := map[string]any{"v": "2", "ps": n.Name, "add": n.Server, "port": strconv.Itoa(n.Port), "id": n.TextOption("uuid"), "aid": n.EffectiveOption("alterId", "0"), "scy": n.EffectiveOption("cipher", "auto"), "net": n.EffectiveOption("network", "tcp"), "type": "none", "host": n.TextOption("transport-host"), "path": n.TextOption("transport-path"), "sni": n.TextOption("sni"), "alpn": n.TextOption("alpn"), "fp": n.TextOption("client-fingerprint")}
+		if encoding := n.PacketEncoding(); encoding == "stream" {
+			m["packetEncoding"] = encoding
+		}
 		if m["net"] == "grpc" {
 			m["path"] = n.TextOption("service-name")
 		}
@@ -106,6 +112,10 @@ func ShareURI(n Node) string {
 		q.Set(key, s)
 	}
 	for key, value := range n.Options {
+		if key == "packet-encoding" && n.PacketEncoding() != "stream" ||
+			key == "disable-session-reuse" && n.TextOption(key) != "true" {
+			continue
+		}
 		if key != "tls" && key != "uuid" && key != "username" && key != "plugin-opts" {
 			put(key, value)
 		}

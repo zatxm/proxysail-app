@@ -12,8 +12,8 @@ import (
 )
 
 func validLegacyFingerprint(s string) bool {
-	switch s {
-	case "", "chrome", "firefox", "safari", "ios", "edge", "random", "randomized", "chrome_psk", "chrome_pq":
+	switch strings.ToLower(s) {
+	case "", "hellochrome_auto", "hellochrome_155", "hellofirefox_auto", "hellofirefox_148", "hellosafari_auto", "hellosafari_26_3", "helloios_auto", "chrome", "firefox", "safari", "ios", "edge", "random", "randomized", "chrome_psk", "chrome_pq":
 		return true
 	}
 	return false
@@ -86,8 +86,36 @@ func validateNodeOptions(n Node) error {
 		}
 	}
 	if n.Kind() == "vless" {
-		if _, err := ParseVLESSEncryption(n.TextOption("encryption")); err != nil {
+		encryption, err := ParseVLESSEncryption(n.TextOption("encryption"))
+		if err != nil {
 			return err
+		}
+		if n.UsesXDrive() {
+			if encryption.Mode == "" {
+				return fmt.Errorf("XDRIVE 必须配置 VLESS 加密")
+			}
+			if _, err := n.XDriveConfig(); err != nil {
+				return err
+			}
+		}
+	}
+	if n.Kind() == "trusttunnel" {
+		if key := n.TextOption("client-random-auth-key"); key != "" {
+			decoded, err := hex.DecodeString(key)
+			if err != nil || len(decoded) > 256 {
+				return fmt.Errorf("TrustTunnel 握手认证密钥须为 1–256 字节的十六进制字符串")
+			}
+			if _, err := netip.ParseAddr(n.EffectiveOption("sni", n.EffectiveOption("servername", n.Server))); err == nil {
+				return fmt.Errorf("TrustTunnel 握手认证需要域名作为 SNI")
+			}
+		}
+	}
+	if encoding := n.PacketEncoding(); encoding != "" && encoding != "none" {
+		if encoding != "stream" || !SupportsPacketAddr(n.Kind()) {
+			return fmt.Errorf("当前节点不支持此 UDP 封装")
+		}
+		if version := n.TextOption("uot-version"); version != "" && version != "0" {
+			return fmt.Errorf("流式 PacketAddr 与 UDP Over TCP 只能选择一种")
 		}
 	}
 	if n.Kind() == "anytls" || n.Kind() == "snell" {

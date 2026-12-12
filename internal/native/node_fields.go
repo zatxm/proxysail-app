@@ -17,7 +17,7 @@ func (v *nativeView) nodeRow(title string, control *widget, below ...*widget) *w
 
 func conditionalNodeField(key string) bool {
 	switch key {
-	case "obfs", "obfs-opts.mode", "lua-file", "plugin", "plugin-opts.Transport", "plugin-opts.mode", "network", "tls", "fragment", "mutual-auth", "trojan-protocol", "private-key-enabled", "version", "http-mask", "http-mask-mode":
+	case "obfs", "obfs-opts.mode", "lua-file", "plugin", "plugin-opts.Transport", "plugin-opts.mode", "network", "xdrive.service", "tls", "fragment", "mutual-auth", "trojan-protocol", "private-key-enabled", "version", "http-mask", "http-mask-mode":
 		return true
 	}
 	return false
@@ -54,7 +54,7 @@ func (v *nativeView) packNodeFields(box *widget, fields []profile.Field) {
 }
 func (v *nativeView) detailedNodeFields(box *widget) {
 	u := v.ui
-	if u.draft.Kind() != "tailscale" {
+	if u.draft.Kind() != "tailscale" && !u.draft.UsesXDrive() {
 		v.pack(box, v.field("server", "地址 *", "域名或IP", false), v.field("nodePort", "端口 *", "1–65535", false))
 	}
 	fields := profile.NodeFields(u.draft)

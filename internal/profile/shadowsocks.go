@@ -54,7 +54,7 @@ func ShadowsocksFields(n Node) []Field {
 			fields = append(fields, xhttpFields()...)
 		}
 	}
-	return append(fields, ssPluginFields(n)...)
+	return combine(fields, []Field{packetAddrField()}, ssPluginFields(n))
 }
 
 func SSPluginFields(plugin string) []Field {

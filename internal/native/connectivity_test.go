@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zatxm/fego/v26"
+	"github.com/zatxm/proxysail-app/internal/desktop"
 	"github.com/zatxm/proxysail-app/internal/profile"
 )
 
@@ -210,7 +212,10 @@ func TestNativeWindowConnectedNodeLatency(t *testing.T) {
 	}))
 	defer proxy.Close()
 
-	u := testUI(t)
+	dir := t.TempDir()
+	logger, logs, closeLogs := desktop.NewLogger(dir)
+	t.Cleanup(func() { _ = closeLogs() })
+	u := testUIWithLogger(t, dir, logger, logs)
 	address, _ := url.Parse(proxy.URL)
 	port, _ := strconv.Atoi(address.Port())
 	node := profile.Node{Name: "Connected node", Type: "http", Server: address.Hostname(), Port: port}
@@ -229,7 +234,7 @@ func TestNativeWindowConnectedNodeLatency(t *testing.T) {
 	settings.Port = listener.Addr().(*net.TCPAddr).Port
 	listener.Close()
 	settings.Mode = "global"
-	settings.TestURL = "http://probe.invalid/test"
+	settings.TestURL = "http://probe.invalid/test?token=probe-test-secret"
 	settings.TestTimeout = 2
 	if err = u.backend.SaveSettings(settings); err != nil {
 		t.Fatal(err)
@@ -279,20 +284,87 @@ func TestNativeWindowConnectedNodeLatency(t *testing.T) {
 	u.connect()
 	waitJob(t, u)
 	pump()
-	if u.connectedDelay != 0 || delay.text != "" {
+	if u.connectedDelay != 0 || delay.text != "" || u.connectedProbeError != "" {
 		t.Fatal("stale connected delay after disconnect")
 	}
 
-	proxy.Close()
+	unavailable := httptest.NewServer(http.NotFoundHandler())
+	upstream := unavailable.Listener.Addr().(*net.TCPAddr)
+	unavailable.Close()
+	settings.Proxy.Upstream = profile.UpstreamProxy{
+		Enabled: true, Type: "socks5", Server: upstream.IP.String(), Port: upstream.Port,
+		Username: "upstream-user-fixture", Password: "upstream-password-fixture",
+	}
+	if err := u.backend.SaveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
 	u.connect()
 	waitProbe()
 	x, _, width, _ = offline.bounds()
-	if u.connectedDelay != -1 || !offline.visible || delay.visible || offline.tooltip == "" || width == 0 || x+width > detailX {
+	if u.connectedDelay != -1 || !offline.visible || delay.visible || !strings.Contains(offline.tooltip, "前置代理 "+upstream.String()) || width == 0 || x+width > detailX {
 		t.Fatal("unreachable warning should appear to the left of the node actions with a tooltip")
 	}
+	var failure string
+	for _, entry := range logs.List() {
+		if entry.Level == "warn" && strings.HasPrefix(entry.Message, "node connectivity test failed") {
+			failure = entry.Message
+		}
+	}
+	if !strings.Contains(failure, "dial tcp "+upstream.String()) || !strings.Contains(failure, "upstream="+upstream.String()) ||
+		strings.Contains(failure, "probe-test-secret") || strings.Contains(failure, "upstream-password-fixture") || strings.Contains(failure, "upstream-user-fixture") {
+		t.Fatalf("missing or unsafe connectivity log: %s", failure)
+	}
+	offline.click()
+	pump()
+	if u.popup == nil || u.popup.link != u.connectedProbeError {
+		t.Fatal("clicking the error icon should show the probe failure")
+	}
+	u.closePopup()
+	pump()
 	detail.choose(t, "修改")
 	pump()
 	if u.editor != "node" || u.draft.ID != node.ID {
 		t.Fatal("latency status changed the details action")
 	}
+}
+
+func TestMobileConnectedNodeErrorOpensDetails(t *testing.T) {
+	u := testUI(t)
+	node := profile.Node{ID: "failed", Name: "Hysteria2 节点", Type: "hysteria2"}
+	u.state.Config.Nodes = []profile.Node{node}
+	u.state.Config.Selected = node.ID
+	u.status.Connected, u.status.ActiveNode = true, node.ID
+	u.connectedProbeID, u.connectedDelay = node.ID, -1
+	u.connectedProbeError = "dial tcp 127.0.0.1:3067: connect: connection refused\n前置代理 " + strings.Repeat("proxy-host-", 12) + ".example:3067"
+	v, err := newView(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.dispose()
+	v.mobile, v.compact = true, true
+	v.buildRoot()
+	v.render()
+	v.tester.Width, v.tester.Height = 320, 590
+	v.tester.Send(fego.Event{Kind: fego.Resize})
+	for _, w := range v.widgets {
+		if w.icon != "unreachable" {
+			continue
+		}
+		button := w.pointer.Bounds()
+		if !w.visible || button.W < 44 || button.H < 44 {
+			t.Fatalf("missing mobile tap target: %+v", button)
+		}
+		v.tester.Click(button.X+button.W/2, button.Y+button.H/2)
+		v.flush()
+		v.tester.Step()
+		if u.popup == nil || u.popup.link != u.connectedProbeError || v.popupRoot == nil {
+			t.Fatal("tapping the failure icon should show the error details")
+		}
+		panel := v.popupRoot.pointer.Bounds()
+		if panel.X < 0 || panel.Y < 0 || panel.X+panel.W > 320 || panel.Y+panel.H > 590 {
+			t.Fatalf("error dialog overflows the phone viewport: %+v", panel)
+		}
+		return
+	}
+	t.Fatal("missing error icon")
 }

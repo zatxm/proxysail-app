@@ -237,7 +237,11 @@ func (n Node) validateProtocol() error {
 	}
 	for _, field := range NodeFields(n) {
 		value := n.TextOption(field.Key)
-		if len(value) > 32768 {
+		limit := 32768
+		if field.Key == "encryption" {
+			limit = maxVLESSEncryptionBytes
+		}
+		if len(value) > limit {
 			return fmt.Errorf("%s过长", field.Title)
 		}
 		if field.Required && strings.TrimSpace(value) == "" {
@@ -255,7 +259,7 @@ func (n Node) validateProtocol() error {
 		if field.Kind == "choice" {
 			valid := false
 			for _, x := range field.Choices {
-				valid = valid || x == value
+				valid = valid || x == value || field.Key == "client-fingerprint" && strings.EqualFold(x, value)
 			}
 			if field.Key == "client-fingerprint" && validLegacyFingerprint(value) {
 				valid = true

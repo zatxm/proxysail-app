@@ -87,6 +87,7 @@ type UI struct {
 	delays                                       map[string]int64
 	connectedProbe                               context.CancelFunc
 	connectedProbeID                             string
+	connectedProbeError                          string
 	connectedDelay                               int64
 	updates                                      chan update
 	done                                         chan struct{}
@@ -477,26 +478,28 @@ func (u *UI) saveEditor() {
 			return
 		}
 		n.PluginOpts = u.field("pluginOpts").Text()
-		portText := u.field("nodePort").Text()
-		if n.Kind() == "tailscale" {
-			portText = "443"
+		switch {
+		case n.UsesXDrive():
+			n.Server, n.Port = "", 0
+		case n.Kind() == "tailscale":
+			n.Server, n.Port = "login.tailscale.com", 443
+		default:
+			port, err := strconv.Atoi(u.field("nodePort").Text())
+			if err != nil {
+				u.err = "服务器端口必须是数字"
+				return
+			}
+			n.Port = port
 		}
-		port, err := strconv.Atoi(portText)
-		if err != nil {
-			u.err = "服务器端口必须是数字"
-			return
-		}
-		n.Port = port
 		if strings.TrimSpace(n.Name) == "" {
-			if n.Kind() == "tailscale" {
+			switch {
+			case n.UsesXDrive():
+				n.Name = u.field("opt.xdrive.remote_folder").Text()
+			case n.Kind() == "tailscale":
 				n.Name = u.field("opt.exit-node").Text()
-			} else {
+			default:
 				n.Name = ssRemark(n.Server, n.Port)
 			}
-		}
-		if n.Kind() == "tailscale" {
-			n.Server = "login.tailscale.com"
-			n.Port = 443
 		}
 		for _, spec := range profile.NodeFields(n) {
 			value := u.field("opt." + spec.Key).Text()
@@ -668,7 +671,7 @@ func (u *UI) probeConnectedNode() {
 		u.connectedProbe()
 		u.connectedProbe = nil
 	}
-	u.connectedProbeID, u.connectedDelay = id, 0
+	u.connectedProbeID, u.connectedDelay, u.connectedProbeError = id, 0, ""
 	if id == "" {
 		return
 	}
@@ -676,12 +679,13 @@ func (u *UI) probeConnectedNode() {
 	u.connectedProbe = cancel
 	go func() {
 		ms, err := u.backend.TestNodeContext(ctx, id)
+		var reason string
 		if err != nil {
-			ms = -1
+			ms, reason = -1, err.Error()
 		}
 		u.post(update{background: true, apply: func() {
 			if ctx.Err() == nil && u.status.Connected && u.status.ActiveNode == id {
-				u.connectedDelay = ms
+				u.connectedDelay, u.connectedProbeError = ms, reason
 			}
 		}})
 	}()

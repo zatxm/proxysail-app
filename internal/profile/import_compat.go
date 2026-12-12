@@ -9,6 +9,9 @@ import (
 )
 
 func finishImportedNode(n *Node) error {
+	if encoding := n.PacketEncoding(); encoding != "" {
+		n.SetOption("packet-encoding", encoding)
+	}
 	if n.Kind() == "hysteria2" {
 		if err := normalizeImportedHysteria2(n); err != nil {
 			return err

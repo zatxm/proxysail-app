@@ -165,14 +165,16 @@ func (n Node) Validate() error {
 	if strings.TrimSpace(n.Name) == "" || len(n.Name) > MaxNodeNameBytes {
 		return errors.New("节点名称不能为空，且不能超过 160 字节")
 	}
-	if len(n.Server) > 253 || strings.TrimSpace(n.Server) != n.Server || strings.ContainsAny(n.Server, "/\\@?# \t\r\n") || n.Server == "" {
-		return errors.New("服务器地址无效，请填写域名或 IP")
-	}
-	if !ValidHost(n.Server) {
-		return errors.New("服务器域名或 IP 地址无效")
-	}
-	if n.Port < 1 || n.Port > 65535 {
-		return errors.New("服务器端口必须为 1–65535")
+	if !n.UsesXDrive() {
+		if len(n.Server) > 253 || strings.TrimSpace(n.Server) != n.Server || strings.ContainsAny(n.Server, "/\\@?# \t\r\n") || n.Server == "" {
+			return errors.New("服务器地址无效，请填写域名或 IP")
+		}
+		if !ValidHost(n.Server) {
+			return errors.New("服务器域名或 IP 地址无效")
+		}
+		if n.Port < 1 || n.Port > 65535 {
+			return errors.New("服务器端口必须为 1–65535")
+		}
 	}
 	if n.Kind() != "ss" && n.Kind() != "ssr" {
 		return n.validateProtocol()
@@ -369,10 +371,22 @@ func parseSS(raw string) (Node, error) {
 	if err != nil {
 		return n, errors.New("链接参数无效")
 	}
-	for key := range values {
-		if key != "plugin" {
+	preferURIQuery(values, "packet-encoding", "packet_encoding", "packetEncoding")
+	for key, entries := range values {
+		if key == "plugin" {
+			continue
+		}
+		if !knownField("ss", key) {
 			return n, fmt.Errorf("不支持的链接参数：%s", key)
 		}
+		if len(entries) != 1 {
+			return n, fmt.Errorf("节点参数重复：%s", key)
+		}
+		value := entries[0]
+		if key == "packet-encoding" {
+			value = strings.ToLower(strings.TrimSpace(value))
+		}
+		n.SetOption(key, value)
 	}
 	if plugin := values.Get("plugin"); plugin != "" {
 		n.Plugin, n.PluginOpts, _ = strings.Cut(plugin, ";")

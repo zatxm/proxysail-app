@@ -45,6 +45,16 @@ func coreOutbound(n profile.Node) map[string]any {
 	case "vless":
 		out["uuid"] = n.TextOption("uuid")
 		out["flow"] = cleanFlow(n.TextOption("flow"))
+		if encryption := n.TextOption("encryption"); encryption != "" && encryption != "none" {
+			out["encryption"] = encryption
+		}
+		if n.UsesXDrive() {
+			delete(out, "server")
+			delete(out, "server_port")
+			delete(out, "flow")
+			settings, _ := n.XDriveConfig()
+			out["transport"] = map[string]any{"type": "xdrive", "xdrive": settings}
+		}
 	case "socks5":
 		out["type"] = "socks"
 		out["version"] = "5"
@@ -111,7 +121,7 @@ func coreOutbound(n profile.Node) map[string]any {
 	case "https", "http2", "trojan", "hysteria", "hysteria2", "anytls", "tuic":
 		tlsEnabled = true
 	case "vmess", "vless":
-		tlsEnabled = n.TextOption("tls") == "true"
+		tlsEnabled = profile.NodeTLSEnabled(n)
 	}
 	if tlsEnabled {
 		tls := coreTLS(n)
@@ -123,7 +133,7 @@ func coreOutbound(n profile.Node) map[string]any {
 		}
 		out["tls"] = tls
 	}
-	if n.Kind() == "vmess" || n.Kind() == "vless" || n.Kind() == "trojan" {
+	if (n.Kind() == "vmess" || n.Kind() == "vless" || n.Kind() == "trojan") && !n.UsesXDrive() {
 		network := n.TextOption("network")
 		if network != "" && network != "tcp" {
 			transport := map[string]any{"type": network}
@@ -211,10 +221,13 @@ func coreOutbound(n profile.Node) map[string]any {
 		}
 	}
 	if n.TextOption("mux") == "true" {
-		if n.Kind() == "snell" {
+		switch {
+		case n.Kind() == "snell":
 			out["multiplex"] = map[string]any{"enabled": true}
-		} else {
-			out["multiplex"] = map[string]any{"enabled": true, "protocol": "smux", "max_connections": 4, "min_streams": 4, "max_streams": 16}
+		case n.UsesXDrive():
+			out["multiplex"] = map[string]any{"enabled": true, "protocol": "mux.cool"}
+		default:
+			out["multiplex"] = map[string]any{"enabled": true, "protocol": "smux", "max_connections": 4, "min_streams": 4}
 		}
 	}
 	coreOptions(n, out)

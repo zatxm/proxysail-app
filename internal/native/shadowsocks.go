@@ -71,6 +71,9 @@ func (v *nativeView) nodeField(spec profile.Field) *widget {
 				return
 			}
 			u.field(id).SetText(value)
+			if spec.Key == "packet-encoding" && value == "stream" {
+				u.field("opt.udp").SetText("true")
+			}
 			if conditionalNodeField(spec.Key) {
 				u.changeSSChoice(spec.Key, value)
 			}

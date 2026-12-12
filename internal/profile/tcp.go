@@ -11,7 +11,7 @@ type TCPSettings struct {
 	MaxRead     *int   `json:"maxRead,omitempty"`
 }
 
-var TCPFingerprints = []string{"Safari15_5", "Safari16_0", "Safari26_3", "Chrome100", "Chrome110", "Chrome120", "Chrome140", "Chrome150", "Firefox109", "Firefox117", "Firefox120", "Firefox148"}
+var TCPFingerprints = []string{"Safari15_5", "Safari16_0", "Safari26_3", "Chrome100", "Chrome110", "Chrome120", "Chrome140", "Chrome150", "Chrome155", "Firefox109", "Firefox117", "Firefox120", "Firefox148"}
 
 func (s TCPSettings) ReadLimit() int {
 	if s.MaxRead == nil {

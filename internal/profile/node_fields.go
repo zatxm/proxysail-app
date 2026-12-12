@@ -6,7 +6,7 @@ import (
 )
 
 // Form fields use the same keys as stored nodes and connection adapters.
-var TLSFingerprints = []string{"Default", "none", "Random", "Safari", "Safari15_3", "Safari15_5", "Safari16_0", "Safari26_3", "ios", "Chrome", "Chrome100", "Chrome110", "Chrome120", "Chrome140", "Chrome150", "Firefox", "Firefox109", "Firefox117", "Firefox120", "Firefox148"}
+var TLSFingerprints = []string{"Default", "none", "Random", "Safari", "Safari15_3", "Safari15_5", "Safari16_0", "Safari26_3", "ios", "Chrome", "Chrome100", "Chrome110", "Chrome120", "Chrome140", "Chrome150", "Chrome155", "Firefox", "Firefox109", "Firefox117", "Firefox120", "Firefox148"}
 var TransportHeaders = []string{"none", "srtp", "utp", "wechat-video", "dtls", "wireguard", "dns"}
 
 func DetailedProtocol(kind string) bool {
@@ -32,12 +32,17 @@ func pluginFields(n Node) []Field {
 }
 func transportNodeFields(n Node) []Field {
 	choices := []string{"tcp", "http", "h2", "ws", "httpupgrade", "mkcp", "grpc", "quic", "xhttp"}
+	if n.Kind() == "vless" {
+		choices = append(choices, "xdrive")
+	}
 	if n.Kind() == "trojan" {
 		choices = []string{"tcp", "ws", "grpc", "httpupgrade", "h2", "xhttp"}
 	}
 	fields := []Field{choose("network", "传输方式", "tcp", choices...)}
 	var extra []Field
 	switch n.TextOption("network") {
+	case "xdrive":
+		extra = xdriveFields(n)
 	case "http", "h2", "ws", "httpupgrade":
 		extra = []Field{f("transport-host", "Host", false), textDefault("transport-path", "路径", "/")}
 		if n.TextOption("network") == "ws" {
@@ -98,10 +103,17 @@ func detailedNodeFields(n Node) []Field {
 			alter.Hint = "md5+aes"
 			fields = append(fields, alter, choose("cipher", "算法", "auto", "none", "auto", "zero", "aes-128-gcm", "chacha20-poly1305"))
 		} else {
-			fields = append(fields, f("encryption", "加密", false), choose("flow", "流控", "none", "none", "xtls-rprx-vision"))
+			encryption := secret("encryption", "VLESS 加密", n.UsesXDrive())
+			encryption.Placeholder = "mlkem768x25519plus.…"
+			fields = append(fields, encryption)
+			if !n.UsesXDrive() {
+				fields = append(fields, choose("flow", "流控", "none", "none", "xtls-rprx-vision"))
+			}
 		}
 		fields = append(fields, transportNodeFields(n)...)
-		fields = append(fields, tlsNodeFields(n, false, false, false, false)...)
+		if !n.UsesXDrive() {
+			fields = append(fields, tlsNodeFields(n, false, false, false, false)...)
+		}
 		fields = append(fields, boolean("mux", "多路复用", "false"), boolean("tfo", "TCP 快速打开", "false"), boolean("udp", "UDP 转发", "false"))
 	case "relay", "socks5", "socks5s", "http", "https", "http2", "http3":
 		fields = []Field{f("username", "用户", false)}
@@ -166,6 +178,9 @@ func detailedNodeFields(n Node) []Field {
 	default:
 		fields = advancedNodeFields(n)
 	}
+	if SupportsPacketAddr(n.Kind()) {
+		fields = append(fields, packetAddrField())
+	}
 	return fields
 }
 
@@ -217,6 +232,13 @@ func knownNodeFields(n Node) []Field {
 				node.SetOption("network", network)
 				fields = append(fields, transportNodeFields(node)...)
 			}
+			if p.ID == "vless" {
+				node.SetOption("network", "xdrive")
+				for _, service := range []string{"local", "s3", "google-drive", "template"} {
+					node.SetOption("xdrive.service", service)
+					fields = append(fields, xdriveFields(node)...)
+				}
+			}
 			for _, plugin := range SSPlugins {
 				node.Plugin = plugin
 				node.SetOption("plugin-opts.mode", "custom")
@@ -236,6 +258,9 @@ func knownNodeFields(n Node) []Field {
 }
 
 func NodeTLSEnabled(n Node) bool {
+	if n.UsesXDrive() {
+		return false
+	}
 	switch n.Kind() {
 	case "shadowtls", "socks5s", "https", "http2", "http3", "trojan", "hysteria", "hysteria2", "anytls", "tuic", "trusttunnel", "openconnect", "juicity":
 		return true

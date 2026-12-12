@@ -7,6 +7,8 @@ import (
 	"strings"
 )
 
+const maxVLESSEncryptionBytes = 64 << 10
+
 type VLESSEncryption struct {
 	Mode    string
 	ZeroRTT bool
@@ -21,7 +23,7 @@ func ParseVLESSEncryption(text string) (VLESSEncryption, error) {
 	}
 	parts := strings.Split(text, ".")
 	invalid := func() (VLESSEncryption, error) { return VLESSEncryption{}, fmt.Errorf("VLESS 加密格式无效") }
-	if len(parts) < 4 || len(text) > 32768 || parts[0] != "mlkem768x25519plus" {
+	if len(parts) < 4 || len(text) > maxVLESSEncryptionBytes || parts[0] != "mlkem768x25519plus" {
 		return invalid()
 	}
 	result.Mode = parts[1]
@@ -37,7 +39,7 @@ func ParseVLESSEncryption(text string) (VLESSEncryption, error) {
 	default:
 		return invalid()
 	}
-	maxPadding := 0
+	maxPadding, maxGaps := 0, 0
 	for _, part := range parts[3:] {
 		if len(part) < 20 {
 			if len(result.Keys) > 0 {
@@ -63,17 +65,19 @@ func ParseVLESSEncryption(text string) (VLESSEncryption, error) {
 			}
 			if len(result.Padding)%2 == 0 {
 				maxPadding += values[2]
+			} else {
+				maxGaps += values[2]
 			}
 			result.Padding = append(result.Padding, values)
 		} else {
 			key, err := base64.RawURLEncoding.DecodeString(part)
-			if err != nil || (len(key) != 32 && len(key) != 1184) || len(result.Keys) >= 8 {
+			if err != nil || (len(key) != 32 && len(key) != 1184) || len(result.Keys) >= 32 {
 				return invalid()
 			}
 			result.Keys = append(result.Keys, key)
 		}
 	}
-	if len(result.Keys) == 0 || maxPadding > 65553 || len(result.Padding) > 32 {
+	if len(result.Keys) == 0 || maxPadding > 65553 || maxGaps > 15000 || len(result.Padding) > 32 {
 		return invalid()
 	}
 	return result, nil

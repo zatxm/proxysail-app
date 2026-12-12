@@ -19,7 +19,7 @@ func advancedNodeFields(n Node) []Field {
 	var fields []Field
 	switch n.Kind() {
 	case "anytls":
-		fields = []Field{placeholder(f("idle-timeout", "空闲超时", false), "30,30,1")}
+		fields = []Field{boolean("disable-session-reuse", "禁用会话复用", "false"), placeholder(f("idle-timeout", "空闲超时", false), "30,30,1")}
 		fields = append(fields, tlsNodeFields(n, true, false, false, true)...)
 		fields = append(fields, udp("true"), boolean("tfo", "快速打开", "false"))
 	case "tuic", "juicity":
@@ -86,7 +86,10 @@ func advancedNodeFields(n Node) []Field {
 		}
 		fields = append(fields, udp("true"))
 	case "openconnect", "trusttunnel":
-		fields = []Field{f("username", "用户", false)}
+		fields = []Field{f("username", "用户", n.Kind() == "trusttunnel")}
+		if n.Kind() == "trusttunnel" {
+			fields = append(fields, boolean("quic", "使用 HTTP/3", "false"), secret("client-random-auth-key", "TLS 握手认证密钥", false))
+		}
 		fields = append(fields, tlsNodeFields(n, true, false, false, false)...)
 		if n.Kind() == "openconnect" {
 			fields = append(fields, placeholder(f("authgroup", "分组", false), "all"))

@@ -197,6 +197,9 @@ func ParseURI(raw string) (Node, error) {
 	}
 	preferURIQuery(q, "skip-cert-verify", "allowInsecure", "insecure", "allow-insecure", "allow_insecure")
 	preferURIQuery(q, "client-fingerprint", "fp", "fingerprint")
+	preferURIQuery(q, "packet-encoding", "packet_encoding", "packetEncoding")
+	preferURIQuery(q, "client-random-auth-key", "client_random_auth_key")
+	preferURIQuery(q, "disable-session-reuse", "disable_session_reuse")
 	if kind == "snell" && n.Password == "" {
 		n.Password = q.Get("psk")
 	}
@@ -329,6 +332,9 @@ func parseVMess(raw string) (Node, error) {
 		if value := get(key); value != "" {
 			n.SetOption(dest, value)
 		}
+	}
+	if encoding := firstProxyValue(get("packetEncoding"), get("packet-encoding")); encoding != "" {
+		n.SetOption("packet-encoding", encoding)
 	}
 	if get("net") == "grpc" {
 		n.SetOption("service-name", get("path"))
@@ -671,13 +677,13 @@ func parseStructured(content string, limit int, rules *[]string) ([]Node, error)
 				if m["ports"] == nil {
 					n.SetOption("ports", strings.Trim(fmt.Sprint(value), ", "))
 				}
-			case "ws-opts", "h2-opts", "http-opts", "grpc-opts", "httpupgrade-opts", "xhttp-opts", "reality-opts", "obfs-opts":
+			case "ws-opts", "h2-opts", "http-opts", "grpc-opts", "httpupgrade-opts", "xhttp-opts", "reality-opts", "obfs-opts", "xdrive-opts":
 			default:
 				if key == "tls" && (kind == "socks5" || kind == "http") {
 					n.SetOption("tls", value)
 					continue
 				}
-				option := map[string]string{"servername": "sni", "server-name": "sni", "host": "transport-host", "path": "transport-path", "serviceName": "service-name", "grpc-service-name": "service-name", "alter-id": "alterId", "smux": "mux", "auth": "auth-str"}[key]
+				option := map[string]string{"servername": "sni", "server-name": "sni", "host": "transport-host", "path": "transport-path", "serviceName": "service-name", "grpc-service-name": "service-name", "alter-id": "alterId", "smux": "mux", "auth": "auth-str", "packet_encoding": "packet-encoding", "client_random_auth_key": "client-random-auth-key", "disable_session_reuse": "disable-session-reuse"}[key]
 				if option == "" {
 					option = key
 				}
@@ -723,6 +729,11 @@ func parseStructured(content string, limit int, rules *[]string) ([]Node, error)
 }
 
 func importClashNodeOptions(n *Node, values map[string]any) error {
+	if n.TextOption("network") == "xdrive" || values["xdrive-opts"] != nil {
+		if err := importXDrive(n, mapObject(values, "xdrive-opts"), false); err != nil {
+			return err
+		}
+	}
 	if options := mapObject(values, "plugin-opts"); options != nil {
 		if n.Plugin == "obfs" {
 			if err := unsupportedKeys(options, "mode", "host"); err != nil {
