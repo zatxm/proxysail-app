@@ -57,8 +57,10 @@ func applyNodeRuleOverlay(p *routing.Parsed, c Config) error {
 	}
 	for _, n := range c.Nodes {
 		if wanted[n.ID] {
-			if previous := nodes[n.Name]; previous != "" && previous != n.ID {
-				return fmt.Errorf("附加规则中的节点名称重复：%s", n.Name)
+			if previous, exists := nodes[n.Name]; exists && previous != n.ID {
+				// Duplicate display names are harmless until a rule uses one.
+				nodes[n.Name] = ""
+				continue
 			}
 			nodes[n.Name] = n.ID
 		}
@@ -73,7 +75,10 @@ func applyNodeRuleOverlay(p *routing.Parsed, c Config) error {
 		if action == "direct" || action == "proxy" || action == "reject" {
 			return action, nil
 		}
-		if id := nodes[action]; id != "" {
+		if id, exists := nodes[action]; exists {
+			if id == "" {
+				return "", fmt.Errorf("附加规则中的节点名称重复：%s", action)
+			}
 			return "node:" + id, nil
 		}
 		if strings.HasPrefix(action, "node:") && wanted[strings.TrimPrefix(action, "node:")] {

@@ -230,21 +230,16 @@ func coreOptions(n profile.Node, out map[string]any) {
 	} else if text("congestion-controller") != "" {
 		out["congestion_control"] = text("congestion-controller")
 	}
-	if n.Kind() == "snell" && text("idle-timeout") != "" {
-		_, timeout, _, _ := n.IdleTimeout()
+	if text("idle-timeout") != "" {
+		check, timeout, minimum, _ := n.IdleTimeout()
 		out["idle_session_timeout"] = strconv.Itoa(timeout) + "s"
-	} else if text("idle-timeout") != "" {
-		parts := strings.Split(text("idle-timeout"), ",")
-		out["idle_session_timeout"] = parts[0] + "s"
-		if len(parts) > 1 {
-			out["idle_session_check_interval"] = parts[1] + "s"
-		}
-		if len(parts) > 2 {
-			out["min_idle_session"], _ = strconv.Atoi(parts[2])
+		if n.Kind() == "anytls" {
+			out["idle_session_check_interval"] = strconv.Itoa(check) + "s"
+			out["min_idle_session"] = minimum
 		}
 	}
 	if text("uot-version") != "" && text("uot-version") != "0" {
-		out["udp_over_tcp"] = map[string]any{"enabled": true, "version": nodeInt(n, "uot-version", 0)}
+		out["udp_over_tcp"] = true
 	}
 	if profile.NodeTLSEnabled(n) || n.Kind() == "masque" || n.Kind() == "brook" && text("network") == "wss" {
 		tls := coreTLS(n)

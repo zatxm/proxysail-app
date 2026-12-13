@@ -35,27 +35,3 @@ func CustomRouting(rules []Rule) (routing.Parsed, error) {
 	}
 	return routing.Parse("[Rule]\n" + strings.Join(lines, "\n"))
 }
-
-func HasPolicyTargets(c Config) bool {
-	p, err := EffectiveRouting(c)
-	if err != nil {
-		return false
-	}
-	builtin := func(action string) bool {
-		return action == "" || action == "direct" || action == "proxy" || action == "reject"
-	}
-	if !builtin(p.Final) {
-		return true
-	}
-	for _, r := range p.Rules {
-		if !builtin(r.Action) {
-			return true
-		}
-	}
-	for _, r := range c.Rules {
-		if !r.Disabled && !builtin(r.Action) {
-			return true
-		}
-	}
-	return false
-}

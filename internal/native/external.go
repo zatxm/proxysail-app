@@ -3,9 +3,8 @@ package native
 import (
 	"context"
 	"os"
-	"os/exec"
-	"runtime"
 
+	"github.com/zatxm/proxysail-app/internal/childproc"
 	"github.com/zatxm/proxysail-app/internal/i18n"
 )
 
@@ -94,19 +93,6 @@ func (u *UI) openExternal(target string) {
 		if mobileOpen != nil {
 			return mobileOpen(target)
 		}
-		var cmd *exec.Cmd
-		switch runtime.GOOS {
-		case "darwin":
-			cmd = exec.Command("open", target)
-		case "windows":
-			cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", target)
-		default:
-			cmd = exec.Command("xdg-open", target)
-		}
-		if err := cmd.Start(); err != nil {
-			return err
-		}
-		go cmd.Wait()
-		return nil
+		return childproc.OpenURL(target)
 	}, nil)
 }

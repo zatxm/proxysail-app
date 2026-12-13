@@ -1,18 +1,37 @@
 package desktop
 
 import (
+	"bytes"
+	"context"
 	"github.com/goccy/go-json"
+	"github.com/zatxm/proxysail-app/internal/corebackend"
+	"github.com/zatxm/proxysail-app/internal/coreipc"
 	"github.com/zatxm/proxysail-app/internal/profile"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strconv"
 	"testing"
 )
 
 func TestConnectedDNSSettingsApplyAndStayPrivate(t *testing.T) {
+	// Core now receives configuration over IPC. Observe the real start
+	// request and replay the same bytes to the in-process backend.
+	starts := make(chan json.RawMessage, 4)
+	coreipc.SetEmbeddedBackend(func(ctx context.Context, in io.Reader, out io.Writer) error {
+		var prefix bytes.Buffer
+		var request coreipc.Request
+		if err := json.NewDecoder(io.TeeReader(in, &prefix)).Decode(&request); err != nil {
+			return err
+		}
+		if request.Op == "start" {
+			starts <- request.Config
+		}
+		return corebackend.Run(ctx, io.MultiReader(&prefix, in), out)
+	})
+	t.Cleanup(func() { coreipc.SetEmbeddedBackend(nil) })
 	a := autoSelectApp(t)
 	a.config.Settings.Mode = "direct"
 	if err := a.Connect(); err != nil {
@@ -37,15 +56,17 @@ func TestConnectedDNSSettingsApplyAndStayPrivate(t *testing.T) {
 		t.Fatal("state DNS aliases live settings")
 	}
 	files, err := filepath.Glob(filepath.Join(filepath.Dir(a.path), "runtime", ".core-*.json"))
-	if err != nil || len(files) != 1 {
-		t.Fatal(files, err)
+	if err != nil || len(files) != 0 {
+		t.Fatal("core configuration leaked to disk", files, err)
 	}
-	raw, err := os.ReadFile(files[0])
-	if err != nil {
+	if len(starts) != 2 {
+		t.Fatal("expected original and updated core starts", len(starts))
+	}
+	<-starts
+	var config map[string]any
+	if err := json.Unmarshal(<-starts, &config); err != nil {
 		t.Fatal(err)
 	}
-	var config map[string]any
-	json.Unmarshal(raw, &config)
 	dns := config["dns"].(map[string]any)
 	if dns["disable_cache"] != true || dns["cache_capacity"].(float64) != 4096 {
 		t.Fatal("DNS not applied to running core", dns)

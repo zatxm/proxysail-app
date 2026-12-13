@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/goccy/go-json"
-	"github.com/zatxm/proxysail-app/internal/coreipc"
 	"net"
-	"os/exec"
 	"strings"
 
+	"github.com/goccy/go-json"
 	"github.com/miekg/dns"
+	"github.com/zatxm/proxysail-app/internal/childproc"
+	"github.com/zatxm/proxysail-app/internal/coreipc"
 	"github.com/zatxm/proxysail-app/internal/dnscheck"
 	"github.com/zatxm/proxysail-app/internal/dnsconfig"
 	"github.com/zatxm/proxysail-app/internal/i18n"
@@ -131,7 +131,8 @@ func (e *Engine) DNSDiagnostics(ctx context.Context, c profile.Config) (string, 
 			lines = append(lines, "未检测：缺少检测组件")
 		} else {
 			defer cleanup()
-			raw, err := exec.CommandContext(ctx, binary, "--dns-probe").Output()
+			cmd := childproc.CommandContext(ctx, binary, "--dns-probe")
+			raw, err := cmd.Output()
 			var probes []dnscheck.Probe
 			if err != nil || json.Unmarshal(raw, &probes) != nil || len(probes) != 4 {
 				lines = append(lines, "检测失败：无法运行独立网络探针")

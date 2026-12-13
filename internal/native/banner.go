@@ -36,7 +36,7 @@ func (v *nativeView) refreshBanners() {
 		v.dismissedCoreError = u.status.Error
 	}
 	if text != "" {
-		if u.popup != nil && u.popup.kind == "message" {
+		if u.popup != nil && u.popup.kind == "message" && u.popup.title == title {
 			u.popup.link += "\n" + text
 			v.popupShown = nil
 		} else {

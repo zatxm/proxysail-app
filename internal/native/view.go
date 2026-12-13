@@ -588,7 +588,7 @@ func (v *nativeView) renderNodes() {
 		header := v.box("group-row", true, 8, false, groupButton, v.label(fmt.Sprintf("%d 个", count), "help inline-text"), auto)
 		if g.ID != "" {
 			v.pack(header, v.button("更新订阅", "link icon-only icon-refresh", true, false, func() {
-				u.submit(func() error { _, err := u.backend.RefreshSubscription(g.ID); return err }, func() { u.notice = "订阅已更新" })
+				u.submitSubscription(g.ID, false, func() (int, error) { return u.backend.RefreshSubscription(g.ID) })
 			}))
 		}
 		v.pack(header, v.moreButton(func() []menuEntry {
@@ -932,6 +932,9 @@ func (v *nativeView) editor() *widget {
 func (v *nativeView) subscriptionFields(box *widget) {
 	u := v.ui
 	v.pack(box, v.field("subURL", "URL *", "https://…", false))
+	if !v.mobile {
+		v.pack(box, v.formSwitch("subProxy", "通过当前代理下载订阅"))
+	}
 	for _, spec := range []struct{ id, title string }{{"subUDP", "UDP 转发"}, {"subInsecure", "允许不安全"}, {"subFastOpen", "TCP 快速打开"}} {
 		control := v.switchInput(spec.id, spec.title)
 		control.setTooltip("关闭时沿用各节点设置，开启时为此订阅的所有节点启用该选项。")

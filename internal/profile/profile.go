@@ -56,18 +56,19 @@ type Rule struct {
 }
 
 type Subscription struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	URL       string `json:"url"`
-	UpdatedAt string `json:"updatedAt"`
-	UDP       string `json:"udp,omitempty"`
-	Insecure  string `json:"insecure,omitempty"`
-	FastOpen  string `json:"fastOpen,omitempty"`
-	MaxNodes  int    `json:"maxNodes,omitempty"`
-	UserAgent string `json:"userAgent,omitempty"`
-	Password  string `json:"password,omitempty"`
-	Filter    string `json:"filter,omitempty"`
-	KeepRules bool   `json:"keepRules,omitempty"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	URL         string `json:"url"`
+	UpdatedAt   string `json:"updatedAt"`
+	UDP         string `json:"udp,omitempty"`
+	Insecure    string `json:"insecure,omitempty"`
+	FastOpen    string `json:"fastOpen,omitempty"`
+	MaxNodes    int    `json:"maxNodes,omitempty"`
+	UserAgent   string `json:"userAgent,omitempty"`
+	Password    string `json:"password,omitempty"`
+	Filter      string `json:"filter,omitempty"`
+	KeepRules   bool   `json:"keepRules,omitempty"`
+	UseAppProxy bool   `json:"useAppProxy,omitempty"`
 }
 
 type Settings struct {
@@ -367,10 +368,11 @@ func parseSS(raw string) (Node, error) {
 	if err != nil {
 		return n, errors.New("服务器端口无效")
 	}
-	values, err := url.ParseQuery(query)
+	values, err := parseNodeQuery(query)
 	if err != nil {
-		return n, errors.New("链接参数无效")
+		return n, err
 	}
+	preferURIQuery(values, "tfo", "tcp_fast_open", "tcp-fast-open", "fast-open")
 	preferURIQuery(values, "packet-encoding", "packet_encoding", "packetEncoding")
 	for key, entries := range values {
 		if key == "plugin" {
@@ -378,9 +380,6 @@ func parseSS(raw string) (Node, error) {
 		}
 		if !knownField("ss", key) {
 			return n, fmt.Errorf("不支持的链接参数：%s", key)
-		}
-		if len(entries) != 1 {
-			return n, fmt.Errorf("节点参数重复：%s", key)
 		}
 		value := entries[0]
 		if key == "packet-encoding" {
@@ -394,7 +393,8 @@ func parseSS(raw string) (Node, error) {
 	if n.Name == "" {
 		n.Name = net.JoinHostPort(host, port)
 	}
-	return n, n.Validate()
+	err = finishImportedNode(&n)
+	return n, err
 }
 
 func URI(n Node) string {

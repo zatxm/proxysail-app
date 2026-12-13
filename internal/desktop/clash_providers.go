@@ -68,7 +68,7 @@ func (a *App) expandClashProviders(content string, parent profile.Subscription) 
 		switch p["type"] {
 		case "http":
 			address, _ := p["url"].(string)
-			sub := profile.Subscription{Name: name, URL: githubRaw(address), UserAgent: parent.UserAgent, Insecure: parent.Insecure, Password: parent.Password}
+			sub := profile.Subscription{Name: name, URL: githubRaw(address), UserAgent: parent.UserAgent, UseAppProxy: parent.UseAppProxy, Insecure: parent.Insecure, Password: parent.Password}
 			if err := sub.Validate(); err != nil {
 				return "", err
 			}

@@ -9,13 +9,13 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 
 	"github.com/zatxm/proxysail-app/internal/appmeta"
+	"github.com/zatxm/proxysail-app/internal/childproc"
 )
 
 const maxUpdateSize = 512 << 20
@@ -141,7 +141,7 @@ func (a *App) InstallAppUpdate(ctx context.Context, release AppRelease, progress
 func verifyUpdatedExecutable(executable, latest string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	output, err := exec.CommandContext(ctx, executable, "--version").Output()
+	output, err := childproc.CommandContext(ctx, executable, "--version").Output()
 	if err != nil {
 		return err
 	}
@@ -159,7 +159,7 @@ func runUpdateInstaller(program string, args ...string) error {
 	}
 	defer os.Remove(log.Name())
 	defer log.Close()
-	cmd := exec.Command(program, args...)
+	cmd := childproc.Command(program, args...)
 	cmd.Stdout, cmd.Stderr = log, log
 	if err := cmd.Run(); err != nil {
 		if stat, statErr := log.Stat(); statErr == nil {

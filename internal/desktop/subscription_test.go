@@ -15,10 +15,10 @@ import (
 	"testing"
 
 	"github.com/goccy/go-json"
-	"github.com/zatxm/proxysail-core/v26"
 	"github.com/zatxm/proxysail-app/internal/appmeta"
 	"github.com/zatxm/proxysail-app/internal/engine"
 	"github.com/zatxm/proxysail-app/internal/profile"
+	"github.com/zatxm/proxysail-core/v26"
 )
 
 func TestSubscriptionFormatsReachCoreThroughEveryEntry(t *testing.T) {
@@ -28,6 +28,17 @@ func TestSubscriptionFormatsReachCoreThroughEveryEntry(t *testing.T) {
 		name, format, agent, content string
 		want                         map[string]string
 	}{
+		{"Reality authenticated TLS", "shadowrocket", "Shadowrocket/1.0", "vless://12345678-1234-4234-8234-123456789012@proxy.example:443?security=reality&serverName=edge.example&allowInsecure=1&pbk=GXqCcRr2jj63s0iEf-VsVqgL0klG_ATVi3rs3KEmGHM&sid=ab12&fp=chrome&type=raw#fixture", map[string]string{"sni": "edge.example", "skip-cert-verify": "false", "network": "tcp", "tls": "true"}},
+		{"Shadowrocket hopping", "shadowrocket", "Shadowrocket/1.0", "hy2://fixture@proxy.example:443,4500-4600/?hop_interval=12s-24s&obfs=salamander&obfs_password=mask&alpn=h3&udp=1&udp=1#fixture", map[string]string{"ports": "443,4500-4600", "hop-interval": "12s", "hop-interval-max": "24s", "udp": "true", "obfs-password": "mask"}},
+		{"Clash legacy WS", "clashmeta", "ClashMeta", `proxies:
+  - {name: fixture, type: trojan, server: proxy.example, port: 443, password: 123456, tcp-fast-open: 1, ws-path: /entry, ws-headers: {Host: edge.example}, smux: {enabled: false, protocol: h2mux}}`, map[string]string{"network": "ws", "transport-host": "edge.example", "transport-path": "/entry", "tfo": "true"}},
+		{"Clash AnyTLS", "clashmeta", "ClashMeta", `- {name: fixture, type: anytls, server: proxy.example, port: 443, password: pass, idle-session-check-interval: 12, idle-session-timeout: 60, min-idle-session: 3}`, map[string]string{"idle-timeout": "12,60,3"}},
+		{"sing-box AnyTLS", "sing-box", "sing-box 1.14.0", `{"outbounds":[{"type":"anytls","tag":"fixture","server":"proxy.example","server_port":443,"password":"pass","tcp_fast_open":true,"idle_session_check_interval":"12s","idle_session_timeout":"1m","min_idle_session":3,"tls":{"enabled":true,"server_name":"edge.example","certificate_public_key_sha256":["` + pinHex + `"]}}]}`, map[string]string{"idle-timeout": "12,60,3", "tls-pubkey-sha256": pinHex, "tfo": "true"}},
+		{"sing-box TUIC", "sing-box", "sing-box 1.14.0", `{"outbounds":[{"type":"tuic","tag":"fixture","server":"proxy.example","server_port":443,"uuid":"12345678-1234-4234-8234-123456789012","password":"pass","congestion_control":"new_reno","udp_relay_mode":"quic","tls":{"enabled":true}}]}`, map[string]string{"congestion-controller": "new_reno", "udp-relay-mode": "quic"}},
+		{"sing-box UOT", "sing-box", "sing-box 1.14.0", `{"outbounds":[{"type":"naive","tag":"fixture","server":"proxy.example","server_port":443,"username":"fixture","password":"pass","udp_over_tcp":{"enabled":true,"version":2}}]}`, map[string]string{"uot-version": "2"}},
+		{"Xray compact VLESS", "v2fly", "v2ray", `{"outbounds":[{"protocol":"vless","tag":"fixture","settings":{"address":"proxy.example","port":443,"id":"12345678-1234-4234-8234-123456789012","encryption":"none"},"streamSettings":{"security":"tls","network":"raw","tlsSettings":{"serverName":"edge.example"}}}]}`, map[string]string{"sni": "edge.example", "network": "tcp"}},
+		{"Loon AnyTLS", "loon", "Loon/1.0", "[Proxy]\nfixture = AnyTLS,proxy.example,443,pass,idle-session-timeout=1m,tfo=1,udp-relay=true,sni=edge.example,tls-host=legacy.example", map[string]string{"idle-timeout": "30,60,1", "sni": "edge.example", "tfo": "true", "udp": "true"}},
+		{"Quantumult X TLS switches", "quantumultx", "Quantumult%20X/1.0", "[server_local]\ntrojan=proxy.example:443,password=fixture,over-tls=1,tls-verification=FALSE,fast-open=1,udp-relay=0,tag=fixture", map[string]string{"skip-cert-verify": "true", "tfo": "true", "udp": "false"}},
 		{"ClashMeta", "clashmeta", "ClashMeta", `proxies:
   - {name: fixture, type: hysteria2, server: proxy.example, port: 443, ports: "443,4500-4600", hop-interval: "15-30", password: fixture, up: "30 Mbps", down: "200 Mbps", obfs: gecko, obfs-password: mask, obfs-min-packet-size: 512, obfs-max-packet-size: 1200, sni: edge.example, skip-cert-verify: false}
 rules: ["DOMAIN,fixture.example,fixture"]`, map[string]string{"up": "30", "down": "200", "hop-interval": "15s", "hop-interval-max": "30s", "obfs": "gecko", "obfs-min-packet-size": "512", "sni": "edge.example", "skip-cert-verify": "false"}},

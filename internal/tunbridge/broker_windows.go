@@ -9,7 +9,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -17,6 +16,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/zatxm/proxysail-app/internal/childproc"
 	"github.com/zatxm/proxysail-core/v26/native"
 	"golang.org/x/sys/windows"
 )
@@ -67,7 +67,7 @@ func Open(ctx context.Context, executable string) (*Device, error) {
 		path := filepath.Join(base, "ProxySail", "TUN", "proxysail-tun-worker.exe")
 		arguments := []string{strconv.Itoa(port), hex.EncodeToString(nonce[:]), strconv.Itoa(os.Getpid())}
 		if windows.GetCurrentProcessToken().IsElevated() {
-			cmd := exec.Command(path, arguments...)
+			cmd := childproc.Command(path, arguments...)
 			elevation <- cmd.Start()
 			if cmd.Process != nil {
 				_ = cmd.Wait()
@@ -182,7 +182,7 @@ func elevate(path, arguments string) error {
 	}
 	verb, _ := windows.UTF16PtrFromString("runas")
 	parameters, _ := windows.UTF16PtrFromString(arguments)
-	info := shellExecuteInfo{mask: 0x100 | 0x400, verb: verb, file: file, parameters: parameters}
+	info := shellExecuteInfo{mask: 0x100 | 0x400, show: windows.SW_HIDE, verb: verb, file: file, parameters: parameters}
 	info.size = uint32(unsafe.Sizeof(info))
 	call := windows.NewLazySystemDLL("shell32.dll").NewProc("ShellExecuteExW")
 	if ok, _, e := call.Call(uintptr(unsafe.Pointer(&info))); ok == 0 {

@@ -11,7 +11,7 @@ require (
 	github.com/zalando/go-keyring v0.2.8
 	github.com/zatxm/fego/v26 v26.1212.204838
 	github.com/zatxm/lumberjack/v26 v26.0.0
-	github.com/zatxm/proxysail-core/v26 v26.1212.111457
+	github.com/zatxm/proxysail-core/v26 v26.1213.100432
 	go.uber.org/zap v1.28.0
 	go.yaml.in/yaml/v4 v4.0.0
 	go4.org/netipx v0.0.0-20260823151212-3075585bcbeb

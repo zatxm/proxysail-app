@@ -12,7 +12,7 @@ func NodePasswordField(kind string) bool {
 
 func advancedNodeFields(n Node) []Field {
 	congestion := func() Field {
-		return choose("congestion-controller", "拥塞控制", "none", "none", "reno", "cubic", "bbr")
+		return choose("congestion-controller", "拥塞控制", "none", "none", "reno", "new_reno", "cubic", "bbr", "bbr2", "bbr3")
 	}
 	udp := func(enabled string) Field { return boolean("udp", "UDP 转发", enabled) }
 	heartbeat := func() Field { return placeholder(number("heartbeat", "心跳间隔", ""), "30") }
@@ -24,7 +24,7 @@ func advancedNodeFields(n Node) []Field {
 		fields = append(fields, udp("true"), boolean("tfo", "快速打开", "false"))
 	case "tuic", "juicity":
 		if n.Kind() == "tuic" {
-			fields = append(fields, choose("version", "版本", strconv.Itoa(n.TUICVersion()), "4", "5"))
+			fields = append(fields, choose("version", "版本", strconv.Itoa(n.TUICVersion()), "4", "5"), choose("udp-relay-mode", "UDP 转发方式", "native", "native", "quic"))
 		}
 		fields = append(fields, secret("uuid", "UUID", n.TextOption("token") == ""), congestion())
 		fields = append(fields, tlsNodeFields(n, true, true, true, false)...)

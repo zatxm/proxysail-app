@@ -11,8 +11,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os/exec"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -20,6 +18,7 @@ import (
 
 	"github.com/goccy/go-json"
 	"github.com/zalando/go-keyring"
+	"github.com/zatxm/proxysail-app/internal/childproc"
 )
 
 const GoogleDrive = "Google Drive"
@@ -114,22 +113,6 @@ func (cfg driveOAuthConfig) token(ctx context.Context, client *http.Client, form
 		return empty, errors.New("Google Drive未授予文件访问权限")
 	}
 	return driveToken{wire.Access, wire.Refresh, time.Now().Add(time.Duration(wire.Seconds) * time.Second)}, nil
-}
-func openBrowserURL(target string) error {
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "windows":
-		cmd = exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", target)
-	case "darwin":
-		cmd = exec.Command("open", target)
-	default:
-		cmd = exec.Command("xdg-open", target)
-	}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	go cmd.Wait()
-	return nil
 }
 
 // Only the local browser callback uses this listener. Tokens are exchanged through the configured proxy.
@@ -272,7 +255,7 @@ func AuthorizeDrive(ctx context.Context, p Target, secret string) (string, strin
 	if p.Kind == BaiduDrive && secret == "" {
 		return "", "", errors.New("请输入SecretKey")
 	}
-	token, err := driveAuthorize(ctx, p.Kind, p.driveOAuth(secret), client, openBrowserURL)
+	token, err := driveAuthorize(ctx, p.Kind, p.driveOAuth(secret), client, childproc.OpenURL)
 	if err != nil {
 		return "", "", err
 	}

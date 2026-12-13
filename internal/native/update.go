@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"runtime"
 	"time"
 
 	"github.com/zatxm/proxysail-app/internal/appmeta"
+	"github.com/zatxm/proxysail-app/internal/childproc"
 	"github.com/zatxm/proxysail-app/internal/desktop"
 )
 
@@ -108,22 +108,7 @@ func (u *UI) openUpdateFolder(directory string) {
 	if directory == "" {
 		return
 	}
-	u.submit(func() error {
-		var cmd *exec.Cmd
-		switch runtime.GOOS {
-		case "darwin":
-			cmd = exec.Command("open", directory)
-		case "windows":
-			cmd = exec.Command("explorer.exe", directory)
-		default:
-			cmd = exec.Command("xdg-open", directory)
-		}
-		if err := cmd.Start(); err != nil {
-			return err
-		}
-		go cmd.Wait()
-		return nil
-	}, nil)
+	u.submit(func() error { return childproc.OpenDirectory(directory) }, nil)
 }
 
 func (u *UI) installAppRelease(release desktop.AppRelease) {

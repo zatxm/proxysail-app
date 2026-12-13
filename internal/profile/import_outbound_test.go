@@ -164,7 +164,7 @@ func TestImportSingBoxRuleSets(t *testing.T) {
 	if err := os.WriteFile(source, []byte(`{"version":4,"rules":[{"ip_cidr":["192.0.2.0/24"]}]}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if output, err := exec.Command(core, "rule-set", "compile", source, "-o", binary).CombinedOutput(); err != nil {
+	if output, err := exec.Command(core, "rule-set", "compile", "-o", binary, source).CombinedOutput(); err != nil {
 		t.Fatal(err, string(output))
 	}
 	content := fmt.Sprintf(`{"outbounds":[{"type":"shadowsocks","tag":"node","server":"example.com","server_port":443,"method":"aes-256-gcm","password":"secret"}],"route":{"rule_set":[{"type":"local","tag":"address-set","format":"binary","path":%q},{"type":"inline","tag":"inline-set","rules":[{"domain_suffix":["example.org"]}]}],"rules":[{"rule_set":"address-set","outbound":"direct"},{"rule_set":"inline-set","outbound":"direct"}]}}`, binary)

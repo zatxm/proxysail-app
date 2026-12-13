@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"testing"
 
 	"github.com/zatxm/proxysail-app/internal/corebackend"
+	"github.com/zatxm/proxysail-app/internal/coreipc"
 )
 
 func init() {
@@ -17,7 +17,13 @@ func init() {
 		}
 		os.Exit(0)
 	}
-	if testing.Testing() {
-		os.Setenv("PROXYSAIL_CORE_TEST", "1")
+	path := os.Getenv("PROXYSAIL_CORE_TEST_BINARY")
+	if path == "" {
+		var err error
+		path, err = os.Executable()
+		if err != nil {
+			panic(err)
+		}
 	}
+	coreipc.SetBackendExecutable(path)
 }

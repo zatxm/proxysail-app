@@ -9,11 +9,11 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os/exec"
 	"strings"
 	"time"
 
 	"github.com/goccy/go-json"
+	"github.com/zatxm/proxysail-app/internal/childproc"
 )
 
 type snippetFile struct {
@@ -89,7 +89,7 @@ func snippetCredential(ctx context.Context, p Target, endpoint *url.URL, token s
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	b, e := exec.CommandContext(ctx, "gh", "auth", "token", "--hostname", host).Output()
+	b, e := childproc.CommandContext(ctx, "gh", "auth", "token", "--hostname", host).Output()
 	if e != nil || len(b) > 16384 || len(bytes.TrimSpace(b)) == 0 {
 		return "", errors.New("请先登录GitHub CLI或填写访问令牌")
 	}

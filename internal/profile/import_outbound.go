@@ -270,9 +270,9 @@ func parseSingOutbound(o map[string]any, name string) (Node, error) {
 	if kind == "hy2" {
 		kind = "hysteria2"
 	}
-	allowed := []string{"type", "tag", "server", "server_port", "password", "method", "uuid", "security", "alter_id", "flow", "username", "congestion_control", "up_mbps", "down_mbps", "plugin", "tls", "transport", "obfs"}
+	allowed := []string{"type", "tag", "server", "server_port", "tcp_fast_open", "password", "method", "uuid", "security", "alter_id", "flow", "username", "congestion_control", "up_mbps", "down_mbps", "plugin", "tls", "transport", "obfs"}
 	if kind == "snell" {
-		allowed = append(allowed, "version", "mode", "multiplex")
+		allowed = append(allowed, "version", "mode", "multiplex", "idle_session_timeout")
 	}
 	switch kind {
 	case "vless":
@@ -281,7 +281,9 @@ func parseSingOutbound(o map[string]any, name string) (Node, error) {
 			allowed = append(allowed, "multiplex")
 		}
 	case "anytls":
-		allowed = append(allowed, "disable_session_reuse")
+		allowed = append(allowed, "disable_session_reuse", "idle_session_check_interval", "idle_session_timeout", "min_idle_session")
+	case "tuic":
+		allowed = append(allowed, "version", "token", "udp_relay_mode")
 	case "trusttunnel":
 		allowed = append(allowed, "client_random_auth_key", "http_version", "quic")
 	}
@@ -290,6 +292,9 @@ func parseSingOutbound(o map[string]any, name string) (Node, error) {
 		packetKind = "ss"
 	} else if kind == "socks" {
 		packetKind = "socks5"
+	}
+	if knownField(packetKind, "uot-version") {
+		allowed = append(allowed, "udp_over_tcp")
 	}
 	if SupportsPacketAddr(packetKind) {
 		allowed = append(allowed, "packet_encoding")
@@ -322,7 +327,26 @@ func parseSingOutbound(o map[string]any, name string) (Node, error) {
 	}
 	n := Node{ID: ID(), Type: kind, Name: name, Server: server, Port: port, Password: mapString(o, "password")}
 	put(&n, "packet-encoding", o["packet_encoding"])
+	put(&n, "tfo", o["tcp_fast_open"])
+	if raw := o["udp_over_tcp"]; raw != nil {
+		version, err := importUOT(raw)
+		if err != nil {
+			return Node{}, err
+		}
+		n.SetOption("uot-version", version)
+	}
+	if kind == "anytls" || kind == "snell" {
+		idle := map[string]any{"idle-session-check-interval": o["idle_session_check_interval"], "idle-session-timeout": o["idle_session_timeout"], "min-idle-session": o["min_idle_session"]}
+		if err := importIdleOptions(idle, kind); err != nil {
+			return Node{}, err
+		}
+		put(&n, "idle-timeout", idle["idle-timeout"])
+	}
 	switch kind {
+	case "tuic":
+		put(&n, "version", o["version"])
+		put(&n, "token", o["token"])
+		put(&n, "udp-relay-mode", o["udp_relay_mode"])
 	case "vless":
 		put(&n, "encryption", o["encryption"])
 		if mux := mapObject(o, "multiplex"); mux != nil {
@@ -379,11 +403,27 @@ func parseSingOutbound(o map[string]any, name string) (Node, error) {
 		n.SetOption("tls", false)
 	}
 	if tls := mapObject(o, "tls"); tls != nil {
-		if err := unsupportedKeys(tls, "enabled", "server_name", "insecure", "alpn", "utls", "reality", "ech"); err != nil {
+		if err := unsupportedKeys(tls, "enabled", "server_name", "insecure", "alpn", "utls", "reality", "ech", "certificate_sha256", "certificate_public_key_sha256"); err != nil {
 			return Node{}, err
 		}
 		if tls["certificate"] != nil || tls["certificate_path"] != nil || tls["client_certificate"] != nil || tls["client_certificate_path"] != nil {
 			return Node{}, errors.New("暂不支持导入自定义 TLS 证书")
+		}
+		for k, field := range map[string]string{"certificate_sha256": "tls-sha256", "certificate_public_key_sha256": "tls-pubkey-sha256"} {
+			v := tls[k]
+			if pins, ok := v.([]any); ok {
+				if len(pins) != 1 {
+					return Node{}, fmt.Errorf("%s 需要一个 SHA256 值", k)
+				}
+				v = pins[0]
+			}
+			if v != nil {
+				pin, ok := v.(string)
+				if _, err := DecodeSHA256(pin); !ok || err != nil {
+					return Node{}, fmt.Errorf("%s 格式无效", k)
+				}
+				n.SetOption(field, pin)
+			}
 		}
 		put(&n, "tls", tls["enabled"])
 		put(&n, "sni", tls["server_name"])
@@ -416,6 +456,10 @@ func parseSingOutbound(o map[string]any, name string) (Node, error) {
 				return Node{}, err
 			}
 			if mapString(reality, "enabled") != "false" {
+				if mapString(reality, "public_key") == "" {
+					return Node{}, errors.New("Reality 缺少公钥")
+				}
+				n.SetOption("tls", true)
 				put(&n, "reality-opts.public-key", reality["public_key"])
 				put(&n, "reality-opts.short-id", reality["short_id"])
 			}
@@ -511,13 +555,13 @@ func parseV2Outbound(o map[string]any, name string) ([]Node, error) {
 		return nil, fmt.Errorf("不支持的 V2Ray 出站类型 %s", kind)
 	}
 	settings := mapObject(o, "settings")
-	if isXDrive && mapString(settings, "id") != "" && settings["vnext"] == nil && settings["servers"] == nil {
-		if err := unsupportedKeys(settings, "address", "port", "id", "encryption", "flow", "level"); err != nil {
+	if (kind == "vless" || kind == "vmess") && mapString(settings, "id") != "" && settings["vnext"] == nil && settings["servers"] == nil {
+		if err := unsupportedKeys(settings, "address", "port", "id", "encryption", "flow", "level", "security", "alterId", "email"); err != nil {
 			return nil, err
 		}
 		settings = map[string]any{"vnext": []any{map[string]any{
 			"address": settings["address"], "port": settings["port"],
-			"users": []any{map[string]any{"id": settings["id"], "encryption": settings["encryption"], "flow": settings["flow"], "level": settings["level"]}},
+			"users": []any{map[string]any{"id": settings["id"], "security": settings["security"], "alterId": settings["alterId"], "encryption": settings["encryption"], "flow": settings["flow"], "level": settings["level"]}},
 		}}}
 	}
 	if err := unsupportedKeys(settings, "vnext", "servers"); err != nil {
@@ -581,11 +625,18 @@ func parseV2Outbound(o map[string]any, name string) ([]Node, error) {
 			if kind == "vless" || kind == "vmess" {
 				n.SetOption("tls", false)
 			}
-			if mapString(stream, "security") == "tls" || mapString(stream, "security") == "reality" {
+			if security := mapString(stream, "security"); security == "tls" || security == "reality" {
 				n.SetOption("tls", true)
 			}
 			for _, key := range []string{"tlsSettings", "realitySettings"} {
 				if tls := mapObject(stream, key); tls != nil {
+					if key == "realitySettings" && tls["password"] != nil {
+						if tls["publicKey"] != nil && mapString(tls, "password") != mapString(tls, "publicKey") {
+							return nil, errors.New("Reality 公钥设置不一致")
+						}
+						tls["publicKey"] = tls["password"]
+						delete(tls, "password")
+					}
 					if err := unsupportedKeys(tls, "serverName", "allowInsecure", "alpn", "fingerprint", "publicKey", "shortId"); err != nil {
 						return nil, err
 					}
@@ -596,6 +647,9 @@ func parseV2Outbound(o map[string]any, name string) ([]Node, error) {
 					put(&n, "reality-opts.public-key", tls["publicKey"])
 					put(&n, "reality-opts.short-id", tls["shortId"])
 				}
+			}
+			if mapString(stream, "security") == "reality" && n.TextOption("reality-opts.public-key") == "" {
+				return nil, errors.New("Reality 缺少公钥")
 			}
 			transport := mapObject(stream, rawNetwork+"Settings")
 			if transport == nil {

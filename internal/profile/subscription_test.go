@@ -130,3 +130,75 @@ func TestSubscriptionMaximum100000(t *testing.T) {
 		t.Fatal("100000 subscription nodes rejected", len(nodes), err)
 	}
 }
+
+func TestSubscriptionFilterKeepsGroupAndRejectsUnknownTarget(t *testing.T) {
+	feed := `proxies:
+  - {name: HK, type: ss, server: hk.example, port: 443, cipher: aes-256-gcm, password: secret}
+  - {name: JP, type: ss, server: jp.example, port: 443, cipher: aes-256-gcm, password: secret}
+proxy-groups:
+  - {name: Pick, type: select, proxies: [HK, JP], default: HK, icon: 'https://example.org/icon.png', hidden: false}
+rules:
+  - MATCH,Pick
+`
+	s := Subscription{Name: "test", URL: "https://example.org", KeepRules: true, Filter: "JP"}
+	for _, filter := range []string{"JP", ""} {
+		s.Filter = filter
+		s.MaxNodes = 1
+		nodes, merged, err := ParseSubscription(feed, s, routing.DefaultConfig)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := routing.Parse(merged)
+		if err != nil || len(nodes) != 1 || len(p.Groups) != 1 || len(p.Groups[0].Members) != 1 || p.Groups[0].Members[0] != nodes[0].Name || p.Groups[0].Selected != "" && p.Groups[0].Selected != nodes[0].Name {
+			t.Fatalf("unexpected group after filtering: %+v, %v", p.Groups, err)
+		}
+	}
+	s.Filter = "JP"
+	for _, bad := range []string{strings.Replace(feed, "HK, JP", "HK, Missing", 1), strings.Replace(feed, "HK, JP", "HK", 1), strings.Replace(feed, "MATCH,Pick", "MATCH,HK", 1)} {
+		if _, _, err := ParseSubscription(bad, s, routing.DefaultConfig); err == nil {
+			t.Fatal("accepted dangling or empty policy")
+		}
+	}
+}
+
+func TestSubscriptionDuplicateLabelsRequireUnambiguousRules(t *testing.T) {
+	feed := `proxies:
+  - {name: JP, type: ss, server: first.example, port: 443, cipher: aes-256-gcm, password: secret}
+  - {name: JP, type: ss, server: second.example, port: 443, cipher: aes-256-gcm, password: secret}
+rules:
+  - MATCH,DIRECT
+`
+	sub := Subscription{Name: "test", URL: "https://example.org", KeepRules: true}
+	nodes, rules, err := ParseSubscription(feed, sub, routing.DefaultConfig)
+	if err != nil || len(nodes) != 2 {
+		t.Fatal(err)
+	}
+	c := Default()
+	EnsureFiles(&c)
+	c.Nodes, c.Selected = nodes, nodes[0].ID
+	c.RuleOverlays = []RuleOverlay{{ID: "feed", NodeIDs: []string{nodes[0].ID, nodes[1].ID}, Content: rules}}
+	if _, err := EffectiveRouting(c); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ParseSubscription(strings.Replace(feed, "MATCH,DIRECT", "MATCH,JP", 1), sub, routing.DefaultConfig); err == nil {
+		t.Fatal("ambiguous policy silently picked one node")
+	}
+}
+
+func TestSubscriptionURIFlagsAndAuthentication(t *testing.T) {
+	const ss = "ss://YWVzLTI1Ni1nY206cGFzcw@example.org:443?"
+	n, err := ParseURI(ss + "udp=1&udp=1&tcp_fast_open=0#ss")
+	if err != nil || n.TextOption("udp") != "true" || n.TextOption("tfo") != "false" {
+		t.Fatal("SS boolean aliases not normalized", err)
+	}
+	vless := "vless://" + testUUID + "@example.org:443?security=reality&sni=example.org"
+	for _, bad := range []string{ss + "udp=1&udp=0", ss + "plugin=one&plugin=two", ss + "udp=%XX", vless, vless + "&pbk=AAA&pbk=BBB"} {
+		if _, err := ParseURI(bad); err == nil {
+			t.Fatal("malformed or incomplete link accepted")
+		}
+	}
+	nodes, _, err := ParseSubscription(vless+"&publicKey=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&shortId=abcd&allowInsecure=1#JP", Subscription{Name: "test", URL: "https://example.org", Insecure: "true"}, "")
+	if err != nil || len(nodes) != 1 || nodes[0].TextOption("reality-opts.short-id") != "abcd" || nodes[0].TextOption("skip-cert-verify") != "false" {
+		t.Fatal("Reality authentication lost", err)
+	}
+}

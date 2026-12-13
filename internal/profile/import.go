@@ -46,6 +46,10 @@ func ParseURI(raw string) (Node, error) {
 	if strings.HasPrefix(raw, "vmess://") && !strings.Contains(strings.Split(strings.TrimPrefix(raw, "vmess://"), "#")[0], "@") {
 		return parseVMess(raw)
 	}
+	var hopping string
+	if strings.HasPrefix(raw, "hy2://") || strings.HasPrefix(raw, "hysteria2://") {
+		raw, hopping = splitHoppingAuthority(raw)
+	}
 	u, err := url.Parse(raw)
 	if err != nil {
 		return Node{}, errors.New("节点链接格式无效")
@@ -184,22 +188,39 @@ func ParseURI(raw string) (Node, error) {
 			n.Password = password
 		}
 	}
-	q := u.Query()
-	for key, values := range q {
-		if len(values) != 1 {
-			return Node{}, fmt.Errorf("节点参数重复：%s", key)
+	q, err := parseNodeQuery(u.RawQuery)
+	if err != nil {
+		return Node{}, err
+	}
+	if hopping != "" {
+		if q.Has("ports") || q.Has("mport") {
+			return Node{}, errors.New("Hysteria2 跳跃端口重复设置")
 		}
+		q.Set("ports", hopping)
 	}
 	if kind == "shadowtls" && !q.Has("ss-method") && !q.Has("ss-password") {
-		preferURIQuery(q, "host", "sni", "peer")
+		preferURIQuery(q, "host", "sni", "peer", "serverName", "server_name", "servername")
 	} else {
-		preferURIQuery(q, "sni", "peer")
+		preferURIQuery(q, "sni", "peer", "serverName", "server_name", "servername")
 	}
-	preferURIQuery(q, "skip-cert-verify", "allowInsecure", "insecure", "allow-insecure", "allow_insecure")
-	preferURIQuery(q, "client-fingerprint", "fp", "fingerprint")
+	preferURIQuery(q, "skip-cert-verify", "allowInsecure", "insecure", "allow-insecure", "allow_insecure", "skip_cert_verify", "skipCertVerify")
+	preferURIQuery(q, "client-fingerprint", "fp", "fingerprint", "clientFingerprint", "client_fingerprint")
 	preferURIQuery(q, "packet-encoding", "packet_encoding", "packetEncoding")
 	preferURIQuery(q, "client-random-auth-key", "client_random_auth_key")
 	preferURIQuery(q, "disable-session-reuse", "disable_session_reuse")
+	preferURIQuery(q, "tfo", "tcp_fast_open", "tcp-fast-open", "fast-open")
+	if kind == "vless" || kind == "vmess" || kind == "trojan" {
+		preferURIQuery(q, "pbk", "publicKey", "reality_public_key", "reality-public-key")
+		preferURIQuery(q, "sid", "shortId", "short_id", "short-id")
+	}
+	preferURIQuery(q, "type", "network", "net")
+	preferURIQuery(q, "serviceName", "service-name", "service_name")
+	preferURIQuery(q, "congestion-controller", "congestion_control", "congestion-control")
+	preferURIQuery(q, "udp-relay-mode", "udp_relay_mode")
+	preferURIQuery(q, "obfs-password", "obfs_password")
+	preferURIQuery(q, "hop-interval", "hop_interval")
+	preferURIQuery(q, "hop-interval-max", "hop_interval_max")
+	preferURIQuery(q, "ports", "server_ports", "server-ports")
 	if kind == "snell" && n.Password == "" {
 		n.Password = q.Get("psk")
 	}
@@ -245,14 +266,21 @@ func ParseURI(raw string) (Node, error) {
 			if value == "" && q.Has("tls") {
 				continue
 			}
-			n.SetOption("tls", value == "tls" || value == "reality")
+			switch strings.ToLower(value) {
+			case "tls", "reality":
+				n.SetOption("tls", value)
+			case "none", "":
+				n.SetOption("tls", false)
+			default:
+				return Node{}, errors.New("不支持的节点安全协议")
+			}
 			continue
 		}
 		if key == "tls" {
 			if q.Get("security") != "" {
 				continue
 			}
-			n.SetOption("tls", value == "1" || value == "true" || value == "tls")
+			n.SetOption("tls", value)
 			continue
 		}
 		if key == "password" {
@@ -263,10 +291,10 @@ func ParseURI(raw string) (Node, error) {
 			continue
 		}
 		if dest := mapping[key]; dest == "skip-cert-verify" || key == "skip-cert-verify" {
-			n.SetOption("skip-cert-verify", value == "1" || strings.EqualFold(value, "true"))
+			n.SetOption("skip-cert-verify", value)
 		} else if dest != "" {
 			n.SetOption(dest, value)
-		} else if knownField(kind, key) {
+		} else if key == "udp" || key == "tfo" || knownField(kind, key) {
 			n.SetOption(key, value)
 		} else {
 			return Node{}, fmt.Errorf("未识别的节点参数：%s", key)
@@ -282,15 +310,40 @@ func ParseURI(raw string) (Node, error) {
 	return n, err
 }
 
+func parseNodeQuery(raw string) (url.Values, error) {
+	q, err := url.ParseQuery(raw)
+	if err != nil {
+		return nil, errors.New("节点链接参数编码无效")
+	}
+	for key, values := range q {
+		if len(values) < 2 {
+			continue
+		}
+		if key == "alpn" {
+			q.Set(key, strings.Join(values, ","))
+			continue
+		}
+		for _, v := range values[1:] {
+			if v != values[0] {
+				return nil, fmt.Errorf("节点参数重复且值不一致：%s", key)
+			}
+		}
+		q.Set(key, values[0])
+	}
+	return q, nil
+}
+
 // Keep the first explicit value so conflicting aliases never depend on map order.
 func preferURIQuery(q url.Values, keys ...string) {
-	var chosen bool
+	var chosen string
 	for _, key := range keys {
-		if chosen || q.Get(key) == "" {
-			q.Del(key)
-		} else {
-			chosen = true
+		if chosen == "" {
+			chosen = q.Get(key)
 		}
+		q.Del(key)
+	}
+	if chosen != "" {
+		q.Set(keys[0], chosen)
 	}
 }
 
@@ -339,10 +392,14 @@ func parseVMess(raw string) (Node, error) {
 	if get("net") == "grpc" {
 		n.SetOption("service-name", get("path"))
 	}
-	n.SetOption("tls", get("tls") == "tls" || get("tls") == "true")
-	if insecure := get("allowInsecure"); insecure != "" {
-		n.SetOption("skip-cert-verify", insecure == "true" || insecure == "1")
-	}
+	n.SetOption("tls", firstProxyValue(get("tls"), "false"))
+	put(&n, "skip-cert-verify", firstProxyValue(get("allowInsecure"), get("insecure")))
+	put(&n, "sni", firstProxyValue(get("sni"), get("serverName")))
+	put(&n, "tfo", values["tfo"])
+	put(&n, "udp", values["udp"])
+	put(&n, "alpn", values["alpn"])
+	put(&n, "reality-opts.public-key", values["pbk"])
+	put(&n, "reality-opts.short-id", values["sid"])
 	err = finishImportedNode(&n)
 	return n, err
 }
@@ -412,15 +469,15 @@ func parseImport(content string, limit int, rules *[]string) ([]Node, error) {
 	if len(content) > MaxSubscription {
 		return nil, errors.New("订阅内容不能超过 32 MiB")
 	}
-	content = strings.TrimSpace(strings.TrimPrefix(content, "\ufeff"))
 	for depth := 0; depth <= 4; depth++ {
+		content = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(content), "\ufeff"))
 		if content == "" {
 			return nil, errors.New("订阅内容为空")
 		}
 		if IsProxyText(content) {
 			return parseProxyText(content, limit, rules)
 		}
-		if strings.HasPrefix(content, "{") || strings.HasPrefix(content, "[") || strings.Contains(content, "proxies:") || strings.Contains(content, "outbounds:") {
+		if strings.HasPrefix(content, "{") || strings.HasPrefix(content, "- ") || strings.HasPrefix(content, "---") || strings.HasPrefix(content, "[") || strings.Contains(content, "proxies:") || strings.Contains(content, "outbounds:") {
 			return parseStructured(content, limit, rules)
 		}
 		if strings.Contains(content, "://") {
@@ -646,16 +703,26 @@ func parseStructured(content string, limit int, rules *[]string) ([]Node, error)
 			kind = "hysteria2"
 		}
 		n = Node{ID: ID(), Type: kind, Options: map[string]any{}}
+		if err := normalizeClashOptions(m, kind); err != nil {
+			return nil, fmt.Errorf("节点 %d：%w", i+1, err)
+		}
 		for key, value := range m {
 			switch key {
 			case "name":
-				n.Name, _ = value.(string)
+				n.Name = mapString(m, "name")
 			case "server":
 				n.Server, _ = value.(string)
 			case "port":
 				n.Port, _ = strconv.Atoi(fmt.Sprint(value))
 			case "password", "psk":
-				n.Password, _ = value.(string)
+				if _, ok := value.(string); !ok {
+					switch value.(type) {
+					case int, int64, uint64, float64:
+					default:
+						return nil, fmt.Errorf("节点 %d：密码格式无效", i+1)
+					}
+				}
+				n.Password = firstProxyValue(mapString(m, "password"), mapString(m, "psk"))
 			case "cipher":
 				if kind == "ss" {
 					n.Method, _ = value.(string)
@@ -687,7 +754,7 @@ func parseStructured(content string, limit int, rules *[]string) ([]Node, error)
 				if option == "" {
 					option = key
 				}
-				if option != "plugin-opts" && !knownField(kind, option) && option != "plugin-opts" {
+				if option != "plugin-opts" && option != "udp" && option != "tfo" && !knownField(kind, option) {
 					return nil, fmt.Errorf("节点 %d 包含不支持的 Clash 配置项 %s", i+1, key)
 				}
 				n.SetOption(option, value)
@@ -769,6 +836,9 @@ func importClashNodeOptions(n *Node, values map[string]any) error {
 		}
 		n.SetOption(key, options)
 		expected := map[string]string{"ws-opts": "ws", "h2-opts": "h2", "http-opts": "http", "grpc-opts": "grpc", "httpupgrade-opts": "httpupgrade"}[key]
+		if n.TextOption("network") == "" {
+			n.SetOption("network", expected)
+		}
 		if n.TextOption("network") != expected {
 			return fmt.Errorf("%s 只能用于 network: %s", key, expected)
 		}

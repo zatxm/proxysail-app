@@ -31,9 +31,6 @@ func coreOutbound(n profile.Node) map[string]any {
 			tls["certificate"] = []string{certificate}
 		}
 		out["tls"] = tls
-		if version := number("uot-version", 0); version != 0 {
-			out["udp_over_tcp"] = map[string]any{"enabled": true, "version": version}
-		}
 	case "ss":
 		out["type"] = "shadowsocks"
 		out["method"] = n.Method

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/url"
 	"strings"
+	"syscall"
 
 	"github.com/zatxm/proxysail-app/internal/profile"
 )
@@ -65,6 +66,19 @@ func subscriptionDownloadError(err error) error {
 	switch {
 	case errors.Is(err, errSubscriptionRedirect):
 		return errSubscriptionRedirect
+	case errors.Is(err, syscall.ECONNREFUSED):
+		var op *net.OpError
+		var request *url.Error
+		if errors.As(err, &op) && errors.As(err, &request) && op.Op == "dial" {
+			if addr, ok := op.Addr.(*net.TCPAddr); ok && addr.IP.IsLoopback() {
+				if u, e := url.Parse(request.URL); e == nil && net.ParseIP(u.Hostname()) == nil && !strings.EqualFold(u.Hostname(), "localhost") {
+					return errors.New("订阅域名解析到了本机，连接被拒绝。请检查 DNS 设置或更换网络。")
+				}
+			}
+		}
+		return errors.New("订阅服务器拒绝连接，请检查订阅地址和端口")
+	case errors.Is(err, syscall.ECONNRESET):
+		return errors.New("订阅服务器重置了连接，请稍后重试")
 	case errors.Is(err, context.DeadlineExceeded):
 		return errors.New("下载订阅超时，请检查网络后重试")
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):

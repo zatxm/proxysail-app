@@ -113,6 +113,17 @@ jobs:
         env:
           ARCH: ${{ matrix.arch }}
         run: bash scripts/test-linux-installers.sh "$ARCH" "$PROXYSAIL_VERSION" "$PROXYSAIL_APP_VERSION"
+      - uses: actions/setup-go@v6
+        if: matrix.platform == 'Windows'
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Test background helpers on Windows
+        if: matrix.platform == 'Windows'
+        shell: pwsh
+        run: |
+          $env:PROXYSAIL_CORE_TEST_BINARY = (Resolve-Path 'build/bin/proxysail-core.exe').Path
+          go test -mod=readonly -count=1 -timeout=2m ./internal/childproc ./internal/coreipc
       - name: Package Windows
         if: matrix.platform == 'Windows'
         shell: pwsh
@@ -151,7 +162,7 @@ jobs:
           }
           $binary = Join-Path $install 'ProxySail.exe'
           $versionFile = Join-Path $env:RUNNER_TEMP 'proxysail-version.txt'
-          $probe = Start-Process $binary -ArgumentList '--version' -RedirectStandardOutput $versionFile -PassThru -Wait
+          $probe = Start-Process $binary -ArgumentList '--version' -NoNewWindow -RedirectStandardOutput $versionFile -PassThru -Wait
           if ($probe.ExitCode -ne 0 -or (Get-Content $versionFile -Raw).Trim() -ne $env:PROXYSAIL_APP_VERSION) {
             throw 'Installed version check failed'
           }

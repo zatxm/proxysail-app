@@ -3,12 +3,14 @@ package desktop
 import (
 	"context"
 	"errors"
-	"github.com/goccy/go-json"
 	"os"
 	"os/exec"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/goccy/go-json"
+	"github.com/zatxm/proxysail-app/internal/childproc"
 )
 
 type proxyValue struct {
@@ -27,7 +29,7 @@ func ProxySupported() bool {
 func gsettings(args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	output, err := exec.CommandContext(ctx, "gsettings", args...).Output()
+	output, err := childproc.CommandContext(ctx, "gsettings", args...).Output()
 	if err != nil {
 		return "", errors.New("无法修改 GNOME 系统代理，请检查桌面会话")
 	}

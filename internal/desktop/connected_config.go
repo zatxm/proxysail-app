@@ -55,6 +55,54 @@ func sameNodeConnection(a, b profile.Node) bool {
 	return reflect.DeepEqual(a, b)
 }
 
+// A feed may change order or replace unrelated nodes on every refresh.
+// Restart only if a node actually used by the current routing table changed.
+func policyNodesChanged(previous, next profile.Config) bool {
+	if next.Settings.Mode != "rule" || slices.EqualFunc(previous.Nodes, next.Nodes, sameNodeConnection) {
+		return false
+	}
+	p, err := profile.EffectiveRouting(previous)
+	if err != nil {
+		return true
+	}
+	targets := map[string]bool{}
+	add := func(ref string) {
+		switch ref {
+		case "", "proxy", "direct", "reject":
+			return
+		}
+		targets[ref] = true
+	}
+	add(p.Final)
+	for _, r := range p.Rules {
+		add(r.Action)
+	}
+	for _, r := range previous.Rules {
+		if !r.Disabled {
+			add(r.Action)
+		}
+	}
+	for _, g := range p.Groups {
+		for _, ref := range g.Members {
+			add(ref)
+		}
+	}
+	if len(targets) == 0 {
+		return false
+	}
+	referenced := func(nodes []profile.Node) map[string]profile.Node {
+		found := map[string]profile.Node{}
+		for _, n := range nodes {
+			if targets["node:"+n.ID] || targets[n.Name] {
+				n.Flag = ""
+				found[n.ID] = n
+			}
+		}
+		return found
+	}
+	return !reflect.DeepEqual(referenced(previous.Nodes), referenced(next.Nodes))
+}
+
 func (a *App) applyConnectedConfig(c profile.Config, force bool, restoreData func() error) (func() error, error) {
 	noop := func() error {
 		if restoreData != nil {
@@ -66,9 +114,9 @@ func (a *App) applyConnectedConfig(c profile.Config, force bool, restoreData fun
 		return noop, nil
 	}
 	previous := a.config
-	nodeTargetsChanged := !slices.EqualFunc(c.Nodes, previous.Nodes, sameNodeConnection) && (profile.HasPolicyTargets(c) || profile.HasPolicyTargets(previous))
+	nodeTargetsChanged := a.checkActiveNode(c) != nil || policyNodesChanged(previous, c)
 	restart := force && c.Settings.Mode == "rule" || nodeTargetsChanged || !reflect.DeepEqual(c.Settings.UDP, previous.Settings.UDP) || !reflect.DeepEqual(c.Settings.TCP, previous.Settings.TCP) || !reflect.DeepEqual(c.Settings.DNS, previous.Settings.DNS) || c.Selected != previous.Selected || c.Settings.Port != previous.Settings.Port || c.Settings.Mode != previous.Settings.Mode || c.Settings.Proxy != previous.Settings.Proxy
-	if !restart && (c.ActiveFile != previous.ActiveFile || !reflect.DeepEqual(c.Files, previous.Files) || !reflect.DeepEqual(c.Rules, previous.Rules) || !reflect.DeepEqual(c.RuleOverlays, previous.RuleOverlays) || !reflect.DeepEqual(c.PolicyGroups, previous.PolicyGroups) || c.Settings.Mode == "rule" && c.Settings.RuleRegion != previous.Settings.RuleRegion) {
+	if !restart && c.Settings.Mode == "rule" && (c.ActiveFile != previous.ActiveFile || !reflect.DeepEqual(c.Files, previous.Files) || !reflect.DeepEqual(c.Rules, previous.Rules) || !reflect.DeepEqual(c.RuleOverlays, previous.RuleOverlays) || !reflect.DeepEqual(c.PolicyGroups, previous.PolicyGroups) || c.Settings.RuleRegion != previous.Settings.RuleRegion) {
 		old, err := profile.EffectiveRouting(previous)
 		if err != nil {
 			return noop, err

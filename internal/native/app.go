@@ -200,6 +200,36 @@ func (u *UI) submit(fn func() error, apply func()) {
 		u.post(next)
 	}()
 }
+func (u *UI) submitSubscription(id string, back bool, save func() (int, error)) {
+	var count int
+	u.submit(func() error {
+		var err error
+		count, err = save()
+		if err != nil && id != "" {
+			return fmt.Errorf("订阅更新失败，未保存本次更改。\n%w", err)
+		}
+		return err
+	}, func() {
+		if back {
+			u.back()
+		}
+		msg := fmt.Sprintf("订阅添加成功，共 %d 个节点。", count)
+		if id != "" {
+			msg = fmt.Sprintf("订阅更新成功，收到 %d 个节点。", count)
+			total := 0
+			for _, n := range u.state.Config.Nodes {
+				if n.Source == id {
+					total++
+				}
+			}
+			if total > count {
+				msg += fmt.Sprintf("\n另保留 %d 个仍在使用的节点。", total-count)
+			}
+		}
+		u.popup = &popup{kind: "message", title: "提示", link: msg, previous: u.popup}
+	})
+}
+
 func (u *UI) drain() {
 	for {
 		select {
@@ -229,6 +259,29 @@ func (u *UI) drain() {
 					u.err = next.err.Error()
 				} else {
 					if next.state != nil {
+						if !reflect.DeepEqual(u.state.Config.Subscriptions, next.state.Config.Subscriptions) {
+							// A password-only rotation is invisible in a masked node.
+							// Refresh local probe state for this subscription only.
+							updated := make(map[string]string, len(next.state.Config.Subscriptions))
+							for _, sub := range next.state.Config.Subscriptions {
+								updated[sub.ID] = sub.UpdatedAt
+							}
+							for _, sub := range u.state.Config.Subscriptions {
+								if stamp, ok := updated[sub.ID]; ok && stamp == sub.UpdatedAt {
+									delete(updated, sub.ID)
+								} else {
+									updated[sub.ID] = sub.UpdatedAt
+								}
+							}
+							for _, n := range u.state.Config.Nodes {
+								if _, changed := updated[n.Source]; changed {
+									delete(u.delays, n.ID)
+									if u.connectedProbeID == n.ID {
+										u.connectedProbeID = ""
+									}
+								}
+							}
+						}
 						for id, ms := range next.state.NodeDelays {
 							u.delays[id] = ms
 						}
@@ -377,10 +430,10 @@ func (u *UI) editNode(node profile.Node) {
 		node.SetOption("network", "none")
 	}
 	if u.editor != "node" {
-		for _, key := range []string{"subURL", "subUDP", "subInsecure", "subFastOpen", "subMax", "subUA", "subUA.custom", "subPassword", "subFilter", "subKeepRules"} {
+		for _, key := range []string{"subURL", "subProxy", "subUDP", "subInsecure", "subFastOpen", "subMax", "subUA", "subUA.custom", "subPassword", "subFilter", "subKeepRules"} {
 			u.field(key).SetText("")
 		}
-		for _, key := range []string{"subUDP", "subInsecure", "subFastOpen"} {
+		for _, key := range []string{"subUDP", "subInsecure", "subFastOpen", "subProxy"} {
 			u.field(key).SetText("false")
 		}
 	}
@@ -436,7 +489,7 @@ func (u *UI) editSubscription(s profile.Subscription) {
 		maximum = strconv.Itoa(s.MaxNodes)
 	}
 	u.field("subUA.custom").SetText("")
-	for key, value := range map[string]string{"subURL": s.URL, "subUDP": s.UDP, "subInsecure": s.Insecure, "subFastOpen": s.FastOpen, "subMax": maximum, "subUA": s.UserAgent, "subPassword": "", "subFilter": s.Filter, "subKeepRules": strconv.FormatBool(s.KeepRules)} {
+	for key, value := range map[string]string{"subURL": s.URL, "subProxy": strconv.FormatBool(s.UseAppProxy), "subUDP": s.UDP, "subInsecure": s.Insecure, "subFastOpen": s.FastOpen, "subMax": maximum, "subUA": s.UserAgent, "subPassword": "", "subFilter": s.Filter, "subKeepRules": strconv.FormatBool(s.KeepRules)} {
 		if key == "subUDP" || key == "subInsecure" || key == "subFastOpen" {
 			value = strconv.FormatBool(value == "true")
 		}
@@ -465,9 +518,9 @@ func (u *UI) saveEditor() {
 					return
 				}
 			}
-			sub := profile.Subscription{ID: u.draft.ID, Name: name, URL: address, UDP: u.field("subUDP").Text(), Insecure: u.field("subInsecure").Text(), FastOpen: u.field("subFastOpen").Text(), MaxNodes: maximum, UserAgent: u.field("subUA").Text(), Password: u.field("subPassword").Text(), Filter: u.field("subFilter").Text(), KeepRules: u.field("subKeepRules").Text() == "true"}
-			fn = func() error { _, err := u.backend.SaveSubscriptionOptions(sub); return err }
-			break
+			sub := profile.Subscription{ID: u.draft.ID, Name: name, URL: address, UDP: u.field("subUDP").Text(), Insecure: u.field("subInsecure").Text(), FastOpen: u.field("subFastOpen").Text(), MaxNodes: maximum, UserAgent: u.field("subUA").Text(), Password: u.field("subPassword").Text(), Filter: u.field("subFilter").Text(), KeepRules: u.field("subKeepRules").Text() == "true", UseAppProxy: u.field("subProxy").Text() == "true"}
+			u.submitSubscription(sub.ID, true, func() (int, error) { return u.backend.SaveSubscriptionOptions(sub) })
+			return
 		}
 		n := u.draft.Clone()
 		n.Name = u.field("name").Text()
@@ -539,9 +592,9 @@ func (u *UI) saveEditor() {
 		if u.field("nodeImportMethod").Text() == "subscription" {
 			address := strings.TrimSpace(u.field("nodeImportURL").Text())
 			keepRules := u.field("nodeImportRules").Text() == "true"
-			sub := profile.Subscription{URL: address, KeepRules: keepRules, UserAgent: u.field("nodeImportUA").Text()}
-			fn = func() error { _, err := u.backend.ImportSubscriptionOptions(sub); return err }
-			break
+			sub := profile.Subscription{URL: address, KeepRules: keepRules, UseAppProxy: u.field("nodeImportProxy").Text() == "true", UserAgent: u.field("nodeImportUA").Text()}
+			u.submitSubscription("", true, func() (int, error) { return u.backend.ImportSubscriptionOptions(sub) })
+			return
 		}
 		content := u.field("content").Text()
 		if u.field("nodeImportMethod").Text() == "file" {
@@ -550,7 +603,8 @@ func (u *UI) saveEditor() {
 		fn = func() error { _, err := u.backend.Import(content); return err }
 	case "subscription":
 		name, url := u.field("subName").Text(), u.field("subURL").Text()
-		fn = func() error { _, err := u.backend.SaveSubscription(name, url); return err }
+		u.submitSubscription("", true, func() (int, error) { return u.backend.SaveSubscription(name, url) })
+		return
 	case "config-file", "config-import":
 		id, name, content := u.fileID, u.field("fileName").Text(), u.field("fileContent").Text()
 		if strings.TrimSpace(name) == "" {

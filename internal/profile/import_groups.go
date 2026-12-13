@@ -29,7 +29,7 @@ func clashGroups(doc map[string]any, lines *[]string) (map[string]string, error)
 		if typ != "select" && typ != "url-test" && typ != "fallback" {
 			return nil, fmt.Errorf("暂不支持策略组类型 %s", typ)
 		}
-		if err := unsupportedKeys(g, "name", "type", "proxies", "url", "interval", "tolerance", "default"); err != nil {
+		if err := unsupportedKeys(g, "name", "type", "proxies", "url", "interval", "tolerance", "default", "icon", "hidden"); err != nil {
 			return nil, err
 		}
 		members := mapList(g, "proxies")

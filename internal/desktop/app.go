@@ -30,7 +30,7 @@ import (
 )
 
 type App struct {
-	syncMu sync.Mutex
+	syncMu           sync.Mutex
 	ruleUpdateMu     sync.Mutex
 	flagMu           sync.Mutex
 	flagGeneration   string
@@ -238,15 +238,21 @@ func (a *App) GetLogs() []LogEntry { return a.logs.List() }
 
 func (a *App) commit(c profile.Config) error { return a.commitWithRuleData(c, false, nil) }
 func (a *App) commitWithRuleData(c profile.Config, force bool, restoreData func() error) error {
+	if err := a.checkActiveNode(c); err != nil {
+		return err
+	}
+	return a.commitConfig(c, force, restoreData)
+}
+
+// Subscription refresh also uses this transaction after reconciling all live
+// node references. Manual edits still have to pass checkActiveNode.
+func (a *App) commitConfig(c profile.Config, force bool, restoreData func() error) error {
 	a.normalizeMobileSettings(&c.Settings)
 	overlaysChanged := !reflect.DeepEqual(a.config.RuleOverlays, c.RuleOverlays)
 	if overlaysChanged {
 		if err := profile.ValidateRuleOverlays(c.RuleOverlays); err != nil {
 			return err
 		}
-	}
-	if err := a.checkActiveNode(c); err != nil {
-		return err
 	}
 	filesChanged := !reflect.DeepEqual(a.config.Files, c.Files)
 	if filesChanged || a.config.ActiveFile != c.ActiveFile {
@@ -535,18 +541,18 @@ func (a *App) SaveSubscriptionOptions(sub profile.Subscription) (int, error) {
 	}
 	a.mu.Lock()
 	create := sub.ID == ""
+	var expected *profile.Subscription
 	if !create {
-		found := false
 		for _, old := range a.config.Subscriptions {
 			if old.ID == sub.ID {
-				found = true
+				expected = &old
 				if sub.Password == "" {
 					sub.Password = old.Password
 				}
 				break
 			}
 		}
-		if !found {
+		if expected == nil {
 			a.mu.Unlock()
 			return 0, errors.New("订阅不存在")
 		}
@@ -568,7 +574,7 @@ func (a *App) SaveSubscriptionOptions(sub profile.Subscription) (int, error) {
 		}
 		sub.ID = profile.ID()
 	}
-	return a.refresh(sub, create)
+	return a.refresh(sub, expected)
 }
 
 func (a *App) RefreshSubscription(id string) (int, error) {
@@ -584,7 +590,7 @@ func (a *App) RefreshSubscription(id string) (int, error) {
 	if sub.ID == "" {
 		return 0, errors.New("订阅不存在")
 	}
-	return a.refresh(sub, false)
+	return a.refresh(sub, &sub)
 }
 
 func (a *App) downloadSubscription(sub profile.Subscription, customHeaders ...map[string][]string) (string, error) {
@@ -615,13 +621,26 @@ func (a *App) downloadSubscription(sub profile.Subscription, customHeaders ...ma
 		}
 	}
 	client := a.client
-	if sub.Insecure == "true" {
+	proxy, err := a.connectedProxyURL(sub.UseAppProxy)
+	if err != nil {
+		return "", err
+	}
+	if proxy != nil || sub.Insecure == "true" {
 		copy := *a.client
-		transport := a.client.Transport.(*http.Transport).Clone()
-		if transport.TLSClientConfig == nil {
-			transport.TLSClientConfig = &tls.Config{}
+		base, ok := a.client.Transport.(*http.Transport)
+		if !ok {
+			return "", errors.New("订阅请求不支持当前网络配置")
 		}
-		transport.TLSClientConfig.InsecureSkipVerify = true
+		transport := base.Clone()
+		if proxy != nil {
+			transport.Proxy = http.ProxyURL(proxy)
+		}
+		if sub.Insecure == "true" {
+			if transport.TLSClientConfig == nil {
+				transport.TLSClientConfig = &tls.Config{}
+			}
+			transport.TLSClientConfig.InsecureSkipVerify = true
+		}
 		defer transport.CloseIdleConnections()
 		copy.Transport = transport
 		client = &copy
@@ -658,113 +677,6 @@ func (a *App) downloadSubscription(sub profile.Subscription, customHeaders ...ma
 		}
 	}
 	return content, nil
-}
-
-func (a *App) refresh(sub profile.Subscription, create bool) (int, error) {
-	nodes, rules, err := a.subscriptionNodes(sub)
-	if err != nil {
-		return 0, err
-	}
-	a.fillNodeFlags(nodes)
-	a.connectionMu.Lock()
-	defer a.connectionMu.Unlock()
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	c := a.config
-	c.Nodes = []profile.Node{}
-	c.Subscriptions = append([]profile.Subscription{}, c.Subscriptions...)
-	old := map[string]profile.Node{}
-	for _, n := range a.config.Nodes {
-		if n.Source == sub.ID {
-			old[profile.URI(n)] = n
-		} else {
-			c.Nodes = append(c.Nodes, n)
-		}
-	}
-	activeRetained := false
-	for i := range nodes {
-		nodes[i].Source = sub.ID
-		key := profile.URI(nodes[i])
-		prior, ok := old[key]
-		if !ok && (sub.UDP == "false" || sub.Insecure == "false" || sub.FastOpen == "false") {
-			// Earlier versions stored off switches as forced node overrides.
-			legacy := nodes[i].Clone()
-			for option, value := range map[string]string{"udp": sub.UDP, "skip-cert-verify": sub.Insecure, "tfo": sub.FastOpen} {
-				if value == "false" {
-					legacy.SetOption(option, false)
-				}
-			}
-			key = profile.URI(legacy)
-			prior, ok = old[key]
-		}
-		if ok {
-			delete(old, key)
-			nodes[i].ID = prior.ID
-			if prior.Flag != "" {
-				nodes[i].Flag = prior.Flag
-			}
-			if prior.ID == a.activeNode && a.connectionCancel != nil {
-				nodes[i] = prior
-				activeRetained = true
-			}
-		}
-	}
-	c.Nodes = append(c.Nodes, nodes...)
-	if !activeRetained && a.connectionCancel != nil {
-		for _, prior := range old {
-			if prior.ID == a.activeNode {
-				c.Nodes = append(c.Nodes, prior)
-				break
-			}
-		}
-	}
-
-	var owned []profile.Node
-	for _, node := range c.Nodes {
-		if node.Source == sub.ID {
-			owned = append(owned, node)
-		}
-	}
-	if err := syncSubscriptionRules(&c, sub, rules, owned); err != nil {
-		return 0, err
-	}
-
-	if len(c.Nodes) > profile.MaxNodes {
-		return 0, errors.New("更新后节点数超过 100000，已保留原配置")
-	}
-	selected := false
-	for _, n := range c.Nodes {
-		if n.ID == c.Selected {
-			selected = true
-			break
-		}
-	}
-	if !selected {
-		c.Selected = nodes[0].ID
-	}
-	sub.UpdatedAt = time.Now().Format(time.RFC3339)
-	found := false
-	for i, old := range c.Subscriptions {
-		if old.ID == sub.ID {
-			c.Subscriptions[i] = sub
-			found = true
-			break
-		}
-	}
-	if !found {
-		if !create {
-			return 0, errors.New("订阅已被删除，未应用本次更新")
-		}
-		if len(c.Subscriptions) >= 30 {
-			return 0, errors.New("最多保存 30 个订阅")
-		}
-		c.Subscriptions = append(c.Subscriptions, sub)
-	}
-	if err := a.commit(c); err != nil {
-		return 0, err
-	}
-	a.log.Info("subscription updated", zap.Int("count", len(nodes)))
-	return len(nodes), nil
 }
 
 func (a *App) DeleteSubscription(id string) error {

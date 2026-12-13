@@ -103,7 +103,7 @@ func mixedInbound(p profile.ProxySettings, port int, tag string) map[string]any 
 }
 
 func coreTLS(n profile.Node) map[string]any {
-	tls := map[string]any{"enabled": true, "server_name": fallbackValue(n.TextOption("sni"), n.TextOption("servername")), "insecure": n.TextOption("skip-cert-verify") == "true"}
+	tls := map[string]any{"enabled": true, "server_name": fallbackValue(n.TextOption("sni"), n.TextOption("servername")), "insecure": n.TextOption("skip-cert-verify") == "true" && n.TextOption("reality-opts.public-key") == ""}
 	if alpn := n.TextOption("alpn"); alpn != "" {
 		tls["alpn"] = optionList(n, "alpn")
 	}

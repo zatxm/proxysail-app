@@ -137,7 +137,7 @@ func TestNativeSRSRuleSetProjection(t *testing.T) {
 	source := filepath.Join(dir, "rules.json")
 	binary := filepath.Join(dir, "rules.srs")
 	os.WriteFile(source, []byte(`{"version":4,"rules":[{"domain_suffix":["set.test"]},{"ip_cidr":["192.0.2.0/24"]}]}`), 0600)
-	if output, err := exec.Command(core, "rule-set", "compile", source, "-o", binary).CombinedOutput(); err != nil {
+	if output, err := exec.Command(core, "rule-set", "compile", "-o", binary, source).CombinedOutput(); err != nil {
 		t.Fatal(err, string(output))
 	}
 	p := Parsed{Rules: []Rule{{Type: "RULE-SET", Value: binary, Action: "proxy"}}}
@@ -145,7 +145,7 @@ func TestNativeSRSRuleSetProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	projected := DomainCondition(p.Rules[0])
-	if len(projected["rules"].([]any)) != 1 || !RuleSetNeedsIP(p.Rules[0].SetRules) {
+	if rules, ok := projected["rules"].([]any); !ok || len(rules) != 1 || !RuleSetNeedsIP(p.Rules[0].SetRules) {
 		t.Fatal("SRS domain and IP conditions were not separated")
 	}
 }

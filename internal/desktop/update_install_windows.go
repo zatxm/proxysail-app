@@ -5,13 +5,12 @@ import (
 	"encoding/binary"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"unicode/utf16"
 
 	"github.com/zatxm/proxysail-app/internal/appmeta"
+	"github.com/zatxm/proxysail-app/internal/childproc"
 )
 
 func applyAppInstaller(path, executable, latest string) (bool, error) {
@@ -33,7 +32,7 @@ try {
     $setup = Start-Process -FilePath $package -ArgumentList %s -Wait -PassThru
     if ($setup.ExitCode -ne 0) { throw "Installer exit code $($setup.ExitCode)" }
     $probe = Join-Path ([IO.Path]::GetDirectoryName($package)) 'version.txt'
-    $process = Start-Process -FilePath $exe -ArgumentList '--version' -RedirectStandardOutput $probe -Wait -PassThru
+    $process = Start-Process -FilePath $exe -ArgumentList '--version' -NoNewWindow -RedirectStandardOutput $probe -Wait -PassThru
     if ($process.ExitCode -ne 0 -or (Get-Content -Raw -LiteralPath $probe).Trim() -ne %s) {
         throw 'Unexpected installed version'
     }
@@ -51,8 +50,7 @@ try {
 		encoded = binary.LittleEndian.AppendUint16(encoded, ch)
 	}
 	powershell := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-	cmd := exec.Command(powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", base64.StdEncoding.EncodeToString(encoded))
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	cmd := childproc.Command(powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", base64.StdEncoding.EncodeToString(encoded))
 	if err := cmd.Start(); err != nil {
 		return false, err
 	}

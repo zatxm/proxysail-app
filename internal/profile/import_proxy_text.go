@@ -209,6 +209,18 @@ func parseProxyTextNode(line string) (Node, error) {
 		}
 		return ""
 	}
+	for _, k := range []string{"over-tls", "tls", "tls-verification", "ws"} {
+		if raw := options[k]; raw != "" {
+			b, err := importedBool(raw)
+			if err != nil {
+				return Node{}, fmt.Errorf("%s：%w", k, err)
+			}
+			options[k] = strconv.FormatBool(b)
+		}
+	}
+	if options["over-tls"] == "" {
+		options["over-tls"] = options["tls"]
+	}
 	password := options["password"]
 	method := options["method"]
 	switch kind {
@@ -257,17 +269,32 @@ func parseProxyTextNode(line string) (Node, error) {
 	if n.Name == "" {
 		n.Name = n.Server
 	}
+	// Collapse synonymous names before copying, so the map order cannot
+	// change TLS verification, transport or UDP behavior between updates.
+	for _, keys := range [][]string{
+		{"fast-open", "tfo", "tcp-fast-open"}, {"udp", "udp-relay"}, {"sni", "tls-host", "server-name"},
+		{"transport", "network"}, {"flow", "vless-flow"}, {"protocol", "ssr-protocol"},
+		{"protocol-param", "ssr-protocol-param"}, {"public-key", "reality-base64-pubkey"},
+		{"short-id", "reality-hex-shortid"}, {"packet-encoding", "packet_encoding"}, {"client-fingerprint", "fingerprint", "fp"},
+	} {
+		for _, k := range keys[1:] {
+			if options[keys[0]] == "" {
+				options[keys[0]] = options[k]
+			}
+			delete(options, k)
+		}
+	}
 	copyOptions := map[string]string{
-		"fast-open": "tfo", "udp": "udp", "udp-relay": "udp", "transport": "network",
-		"host": "transport-host", "path": "transport-path", "sni": "sni", "tls-host": "sni", "grpc-service-name": "service-name",
+		"fast-open": "tfo", "udp": "udp", "packet-encoding": "packet-encoding", "client-fingerprint": "client-fingerprint", "transport": "network",
+		"host": "transport-host", "path": "transport-path", "sni": "sni", "grpc-service-name": "service-name",
 		"skip-cert-verify": "skip-cert-verify", "tls-cert-sha256": "tls-sha256",
 		"tls-pubkey-sha256": "tls-pubkey-sha256", "alpn": "alpn", "alterid": "alterId",
-		"public-key": "reality-opts.public-key", "reality-base64-pubkey": "reality-opts.public-key",
-		"short-id": "reality-opts.short-id", "reality-hex-shortid": "reality-opts.short-id",
-		"flow": "flow", "vless-flow": "flow", "protocol": "protocol", "ssr-protocol": "protocol",
-		"protocol-param": "protocol-param", "ssr-protocol-param": "protocol-param", "obfs-param": "obfs-param",
+		"public-key": "reality-opts.public-key",
+		"short-id":   "reality-opts.short-id",
+		"flow":       "flow", "protocol": "protocol",
+		"protocol-param": "protocol-param", "obfs-param": "obfs-param",
 		"version": "version", "server-ports": "ports", "download-bandwidth": "down",
-		"upload-bandwidth": "up", "idle-session-timeout": "idle-timeout",
+		"upload-bandwidth": "up", "disable-session-reuse": "disable-session-reuse",
 		"auth-key": "auth-key", "hostname": "hostname", "control-url": "control-url", "exit-node": "exit-node",
 	}
 	for key, field := range copyOptions {
@@ -276,6 +303,18 @@ func parseProxyTextNode(line string) (Node, error) {
 		}
 	}
 
+	if kind == "anytls" || kind == "snell" {
+		m := map[string]any{}
+		for _, k := range []string{"idle-session-check-interval", "idle-session-timeout", "min-idle-session"} {
+			if options[k] != "" {
+				m[k] = options[k]
+			}
+		}
+		if err := importIdleOptions(m, kind); err != nil {
+			return Node{}, err
+		}
+		put(&n, "idle-timeout", m["idle-timeout"])
+	}
 	if kind == "hysteria2" {
 		if n.TextOption("ports") != "" {
 			put(&n, "hop-interval", options["hop-interval"])

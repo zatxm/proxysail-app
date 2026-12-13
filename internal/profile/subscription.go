@@ -6,6 +6,7 @@ import (
 	"math/rand/v2"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/zatxm/proxysail-app/internal/routing"
@@ -59,6 +60,15 @@ func ParseSubscription(content string, s Subscription, defaultConfig string) ([]
 	if err != nil {
 		return nil, "", err
 	}
+	// Drop only nodes deliberately filtered out of the feed from groups.
+	// An unknown target must still fail the import instead of changing routing.
+	var removed map[string]bool
+	if len(rules) > 0 && (s.Filter != "" || s.MaxNodes > 0 && len(nodes) > s.MaxNodes) {
+		removed = make(map[string]bool, len(nodes))
+		for _, n := range nodes {
+			removed[n.Name] = true
+		}
+	}
 	if s.Filter != "" {
 		match := regexp.MustCompile("(?i)" + s.Filter)
 		filtered := nodes[:0]
@@ -87,14 +97,14 @@ func ParseSubscription(content string, s Subscription, defaultConfig string) ([]
 	}
 	for i := range nodes {
 		for key, value := range map[string]string{"udp": s.UDP, "skip-cert-verify": s.Insecure, "tfo": s.FastOpen} {
-			if value == "true" {
+			if value == "true" && !(key == "skip-cert-verify" && nodes[i].TextOption("reality-opts.public-key") != "") {
 				nodes[i].SetOption(key, true)
 			}
 		}
 	}
 	merged := ""
 	if len(rules) > 0 {
-		merged, err = mergeSubscriptionRulesKnown(defaultConfig, rules, nodes)
+		merged, err = mergeSubscriptionRules(defaultConfig, rules, nodes, removed)
 		if err != nil {
 			return nil, "", err
 		}
@@ -110,20 +120,29 @@ func rulePolicyText(action string) string {
 }
 
 func mergeSubscriptionRulesKnown(defaultConfig string, lines []string, nodes []Node) (string, error) {
+	return mergeSubscriptionRules(defaultConfig, lines, nodes, nil)
+}
+
+func mergeSubscriptionRules(defaultConfig string, lines []string, nodes []Node, removed map[string]bool) (string, error) {
 	allowed := map[string]bool{}
+	ambiguous := map[string]bool{}
 	for _, n := range nodes {
+		delete(removed, n.Name)
+		if allowed[n.Name] {
+			ambiguous[n.Name] = true
+		}
 		allowed[n.Name] = true
 	}
 	for _, line := range lines {
 		if strings.HasPrefix(line, "@GROUP ") {
 			name, _, _ := strings.Cut(strings.TrimPrefix(line, "@GROUP "), "=")
-			allowed[strings.TrimSpace(name)] = true
+			name = strings.TrimSpace(name)
+			delete(removed, name)
+			delete(ambiguous, name)
+			allowed[name] = true
 		}
 	}
-	return mergeRules(defaultConfig, lines, allowed)
-}
 
-func mergeRules(defaultConfig string, lines []string, allowed map[string]bool) (string, error) {
 	key := func(r routing.Rule) string {
 		value := r.Value
 		if r.Type != "USER-AGENT" && r.Type != "NATIVE" {
@@ -169,6 +188,9 @@ func mergeRules(defaultConfig string, lines []string, allowed map[string]bool) (
 		case "REJECT-DROP":
 			parts[policyIndex] = "REJECT"
 		default:
+			if ambiguous[parts[policyIndex]] {
+				return "", fmt.Errorf("附加规则中的节点名称重复：%s", parts[policyIndex])
+			}
 			if !allowed[parts[policyIndex]] {
 				return "", fmt.Errorf("订阅规则包含无法保留的策略：%s", parts[policyIndex])
 			}
@@ -195,8 +217,23 @@ func mergeRules(defaultConfig string, lines []string, allowed map[string]bool) (
 		if err != nil {
 			return "", fmt.Errorf("订阅策略组：%w", err)
 		}
-		for _, group := range groups.Groups {
+		for i, group := range groups.Groups {
+			if len(removed) > 0 {
+				group.Members = slices.DeleteFunc(group.Members, func(name string) bool {
+					return name != "direct" && name != "proxy" && removed[name]
+				})
+				if len(group.Members) == 0 {
+					return "", fmt.Errorf("过滤后策略组 %s 没有可用节点", group.Name)
+				}
+				if !slices.Contains(group.Members, group.Selected) {
+					group.Selected = ""
+				}
+				groupLines[i] = group.Text()
+			}
 			for _, member := range group.Members {
+				if member != "direct" && member != "proxy" && ambiguous[member] {
+					return "", fmt.Errorf("附加规则中的节点名称重复：%s", member)
+				}
 				if member != "direct" && member != "proxy" && !allowed[member] {
 					return "", fmt.Errorf("订阅分组包含无法保留的策略：%s", member)
 				}

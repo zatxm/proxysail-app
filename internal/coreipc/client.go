@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sync"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	json "github.com/goccy/go-json"
+	"github.com/zatxm/proxysail-app/internal/childproc"
 	"github.com/zatxm/proxysail-app/internal/traffic"
 )
 
@@ -58,6 +58,12 @@ func SetEmbeddedBackend(backend Backend) { embedded = backend }
 
 var embedded Backend
 
+// SetBackendExecutable selects an explicit backend at startup. Leaving it
+// unset uses the installed companion next to the application.
+func SetBackendExecutable(path string) { backendExecutable = path }
+
+var backendExecutable string
+
 type Client struct {
 	pid        int
 	abort      func()
@@ -77,11 +83,8 @@ func Executable(app string) (string, error) {
 	if embedded != nil {
 		return "proxysail-embedded", nil
 	}
-	if os.Getenv("PROXYSAIL_CORE_TEST") == "1" {
-		if path := os.Getenv("PROXYSAIL_CORE_TEST_BINARY"); path != "" {
-			return path, nil
-		}
-		return os.Executable()
+	if backendExecutable != "" {
+		return backendExecutable, nil
 	}
 	name := "proxysail-core"
 	if runtime.GOOS == "windows" {
@@ -108,8 +111,7 @@ func Launch(ctx context.Context, path string, request Request, trafficLog func(t
 	if embedded != nil {
 		return LaunchEmbedded(ctx, request, trafficLog, embedded)
 	}
-	cmd := exec.Command(path, "--proxysail-core")
-	hideWindow(cmd)
+	cmd := childproc.Command(path, "--proxysail-core")
 	cmd.Stderr = os.Stderr
 	input, err := cmd.StdinPipe()
 	if err != nil {
@@ -259,8 +261,7 @@ func RunCommand(ctx context.Context, path string, request Request) (Response, er
 		runErr = embedded(ctx, bytes.NewReader(config), &reply)
 		output = reply.Bytes()
 	} else {
-		cmd := exec.CommandContext(ctx, path, "--proxysail-core")
-		hideWindow(cmd)
+		cmd := childproc.CommandContext(ctx, path, "--proxysail-core")
 		cmd.Stdin = bytes.NewReader(config)
 		output, runErr = cmd.Output()
 	}
