@@ -4,19 +4,19 @@ go 1.27.5
 
 require (
 	github.com/goccy/go-json v0.12.0
-	github.com/klauspost/compress v1.20.5
+	github.com/klauspost/compress v1.21.0
 	github.com/miekg/dns v1.1.74
 	github.com/pkg/sftp v1.13.13
 	github.com/sagernet/sing v0.9.6
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
-	github.com/zalando/go-keyring v0.2.8
-	github.com/zatxm/fego/v26 v26.1215.192314
+	github.com/zalando/go-keyring v0.2.9
+	github.com/zatxm/fego/v26 v26.1216.150653
 	github.com/zatxm/lumberjack/v26 v26.0.0
 	github.com/zatxm/proxysail-core/v26 v26.1213.100432
 	go.uber.org/zap v1.28.0
 	go.yaml.in/yaml/v4 v4.0.0
 	go4.org/netipx v0.0.0-20260823151212-3075585bcbeb
-	golang.org/x/crypto v0.61.0
+	golang.org/x/crypto v0.62.0
 	golang.org/x/net v0.65.0
 	golang.org/x/sys v0.51.0
 	software.sslmate.com/src/go-pkcs12 v0.8.0

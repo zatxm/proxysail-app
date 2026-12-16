@@ -142,6 +142,9 @@ func (v *nativeView) selectField(title, current string, options []option, change
 	return v.formRow(title, v.selectWidget(current, options, false, changed))
 }
 func (v *nativeView) icon(name string) *widget { return v.create("icon", props{text: name}) }
+
+const pageGap = 22
+
 func (v *nativeView) buildRoot() {
 	u := v.ui
 	v.title = v.label("首页", "toolbar-title")
@@ -181,7 +184,7 @@ func (v *nativeView) buildRoot() {
 		w.setVisible(false)
 		v.bannerRows[i] = row
 	}
-	v.body = v.box("", false, 22, false)
+	v.body = v.box("", false, pageGap, false)
 	v.main = v.box("main", false, 14, true, v.bannerRows[0], v.bannerRows[1], v.bannerRows[2], v.body)
 	v.scroll = v.create("scroll", props{expand: true})
 	v.pack(v.scroll, v.main)
@@ -256,6 +259,11 @@ func (v *nativeView) render() {
 	v.clear(v.body)
 	v.editorScroll = nil
 	homeNodes := u.page == "home" && u.editor == "" && u.detail == ""
+	if homeNodes {
+		v.main.setClasses("main home")
+	} else {
+		v.main.setClasses("main")
+	}
 	customRules := u.page == "rules" && u.editor == ""
 	routingControl := u.detail == "routing-control" && u.editor == ""
 	v.setPageScroll(!(homeNodes || showLogs || customRules || routingControl))
@@ -519,12 +527,14 @@ func (v *nativeView) home() {
 	v.nodeContainer = v.box("", false, 18, false)
 	v.nodeScroll = v.create("scroll", props{classes: "scroll-gutter", expand: true})
 	v.pack(v.nodeScroll, v.nodeContainer)
+	// Reserve the same gutter above the list even when all groups are collapsed.
+	fixed := v.box("scroll-gutter", false, pageGap, false, nodeToolbar, searchField)
+	list := v.nodeScroll
 	if v.mobile {
 		v.nodeViewport = v.box("", false, 0, true, v.nodeScroll)
-		v.pack(v.body, nodeToolbar, searchField, v.nodeViewport)
-	} else {
-		v.pack(v.body, nodeToolbar, searchField, v.nodeScroll)
+		list = v.nodeViewport
 	}
+	v.pack(v.body, fixed, list)
 	v.renderNodes()
 }
 func (v *nativeView) renderNodes() {

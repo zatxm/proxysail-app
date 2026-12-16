@@ -61,6 +61,31 @@ func TestFegoNavigationAndInput(t *testing.T) {
 	}
 }
 
+func checkHomeAlignment(t *testing.T, v *nativeView) {
+	t.Helper()
+	search := v.inputs["search"].parent.pointer.Bounds()
+	toolbar := homeMore(t, v).parent.pointer.Bounds()
+	if toolbar.X != search.X || toolbar.W != search.W {
+		t.Fatalf("toolbar and search box differ: %v, %v", toolbar, search)
+	}
+	panels := 0
+	for _, w := range v.widgets {
+		if w.parent == v.nodeContainer && hasClass(w.classes, "group") {
+			card := w.pointer.Bounds()
+			if card.W == 0 {
+				continue
+			}
+			panels++
+			if card.X != search.X || card.W != search.W {
+				t.Fatalf("node card and search box differ: %v, %v", card, search)
+			}
+		}
+	}
+	if panels == 0 {
+		t.Fatal("no node cards laid out")
+	}
+}
+
 func TestFegoHomeUsesViewport(t *testing.T) {
 	for _, size := range []struct {
 		width, height int
@@ -94,6 +119,7 @@ func TestFegoHomeUsesViewport(t *testing.T) {
 			v.render()
 			v.tester.Width, v.tester.Height = size.width, size.height
 			v.tester.Send(fego.Event{Kind: fego.Resize})
+			checkHomeAlignment(t, v)
 			scroll := v.nodeScroll.pointer.Bounds()
 			nodes := v.nodeContainer.pointer.Bounds()
 			if scroll.X+scroll.W-(nodes.X+nodes.W) < scrollbarGutter {
@@ -145,6 +171,10 @@ func TestFegoHomeUsesViewport(t *testing.T) {
 			v.inputs["search"].edit(last)
 			v.inputs["search"].dispatch("submit", "")
 			v.tester.Step()
+			checkHomeAlignment(t, v)
+			if got := v.inputs["search"].pointer.Bounds(); got != search {
+				t.Fatal("search box moved when the list stopped overflowing", search, got)
+			}
 			if len(v.delayLabels) != 1 || v.delayLabels[last] == nil || v.nodeScroll.scrollPosition(-1) != 0 {
 				t.Fatal("search did not filter all nodes and return the list to the top")
 			}

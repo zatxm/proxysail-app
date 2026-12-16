@@ -106,10 +106,15 @@ func (w *widget) style() {
 	case is("bottom-navigation"):
 		e.Height(58).Padding(7, 12).Justify(ui.SpaceBetween).Background(t.Sidebar)
 	case is("main"):
+		// Home places the list scrollbar inside the existing right margin.
+		var gutter float32
+		if is("home") {
+			gutter = scrollbarGutter
+		}
 		if w.view.mobile {
-			e.Padding(12, 14, 18, 14)
+			e.Padding(12, 14-gutter, 18, 14)
 		} else {
-			e.Padding(20, 32, 28, 30)
+			e.Padding(20, 32-gutter, 28, 30)
 		}
 	case is("header"):
 		e.Padding(14, 32, 10, 30).MinHeight(62)

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/zatxm/fego/v26"
 	"github.com/zatxm/proxysail-app/internal/profile"
 )
 
@@ -22,12 +23,15 @@ func TestLargeMobileNodeListKeepsOnlyVisibleWidgets(t *testing.T) {
 	}
 	v.mobile, v.compact = true, true
 	defer v.dispose()
+	v.buildRoot()
 	v.render()
-	v.tester.Step()
+	v.tester.Width, v.tester.Height, v.tester.Scale = 488, 812, 1.25
+	v.tester.Send(fego.Event{Kind: fego.Resize})
 	list := v.mobileNodes
 	if list == nil {
 		t.Fatal("large mobile list should use Fego virtualization")
 	}
+	checkHomeAlignment(t, v)
 	first, last := list.Visible()
 	if first != 0 || last <= first || last > 40 || len(v.mobileRows) > 44 {
 		t.Fatalf("initial visible rows %d–%d, %d live node rows", first, last, len(v.mobileRows))
