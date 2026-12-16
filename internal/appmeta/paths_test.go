@@ -35,3 +35,17 @@ func TestPaths(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+func TestPortableDataDir(t *testing.T) {
+	old := portableBuild
+	t.Cleanup(func() { portableBuild = old })
+	portableBuild = "1"
+	t.Setenv("PROXYSAIL_HOME", t.TempDir())
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := DataDir(); err != nil || got != filepath.Join(filepath.Dir(exe), "user-data") {
+		t.Fatalf("portable data directory: %q, %v", got, err)
+	}
+}

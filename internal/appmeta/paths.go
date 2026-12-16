@@ -40,7 +40,20 @@ func buildCommitTime() time.Time {
 	return time.Time{}
 }
 
+// Set only by the Windows portable build. A folder beside an installed
+// executable must never override the data path selected during installation.
+var portableBuild string
+
+func Portable() bool { return portableBuild == "1" }
+
 func DataDir() (string, error) {
+	if Portable() {
+		exe, err := os.Executable()
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(filepath.Dir(exe), "user-data"), nil
+	}
 	if override := os.Getenv("PROXYSAIL_HOME"); override != "" {
 		return filepath.Abs(override)
 	}

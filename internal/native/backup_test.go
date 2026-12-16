@@ -193,6 +193,24 @@ func TestSyncServiceFormMatchesProviderLayout(t *testing.T) {
 	if v.inputs["sync.secret"] != nil {
 		t.Fatal("OneDrive should use a public OAuth client without a secret")
 	}
+	for service, port := range map[string]string{"SSH": "22", "SFTP": "22", "FTP": "21"} {
+		kind.edit(service)
+		input("endpoint", "主机地址")
+		input("user", "用户名")
+		input("directory", "远程目录")
+		input("file", "文件名")
+		if input("port", "端口").nativeText() != port {
+			t.Fatalf("%s has the wrong default port", service)
+		}
+		if service != "FTP" {
+			input("hostKey", "SSH主机指纹")
+			input("auth", "认证方式").edit("key")
+			input("keyFile", "私钥文件")
+			input("secret", "私钥口令")
+		} else {
+			input("secret", "密码")
+		}
+	}
 	kind.edit("S3")
 	if input("endpoint", "端点").nativeText() != p.Endpoint || input("bucket", "存储桶").nativeText() != p.Bucket || !v.inputs["sync.proxy"].pointer.Checked() {
 		t.Fatal("switching back lost the saved service settings")

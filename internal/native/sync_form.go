@@ -82,10 +82,10 @@ func (f *syncForm) show(kind string) {
 	f.target = p
 	defaults := (cloudbackup.Target{Kind: p.Kind, GoogleVisible: p.GoogleVisible}).Defaults()
 	file, directory := p.Defaults().File, ""
-	if p.OAuth() {
+	if p.OAuth() || p.FileServer() {
 		directory, file = path.Split(file)
 		directory = strings.TrimSuffix(directory, "/")
-		if directory == "" && (p.Kind != cloudbackup.GoogleDrive || p.GoogleVisible) {
+		if p.OAuth() && directory == "" && (p.Kind != cloudbackup.GoogleDrive || p.GoogleVisible) {
 			directory = "/"
 		}
 	}
@@ -106,6 +106,10 @@ func (f *syncForm) show(kind string) {
 	var fields []*widget
 	httpHelp := "HTTP会明文传输登录凭据，仅在可信网络中启用。"
 	switch kind {
+	case "SSH", "SFTP", "FTP":
+		fields = f.fileServerFields(input, p)
+		pair := f.pair(input("directory", "远程目录", "proxysail"), input("file", "文件名", path.Base(defaults.File)))
+		fields = append(fields, pair, pass)
 	case "WebDAV":
 		fields = []*widget{f.hint("备份在本机加密。测试连接时会检查登录并创建所需的子目录。"),
 			input("endpoint", "服务器地址", "https://dav.example.com/dav"), input("user", "用户", ""), secret("密码"),
@@ -295,7 +299,27 @@ func (f *syncForm) draft() (cloudbackup.Target, string, desktop.SyncTargetOption
 	p.UseAppProxy, p.AllowHTTP, p.VirtualHost = f.checked("proxy"), f.checked("http"), !f.checked("pathStyle")
 	options := desktop.SyncTargetOptions{Authorization: f.auth, UseGitHubCLI: f.checked("cli")}
 	secret := u.field("sync.secret").Text()
-	if p.OAuth() {
+	if p.FileServer() {
+		var err error
+		p.Port, err = strconv.Atoi(f.read("port"))
+		if err != nil || p.Port < 1 || p.Port > 65535 {
+			return p, "", options, errors.New("端口须为1到65535")
+		}
+		p.HostKey = ""
+		if p.Kind != "FTP" {
+			p.HostKey = f.read("hostKey")
+			if !f.v.mobile {
+				p.KeyFile = ""
+				if f.v.inputs["sync.auth"].value == "key" {
+					p.KeyFile = f.read("keyFile")
+					if p.KeyFile == "" {
+						return p, "", options, errors.New("请选择私钥文件")
+					}
+				}
+			}
+		}
+	}
+	if p.OAuth() || p.FileServer() {
 		if strings.ContainsAny(p.File, "/\\") {
 			return p, "", options, errors.New("请输入有效的文件名")
 		}
@@ -305,7 +329,14 @@ func (f *syncForm) draft() (cloudbackup.Target, string, desktop.SyncTargetOption
 		if p.File == "" {
 			p.File = path.Base(p.Defaults().File)
 		}
-		if dir := strings.Trim(f.read("directory"), "/"); dir != "" {
+		dir := strings.Trim(f.read("directory"), "/")
+		if p.FileServer() {
+			dir = strings.TrimRight(f.read("directory"), "/")
+			if strings.HasPrefix(f.read("directory"), "/") {
+				return p, "", options, errors.New("请输入有效的远程文件路径")
+			}
+		}
+		if dir != "" {
 			p.File = dir + "/" + p.File
 		}
 	}
@@ -431,6 +462,9 @@ func (f *syncForm) submit() {
 		return
 	}
 	password := u.field("sync.password").Text()
+	if f.v.mobile && p.FileServer() {
+		secret = "" // Mobile prompts again at sync time.
+	}
 	if password == f.shownPassword {
 		password = ""
 	}

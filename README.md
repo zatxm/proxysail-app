@@ -15,7 +15,8 @@ ProxySail是一款轻量代理客户端，支持Linux、Windows、macOS、Androi
 | openSUSE | `.rpm` | `sudo zypper install ./文件名.rpm` |
 | Arch Linux、Manjaro、EndeavourOS、Arch Linux ARM | `.pkg.tar.zst` | `sudo pacman -U ./文件名.pkg.tar.zst` |
 | 其他使用 glibc 的 Linux 发行版 | `-linux-*.tar.gz` | 解压后以普通桌面用户运行 `./install.sh` |
-| Windows | `-setup.exe` | 运行安装程序，分别选择程序安装目录和数据目录 |
+| Windows 安装版 | `-setup.exe` | 选择安装目录和数据目录，可勾选创建桌面快捷方式 |
+| Windows 免安装版 | `-portable.zip` | 完整解压到可写目录，双击 `ProxySail.exe`。移动时请一起移动整个文件夹 |
 | macOS | `.pkg` | 打开安装包，安装后从“应用程序”启动 ProxySail |
 
 Linux 用户请以普通桌面用户从应用菜单启动。ProxySail 支持 Wayland 和 X11，使用 X11 或 XWayland 时需要 X11 客户端库（`libX11.so.6`）。文件选择需要 Zenity。使用通用压缩包时，请通过系统的包管理器安装这些依赖。要卸载通用包，可在解压目录运行 `./uninstall.sh`。
@@ -61,6 +62,6 @@ iOS 15及以上可导入WireGuard节点，选中后使用**全局**连接，并�
 
 选择要备份或同步的内容。「应用设置」包含通用和连通性测试的所有选项。「代理」包含本地监听、网络共享与前置代理。「TCP/UDP」和「DNS设置」可以分别选择。「数据设置」包括代理日志、DNS 日志开关和日志保留天数。历史日志、缓存和当前连接保留在本机。节点通过路径引用的外部证书需另行复制。
 
-添加同步服务，再使用「立即同步」。支持 WebDAV、S3、GitHub Gist、Gitee、Gitea、GitLab、Google Drive、OneDrive 和百度网盘。在不同设备使用同一云端文件和备份密码。两边都修改了同一类数据时会提示冲突。可核对后选择「从云端恢复」或「覆盖云端备份」。桌面端可保存凭据并启用自动同步。同步服务的「代理」开关使用 ProxySail 当前连接。已下载的规则库随本地备份保存。
+添加同步服务，再使用「立即同步」。支持 WebDAV、S3、GitHub Gist、Gitee、Gitea、GitLab、Google Drive、OneDrive 、百度网盘、SSH、SFTP 和 FTP。文件服务器的路径相对于登录用户的起始目录。SSH 和 SFTP 可使用密码或桌面端私钥，并通过主机指纹或本机 `known_hosts` 验证服务器。FTP 会明文传输登录凭据，备份文件仍在本机加密。在不同设备使用同一云端文件和备份密码。两边都修改了同一类数据时会提示冲突。可核对后选择「从云端恢复」或「覆盖云端备份」。桌面端可保存凭据并启用自动同步。同步服务的「代理」开关使用 ProxySail 当前连接。已下载的规则库随本地备份保存。
 
-数据目录在 Linux 和 macOS 默认使用 `~/.proxysail`。Windows 使用安装时选择的目录，默认是 `%USERPROFILE%\.proxysail`。卸载会保留数据目录。
+数据目录在 Linux 和 macOS 默认使用 `~/.proxysail`。Windows 安装版使用安装时选择的目录，默认是 `%USERPROFILE%\.proxysail`。卸载会保留数据目录。免安装版将配置和日志保存在程序旁的 `user-data`，与安装版分开。换电脑后，保存在系统凭据管理器中的同步密码需重新输入。

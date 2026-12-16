@@ -32,6 +32,9 @@ func updatePackage(version, system, architecture, format string) string {
 	}
 	switch system {
 	case "windows":
+		if format == "portable" {
+			return "ProxySail-" + version + "-windows-" + architecture + "-portable.zip"
+		}
 		return "ProxySail-" + version + "-windows-" + architecture + "-setup.exe"
 	case "darwin":
 		return "ProxySail-" + version + "-macos-" + architecture + ".pkg"
@@ -55,6 +58,9 @@ func updatePackage(version, system, architecture, format string) string {
 }
 
 func updateFormat(executable string) string {
+	if appmeta.Portable() {
+		return "portable"
+	}
 	if runtime.GOOS != "linux" {
 		return ""
 	}

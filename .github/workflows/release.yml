@@ -1,4 +1,4 @@
-name: Release desktop installers
+name: Release desktop packages
 on:
   workflow_dispatch:
     inputs:
@@ -7,7 +7,7 @@ on:
         type: string
         required: true
       verify_only:
-        description: 'Build and test installers without publishing'
+        description: 'Build and test packages without publishing'
         type: boolean
         default: false
   release:
@@ -55,6 +55,11 @@ jobs:
             macOS) target=darwin; suffix= ;;
           esac
           bash scripts/build-release.sh "$target" "$ARCH" "build/bin/ProxySail$suffix"
+      - name: Prepare Windows driver and portable archive
+        if: matrix.platform == 'Windows'
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: bash scripts/package-windows.sh "$ARCH" "$PROXYSAIL_VERSION"
       - uses: actions/upload-artifact@v6
         with:
           name: binary-${{ matrix.platform }}-${{ matrix.arch }}
@@ -141,36 +146,17 @@ jobs:
           $p = Start-Process $compilerSetup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR=`"$compiler`"" -PassThru -Wait
           if ($p.ExitCode) { throw "Inno Setup installation failed ($($p.ExitCode))" }
           $iscc = Join-Path $compiler 'ISCC.exe'
-          $driverArchive = Join-Path $env:RUNNER_TEMP 'wintun.zip'
-          Invoke-WebRequest 'https://www.wintun.net/builds/wintun-0.14.1.zip' -OutFile $driverArchive
-          if ((Get-FileHash $driverArchive).Hash -ne '07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51') { throw 'Wintun checksum mismatch' }
-          $drivers = Join-Path $env:RUNNER_TEMP 'wintun'
-          Expand-Archive $driverArchive -DestinationPath $drivers
-          Copy-Item "$drivers/wintun/bin/$env:CPU/wintun.dll" build/bin/wintun.dll
-          Copy-Item "$drivers/wintun/LICENSE.txt" build/bin/wintun-LICENSE.txt
           & $iscc "/DVersion=$env:PROXYSAIL_VERSION" "/DArchitecture=$arch" "/DCPU=$env:CPU" packaging/windows/proxysail.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $setup = (Get-ChildItem dist/*-setup.exe).FullName
-          $install = Join-Path $env:RUNNER_TEMP 'ProxySail test install'
-          $data = Join-Path $env:RUNNER_TEMP 'ProxySail test data'
-          $p = Start-Process $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$install`" /DATADIR=`"$data`"" -PassThru -Wait
-          if ($p.ExitCode -ne 0) { throw "Installer failed ($($p.ExitCode))" }
-          $saved = Get-ItemPropertyValue -Path HKCU:\Software\ProxySail -Name DataDir
-          if ($saved -ne $data) { throw "Installer did not save chosen data path" }
-          if (!(Test-Path "$install/proxysail-core.exe") -or !(Test-Path "$env:ProgramFiles/ProxySail/TUN/wintun.dll")) {
-            throw 'Missing network backend or Wintun driver'
-          }
-          $binary = Join-Path $install 'ProxySail.exe'
-          $versionFile = Join-Path $env:RUNNER_TEMP 'proxysail-version.txt'
-          $probe = Start-Process $binary -ArgumentList '--version' -NoNewWindow -RedirectStandardOutput $versionFile -PassThru -Wait
-          if ($probe.ExitCode -ne 0 -or (Get-Content $versionFile -Raw).Trim() -ne $env:PROXYSAIL_APP_VERSION) {
-            throw 'Installed version check failed'
-          }
-          $app = Start-Process $binary -PassThru
-          try {
-            for ($i=0; $i -lt 40 -and !(Test-Path "$data/app.lock") -and !$app.HasExited; $i++) { Start-Sleep -Milliseconds 250 }
-            if (!(Test-Path "$data/app.lock") -or $app.HasExited) { throw 'Installed application startup failed' }
-          } finally { if (!$app.HasExited) { Stop-Process -Id $app.Id -Force } }
+      - name: Test Windows setup and portable archive
+        if: matrix.platform == 'Windows'
+        shell: pwsh
+        env:
+          CPU: ${{ matrix.arch }}
+        run: |
+          $name = "ProxySail-$env:PROXYSAIL_VERSION-windows-$env:CPU"
+          ./scripts/test-windows-packages.ps1 -Setup "dist/$name-setup.exe" -Portable "build/$name-portable.zip" -Arch $env:CPU -Version $env:PROXYSAIL_APP_VERSION
+          Move-Item -LiteralPath "build/$name-portable.zip" -Destination dist/
       - name: Package macOS
         if: matrix.platform == 'macOS'
         env:
@@ -202,6 +188,7 @@ jobs:
             dist/*.pkg.tar.zst
             dist/proxysail-*-linux-*.tar.gz
             dist/*-setup.exe
+            dist/*-portable.zip
             dist/*.pkg
           if-no-files-found: error
   publish:
@@ -230,6 +217,7 @@ jobs:
               "proxysail-$version-1-$machine.pkg.tar.zst"
               "proxysail-$version-linux-$arch.tar.gz"
               "ProxySail-$version-windows-$arch-setup.exe"
+              "ProxySail-$version-windows-$arch-portable.zip"
               "ProxySail-$version-macos-$arch.pkg"
             )
           done

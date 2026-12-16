@@ -3,6 +3,7 @@ package tunbridge
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
@@ -44,11 +45,43 @@ func (p *packetStream) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-func Open(ctx context.Context, executable string) (*Device, error) {
-	base, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0)
-	if err != nil {
-		return nil, err
+// Only a portable backend is linked with its matching worker's digest.
+// Installed builds always use the protected Program Files location.
+var portableWorkerSHA256 string
+
+func brokerExecutable(executable string) (string, *os.File, error) {
+	const worker = "proxysail-tun-worker.exe"
+	if portableWorkerSHA256 == "" {
+		base, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0)
+		if err != nil {
+			return "", nil, err
+		}
+		return filepath.Join(base, "ProxySail", "TUN", worker), nil, nil
 	}
+	path := filepath.Join(filepath.Dir(executable), worker)
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return "", nil, err
+	}
+	// Deny writes and deletion between verification and the UAC launch.
+	handle, err := windows.CreateFile(name, windows.GENERIC_READ, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		return "", nil, err
+	}
+	file := os.NewFile(uintptr(handle), path)
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		file.Close()
+		return "", nil, err
+	}
+	if hex.EncodeToString(hash.Sum(nil)) != portableWorkerSHA256 {
+		file.Close()
+		return "", nil, errors.New("portable TUN worker checksum mismatch")
+	}
+	return path, file, nil
+}
+
+func Open(ctx context.Context, executable string) (*Device, error) {
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
@@ -62,9 +95,15 @@ func Open(ctx context.Context, executable string) (*Device, error) {
 	rand.Read(nonce[:])
 	port := listener.Addr().(*net.TCPAddr).Port
 	// UAC may wait for the user. Cancel the listener even if the prompt is still open.
+	path, locked, err := brokerExecutable(executable)
+	if err != nil {
+		return nil, err
+	}
 	elevation := make(chan error, 1)
 	go func() {
-		path := filepath.Join(base, "ProxySail", "TUN", "proxysail-tun-worker.exe")
+		if locked != nil {
+			defer locked.Close()
+		}
 		arguments := []string{strconv.Itoa(port), hex.EncodeToString(nonce[:]), strconv.Itoa(os.Getpid())}
 		if windows.GetCurrentProcessToken().IsElevated() {
 			cmd := childproc.Command(path, arguments...)

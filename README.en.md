@@ -15,7 +15,8 @@ Download the installer for your operating system and processor from [GitHub Rele
 | openSUSE | `.rpm` | `sudo zypper install ./filename.rpm` |
 | Arch Linux, Manjaro, EndeavourOS, Arch Linux ARM | `.pkg.tar.zst` | `sudo pacman -U ./filename.pkg.tar.zst` |
 | Other glibc-based Linux distributions | `-linux-*.tar.gz` | Extract the archive and run `./install.sh` as your desktop user |
-| Windows | `-setup.exe` | Run the installer and choose where to keep the app and your data |
+| Windows installer | `-setup.exe` | Choose the app and data folders and optionally create a desktop shortcut |
+| Windows portable | `-portable.zip` | Extract all files to a writable folder and run `ProxySail.exe`. Move the entire folder to relocate the app |
 | macOS | `.pkg` | Open the installer, then launch ProxySail from Applications |
 
 On Linux, open ProxySail from your application menu as your desktop user. ProxySail supports Wayland and X11. X11 and XWayland need the X11 client library (`libX11.so.6`). File dialogs use Zenity. For the archive installer, install these dependencies with your distribution's package manager. Run `./uninstall.sh` from the extracted archive to remove that installation.
@@ -61,6 +62,6 @@ Open **Settings → Backup and sync**. Choose **Export encrypted backup** to cre
 
 Choose which data to back up or sync. **App settings** includes all General and Connectivity test settings. **Proxy** covers the local listener, network sharing, and upstream proxy. You can select **TCP/UDP** and **DNS settings** separately. **Data settings** includes the proxy and DNS logging switches and the log retention period. Log history, caches, and live connections stay on the device. Copy any external certificate files referenced by nodes separately.
 
-Add a sync service, then select **Sync now**. Services include WebDAV, S3, GitHub Gist, Gitee, Gitea, GitLab, Google Drive, OneDrive, and Baidu Netdisk. Use the same cloud file and backup password on both devices. If both devices change the same category, ProxySail reports a conflict. Review the changes, then choose **Restore from cloud** or **Overwrite cloud backup**. On desktop you can save credentials and enable automatic sync. The service's **Proxy** switch uses your active ProxySail connection. Local backups include the downloaded rule database.
+Add a sync service, then select **Sync now**. Services include WebDAV, S3, GitHub Gist, Gitee, Gitea, GitLab, Google Drive, OneDrive, Baidu Netdisk, SSH, SFTP, and FTP. File-server paths are relative to the login directory. SSH and SFTP verify the server using a host fingerprint or local `known_hosts`, and support password authentication or a private key on desktop. FTP sends login credentials in plaintext. Backup files are encrypted locally. Use the same remote file and backup password on both devices. If both devices change the same category, ProxySail reports a conflict. Review the changes, then choose **Restore from cloud** or **Overwrite cloud backup**. On desktop you can save credentials and enable automatic sync. The service's **Proxy** switch uses your active ProxySail connection. Local backups include the downloaded rule database.
 
-The data folder defaults to `~/.proxysail` on Linux and macOS. Windows uses the folder chosen during installation, defaulting to `%USERPROFILE%\.proxysail`. Uninstalling the app keeps this folder.
+The data folder defaults to `~/.proxysail` on Linux and macOS. The Windows installer uses the folder you choose, defaulting to `%USERPROFILE%\.proxysail`. Uninstalling the app keeps this folder. The portable edition keeps its own settings and logs in `user-data` beside the executable. On another computer, re-enter any sync passwords saved in Windows Credential Manager.

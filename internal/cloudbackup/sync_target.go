@@ -181,6 +181,9 @@ func (p *Target) BuildObjectURL() error {
 }
 
 func (p Target) Label() string {
+	if p.FileServer() {
+		return p.fileServerAddress() + " · " + p.File
+	}
 	if p.Kind == BaiduDrive {
 		if p.URL == "" {
 			return p.File

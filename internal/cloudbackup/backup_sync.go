@@ -30,17 +30,22 @@ type Target struct {
 	PassRef                                  string `json:",omitempty"`
 	API                                      string `json:",omitempty"`
 	AllowHTTP                                bool   `json:",omitempty"`
+	Port                                     int    `json:",omitempty"`
+	HostKey                                  string `json:",omitempty"`
+	KeyFile                                  string `json:",omitempty"`
 	appProxy                                 *url.URL
 	appRoute                                 bool
 }
 
-var Kinds = []string{"WebDAV", "S3", "GitHub Gist", "Gitee", "Gitea", "GitLab", GoogleDrive, OneDrive, BaiduDrive}
+var Kinds = []string{"WebDAV", "S3", "GitHub Gist", "Gitee", "Gitea", "GitLab", GoogleDrive, OneDrive, BaiduDrive, "SSH", "SFTP", "FTP"}
 
 func (p Target) validate() error {
 	if _, err := syncProxyURL(p.Proxy); err != nil {
 		return err
 	}
 	switch p.Kind {
+	case "SSH", "SFTP", "FTP":
+		return p.validateFileServer()
 	case "Gitea", "GitLab":
 		_, err := p.repositoryURL()
 		return err
@@ -140,6 +145,9 @@ func backupFailureAt(stage string, err error) error {
 func remoteObject(ctx context.Context, p Target, secret, method string, data []byte, previous string) (remoteBackup, error) {
 	if e := p.validate(); e != nil {
 		return remoteBackup{}, e
+	}
+	if p.FileServer() {
+		return fileServerObject(ctx, p, secret, method, data, previous)
 	}
 	if p.isRepository() {
 		return repositoryObject(ctx, p, secret, method, data, previous)

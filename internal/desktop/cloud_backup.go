@@ -277,6 +277,10 @@ func (a *App) SaveSyncTarget(ctx context.Context, target cloudbackup.Target, sec
 }
 
 func sameSyncAccount(old, target cloudbackup.Target) bool {
+	if target.FileServer() {
+		return old.Kind == target.Kind && old.Endpoint == target.Endpoint && old.Port == target.Port &&
+			old.User == target.User && old.KeyFile == target.KeyFile && old.HostKey == target.HostKey
+	}
 	resourceChanged := old.URL != target.URL && target.Kind != "GitHub Gist" && target.Kind != "Gitee"
 	return old.Kind == target.Kind && old.User == target.User && old.API == target.API &&
 		old.Endpoint == target.Endpoint && old.Bucket == target.Bucket && old.Region == target.Region &&

@@ -105,9 +105,13 @@ func Restore(ctx context.Context, target Target, secret, pass string) (Records, 
 }
 
 func BaselineName(p Target) string {
-	return "sync-" + shaText([]byte(strings.Join([]string{
+	parts := []string{
 		p.ID, p.Kind, p.URL, p.Endpoint, p.Bucket, p.File, p.User, p.Region, p.Account, p.API,
-	}, "\x00")))[:32] + ".psbak"
+	}
+	if p.FileServer() {
+		parts = append(parts, p.fileServerAddress(), p.HostKey)
+	}
+	return "sync-" + shaText([]byte(strings.Join(parts, "\x00")))[:32] + ".psbak"
 }
 
 // mergePortable combines changes against the last common backup.

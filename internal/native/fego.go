@@ -200,6 +200,12 @@ func Run(backend *desktop.App, logger *zap.Logger) error {
 		v.dispose()
 	}()
 	var openErr error
+	var releaseCaptionIcon func()
+	defer func() {
+		if releaseCaptionIcon != nil {
+			releaseCaptionIcon()
+		}
+	}()
 	restoreBackend := selectDisplayBackend(u.state.Config.Settings.Display)
 	defer restoreBackend()
 	fegoApp.WhenReady(func() {
@@ -208,13 +214,19 @@ func Run(backend *desktop.App, logger *zap.Logger) error {
 		opts := fego.WindowOptions{Title: title, Width: initial.Width, Height: initial.Height, Content: display{v}}
 		if !mobile {
 			opts.MinWidth, opts.MinHeight = minWindowWidth, minWindowHeight
-		}
-		if runtime.GOOS == "darwin" {
-			opts.TitleBarIcon = trayIcon
+			// Fego uses the application name when Title is empty.
+			opts.Title = " "
 		}
 		v.window, openErr = fegoApp.NewWindow(opts)
 		if openErr != nil {
 			return
+		}
+		if runtime.GOOS == "windows" {
+			var err error
+			releaseCaptionIcon, err = clearCaptionIcon()
+			if err != nil {
+				logger.Warn("hide window caption icon", zap.Error(err))
+			}
 		}
 		if mobile {
 			v.window.OnClose(func(e *fego.CloseEvent) {

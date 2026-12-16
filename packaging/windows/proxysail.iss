@@ -4,6 +4,7 @@ AppName=ProxySail
 AppVersion={#Version}
 DefaultDirName={localappdata}\Programs\ProxySail
 DisableDirPage=no
+UsePreviousTasks=yes
 PrivilegesRequired=admin
 ArchitecturesAllowed={#Architecture}
 ArchitecturesInstallIn64BitMode={#Architecture}
@@ -13,6 +14,8 @@ Compression=lzma2/max
 SolidCompression=yes
 SetupIconFile=proxysail.ico
 UninstallDisplayIcon={app}\proxysail.ico
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 [Files]
 Source: "proxysail.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\build\bin\ProxySail.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -23,12 +26,25 @@ Source: "..\..\build\bin\wintun-LICENSE.txt"; DestDir: "{commonpf}\ProxySail\TUN
 Source: "..\..\build\notices\*"; DestDir: "{app}\notices"; Flags: recursesubdirs
 [InstallDelete]
 Type: files; Name: "{app}\notices\THIRD_PARTY.md"
+Type: files; Name: "{userdesktop}\ProxySail.lnk"; Tasks: not desktopicon; Check: HadDesktopShortcut
 [Icons]
 Name: "{userprograms}\ProxySail"; Filename: "{app}\ProxySail.exe"; IconFilename: "{app}\proxysail.ico"; AppUserModelID: "org.proxysail.desktop"
+Name: "{userdesktop}\ProxySail"; Filename: "{app}\ProxySail.exe"; IconFilename: "{app}\proxysail.ico"; AppUserModelID: "org.proxysail.desktop"; Tasks: desktopicon
 [Registry]
 Root: HKCU; Subkey: "Software\ProxySail"; ValueType: string; ValueName: "DataDir"; ValueData: "{code:DataPath}"; Flags: uninsdeletevalue
 [Code]
 var DataPage: TInputDirWizardPage;
+function HadDesktopShortcut: Boolean;
+begin
+  Result := GetPreviousData('DesktopShortcut', '0') = '1';
+end;
+procedure RegisterPreviousData(PreviousDataKey: Integer);
+begin
+  if WizardIsTaskSelected('desktopicon') then
+    SetPreviousData(PreviousDataKey, 'DesktopShortcut', '1')
+  else
+    SetPreviousData(PreviousDataKey, 'DesktopShortcut', '0');
+end;
 procedure InitializeWizard;
 var Existing: String;
 begin
