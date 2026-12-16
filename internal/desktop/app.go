@@ -22,7 +22,6 @@ import (
 	"github.com/zatxm/proxysail-app/internal/appmeta"
 	"github.com/zatxm/proxysail-app/internal/coreipc"
 	"github.com/zatxm/proxysail-app/internal/engine"
-	"github.com/zatxm/proxysail-app/internal/i18n"
 	"github.com/zatxm/proxysail-app/internal/profile"
 	"github.com/zatxm/proxysail-app/internal/ruledata"
 	"github.com/zatxm/proxysail-app/internal/traffic"
@@ -91,7 +90,7 @@ func New(dir, core string, log *zap.Logger, logs *Logs) (*App, error) {
 		initialize = true
 	}
 	if c.Settings.Language == "" {
-		c.Settings.Language = i18n.DefaultLanguage()
+		c.Settings.Language = profile.DefaultLanguage
 	}
 	if profile.EnsureFiles(&c) {
 		initialize = true

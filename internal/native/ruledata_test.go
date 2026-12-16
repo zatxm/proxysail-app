@@ -88,6 +88,9 @@ func TestNativeWindowRuleDataSettings(t *testing.T) {
 	if region == nil || interval == nil {
 		t.Fatal("missing update selectors")
 	}
+	if region.value != "cn" {
+		t.Fatalf("default region = %q, want cn", region.value)
+	}
 	auto.click()
 	pump()
 	if u.field("ruleUpdate.auto").Text() != "false" || !u.state.Config.Settings.RulesAutoUpdate() {

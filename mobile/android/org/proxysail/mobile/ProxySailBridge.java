@@ -15,8 +15,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.ref.WeakReference;
-import java.util.Locale;
-import java.util.TimeZone;
 
 public final class ProxySailBridge {
     private static final int VPN_PERMISSION = 118, PICK_FILE = 119, SAVE_FILE = 120;
@@ -29,11 +27,10 @@ public final class ProxySailBridge {
     public static void attach(Activity host) {
         activity = new WeakReference<>(host);
         context = host.getApplicationContext();
-        init(context.getFilesDir().getAbsolutePath(),
-                TimeZone.getDefault().getID(), Locale.getDefault().toLanguageTag());
+        init(context.getFilesDir().getAbsolutePath());
     }
 
-    private static native void init(String home, String zone, String language);
+    private static native void init(String home);
     static native boolean attached(long request, int fd);
     static native void revoked(long request);
     static native void networkChanged(long request);

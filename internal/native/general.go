@@ -17,17 +17,12 @@ func (v *nativeView) generalPage() {
 	language.update = func() {
 		language.setOptions([]option{{"zh", "中文"}, {"en", "English"}}, u.state.Config.Settings.Language)
 	}
-	themeOptions := []option{{"light", "浅色"}, {"dark", "深色"}}
 	themeIcon := v.icon("sun")
-	theme := v.selectWidget(u.state.Config.Settings.Appearance, themeOptions, false, func(value string) { u.changeSettings(func(s *profile.Settings) { s.Appearance = value }) })
+	theme := v.selectWidget(v.theme, themeOptions, false, func(value string) { u.changeSettings(func(s *profile.Settings) { s.Appearance = value }) })
 	theme.update = func() {
-		current := u.state.Config.Settings.Appearance
-		if current == "" {
-			current = "light"
-		}
-		theme.setOptions(themeOptions, current)
+		theme.setOptions(themeOptions, v.theme)
 		icon := "sun"
-		if current == "dark" {
+		if darkColor(proxysailTheme(v.theme).Background) {
 			icon = "moon"
 		}
 		if themeIcon.icon != icon {
@@ -35,8 +30,8 @@ func (v *nativeView) generalPage() {
 			themeIcon.pointer.Refresh()
 		}
 	}
-	language.setClasses("compact")
-	theme.setClasses("compact")
+	language.pointer.Width(136)
+	theme.pointer.Width(136)
 	languageRow := v.box("group-row", true, 10, true, v.icon("language"), v.label("语言", "node-name"), v.spacer(), language)
 	themeRow := v.box("group-row", true, 10, true, themeIcon, v.label("主题", "node-name"), v.spacer(), theme)
 	if v.mobile {

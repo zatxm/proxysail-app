@@ -21,7 +21,6 @@ import (
 	"github.com/zatxm/proxysail-app/internal/corebackend"
 	"github.com/zatxm/proxysail-app/internal/coreipc"
 	"github.com/zatxm/proxysail-app/internal/desktop"
-	"github.com/zatxm/proxysail-app/internal/i18n"
 	"github.com/zatxm/proxysail-app/internal/native"
 	"go.uber.org/zap"
 )
@@ -30,8 +29,7 @@ var running, pending atomic.Bool
 var home atomic.Pointer[string]
 
 //export ProxySailHome
-func ProxySailHome(path, zone, language *C.char) {
-	i18n.SetSystemLocale(C.GoString(zone), C.GoString(language))
+func ProxySailHome(path *C.char) {
 	s := C.GoString(path)
 	home.Store(&s)
 }

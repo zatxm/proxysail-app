@@ -310,7 +310,7 @@ func TestRoutingSelectionFollowsRoundedFrame(t *testing.T) {
 }
 
 func TestHomeNodeSelectionFillsRowCorners(t *testing.T) {
-	for _, appearance := range []string{"light", "dark"} {
+	for _, appearance := range []string{"light", "dark", "dream-blue", "midnight"} {
 		t.Run(appearance, func(t *testing.T) {
 			u := testUI(t)
 			u.state.Config.Settings.Appearance = appearance

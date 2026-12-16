@@ -1,7 +1,7 @@
 #import <UIKit/UIKit.h>
 #import "FegoMobile.h"
 
-extern void ProxySailHome(char *, char *, char *);
+extern void ProxySailHome(char *);
 
 @interface ProxySailScene : UIResponder <UIWindowSceneDelegate>
 @property(nonatomic, strong) UIWindow *window;
@@ -12,9 +12,7 @@ extern void ProxySailHome(char *, char *, char *);
                  options:(UISceneConnectionOptions *)options {
     NSURL *dataDir = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
                                                  inDomains:NSUserDomainMask].firstObject;
-    ProxySailHome((char *)dataDir.path.UTF8String,
-                (char *)NSTimeZone.localTimeZone.name.UTF8String,
-                (char *)NSLocale.preferredLanguages.firstObject.UTF8String);
+    ProxySailHome((char *)dataDir.path.UTF8String);
     self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
     self.window.rootViewController = FegoMobileViewController();
     [self.window makeKeyAndVisible];

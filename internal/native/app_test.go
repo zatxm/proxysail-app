@@ -23,12 +23,6 @@ func testUIWithLogger(t *testing.T, dir string, logger *zap.Logger, logs *deskto
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { backend.Shutdown(nil) })
-	settings := backend.GetState().Config.Settings
-	// Tests assert Chinese labels unless they explicitly switch language.
-	settings.Language = "zh"
-	if err := backend.SaveSettings(settings); err != nil {
-		t.Fatal(err)
-	}
 	u := newUI(backend, func() {})
 	t.Cleanup(func() { close(u.done) })
 	return u

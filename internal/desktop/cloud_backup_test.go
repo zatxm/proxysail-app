@@ -23,7 +23,7 @@ func TestEncryptedBackupRoundTrip(t *testing.T) {
 	a := seedBackupApp(t)
 	preset := profile.WindowSize{Width: 1280, Height: 720}
 	settings := a.GetState().Config.Settings
-	settings.Appearance, settings.WindowPreset = "dark", preset
+	settings.Appearance, settings.WindowPreset = "black-gold", preset
 	settings.AutoCheckUpdates = true
 	settings.UpdateViaProxy = true
 	if err := a.SaveSettings(settings); err != nil {
@@ -53,7 +53,7 @@ func TestEncryptedBackupRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := b.snapshotConfig()
-	if len(got.Nodes) != 1 || got.Nodes[0].Password != "private" || got.Settings.Appearance != "dark" ||
+	if len(got.Nodes) != 1 || got.Nodes[0].Password != "private" || got.Settings.Appearance != "black-gold" ||
 		got.Settings.WindowPreset != preset || !got.Settings.AutoCheckUpdates || !got.Settings.UpdateViaProxy ||
 		got.ActiveFile != a.GetState().Config.ActiveFile {
 		t.Fatal("missing node, active route or general preferences after restore")

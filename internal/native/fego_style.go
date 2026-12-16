@@ -9,13 +9,6 @@ import (
 	"github.com/zatxm/fego/v26/ui"
 )
 
-func proxysailTheme(appearance string) ui.Theme {
-	if appearance == "dark" {
-		return ui.Dark
-	}
-	return ui.Light
-}
-
 const panelRadius = 12
 const scrollCornerInset = 8
 const scrollbarGutter = 10
@@ -316,7 +309,7 @@ const listRowHeight = 64
 
 // selectFitWidth fits a select to its longest option plus the chevron.
 func (w *widget) selectFitWidth() float32 {
-	font := float32(ui.Light.FontSize)
+	font := proxysailTheme(w.view.theme).FontSize
 	if w.view.mobile {
 		font = mobileBaseFont
 	}

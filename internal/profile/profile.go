@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/zatxm/proxysail-app/internal/appearance"
 	"github.com/zatxm/proxysail-app/internal/routing"
 	"github.com/zatxm/proxysail-app/internal/ruledata"
 	"golang.org/x/net/idna"
@@ -158,7 +159,17 @@ func ID() string {
 	return hex.EncodeToString(b)
 }
 
+const DefaultLanguage = "zh"
+
 func Default() Config {
+	c := baseConfig()
+	c.Settings.Language = DefaultLanguage
+	c.Settings.RuleRegion = "cn"
+	return c
+}
+
+// Existing profiles omit ruleRegion when the user selects automatic detection.
+func baseConfig() Config {
 	return Config{Version: 1, Nodes: []Node{}, Subscriptions: []Subscription{}, Rules: []Rule{}, Settings: Settings{Port: 1080, Mode: "rule"}}
 }
 
@@ -240,7 +251,7 @@ func (s Settings) Validate() error {
 	if s.Language != "" && s.Language != "zh" && s.Language != "en" {
 		return errors.New("语言选项无效")
 	}
-	if s.Appearance != "" && s.Appearance != "light" && s.Appearance != "dark" {
+	if s.Appearance != "" && !appearance.Valid(s.Appearance) {
 		return errors.New("外观选项无效")
 	}
 	if s.TestTimeout < 0 || s.TestTimeout > 300 {
@@ -413,11 +424,11 @@ func URI(n Node) string {
 }
 
 func Load(path string) (Config, error) {
-	c := Default()
 	b, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return c, nil
+		return Default(), nil
 	}
+	c := baseConfig()
 	if err != nil {
 		return c, err
 	}

@@ -7,6 +7,8 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/zatxm/fego/v26/ui"
+	"github.com/zatxm/proxysail-app/internal/i18n"
 	"github.com/zatxm/proxysail-app/internal/profile"
 )
 
@@ -24,7 +26,7 @@ func TestThemeSelectorUsesSunAndCrescent(t *testing.T) {
 
 	var theme, icon *widget
 	for _, w := range v.widgets {
-		if w.kind == "select" && slices.Equal(w.options, []option{{"light", "浅色"}, {"dark", "深色"}}) {
+		if w.kind == "select" && slices.Equal(w.options, themeOptions) {
 			theme = w
 		}
 		if w.kind == "icon" && w.icon == "sun" {
@@ -44,6 +46,49 @@ func TestThemeSelectorUsesSunAndCrescent(t *testing.T) {
 		v.tester.Step()
 		if v.theme != target.theme || u.backend.GetState().Config.Settings.Appearance != target.theme || icon.icon != target.icon {
 			t.Fatalf("choosing %q did not update the theme or its icon", target.theme)
+		}
+	}
+}
+
+func TestPhoneThemeChoices(t *testing.T) {
+	u := testUI(t)
+	u.navigate("settings")
+	u.openDetail("general")
+	v := &nativeView{ui: u, widgets: map[int]*widget{}, nav: map[string]*widget{}, mobile: true, compact: true}
+	u.view = v
+	v.buildRoot()
+	v.tester = ui.NewDocumentTester(v.doc, 320, 680)
+	defer v.dispose()
+	v.render()
+	var theme *widget
+	for _, w := range v.widgets {
+		if w.kind == "select" && slices.Equal(w.options, themeOptions) {
+			theme = w
+			break
+		}
+	}
+	if theme == nil || len(theme.options) != 20 || len(themeColors) != 20 {
+		t.Fatal("missing or duplicate theme choices")
+	}
+	for _, opt := range theme.options {
+		if i18n.Text("en", opt.label) == opt.label {
+			t.Fatalf("missing translation for %s", opt.label)
+		}
+		theme.edit(opt.value)
+		waitJob(t, u)
+		v.refresh()
+		v.tester.Step()
+		if v.theme != opt.value || theme.value != opt.value || u.backend.GetState().Config.Settings.Appearance != opt.value {
+			t.Fatalf("theme %s not applied and saved: %s", opt.value, u.err)
+		}
+	}
+	for _, lang := range []string{"zh", "en"} {
+		u.state.Config.Settings.Language = lang
+		v.refresh()
+		v.tester.Step()
+		r, row := theme.pointer.Bounds(), theme.parent.pointer.Bounds()
+		if r.W < 136 || r.X < row.X || r.X+r.W > row.X+row.W {
+			t.Fatalf("%s theme selector %v does not fit %v", lang, r, row)
 		}
 	}
 }

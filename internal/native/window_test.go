@@ -454,7 +454,7 @@ func TestNativeWindow(t *testing.T) {
 	click("通用")
 	var theme *widget
 	for _, c := range v.controls {
-		if c.widget.kind == "select" && len(c.widget.options) == 2 && c.widget.options[0].value == "light" {
+		if c.widget.kind == "select" && len(c.widget.options) == len(themeOptions) && c.widget.options[0].value == "light" {
 			theme = c.widget
 			break
 		}

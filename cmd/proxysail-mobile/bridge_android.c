@@ -6,25 +6,19 @@
 static JavaVM *vm;
 static jclass bridge;
 
-extern void ProxySailHome(char *, char *, char *);
+extern void ProxySailHome(char *);
 extern int ProxySailAndroidAttached(int64_t, int);
 extern void ProxySailAndroidRevoked(int64_t);
 extern void ProxySailAndroidNetworkChanged(int64_t);
 
-JNIEXPORT void JNICALL Java_org_proxysail_mobile_ProxySailBridge_init(JNIEnv *env, jclass cls, jstring home, jstring zone, jstring language) {
+JNIEXPORT void JNICALL Java_org_proxysail_mobile_ProxySailBridge_init(JNIEnv *env, jclass cls, jstring home) {
     if (vm == NULL) {
         (*env)->GetJavaVM(env, &vm);
         bridge = (*env)->NewGlobalRef(env, cls);
     }
     const char *path = (*env)->GetStringUTFChars(env, home, NULL);
     if (path != NULL) {
-        const char *tz = (*env)->GetStringUTFChars(env, zone, NULL);
-        const char *locale = tz ? (*env)->GetStringUTFChars(env, language, NULL) : NULL;
-        if (locale) {
-            ProxySailHome((char *)path, (char *)tz, (char *)locale);
-            (*env)->ReleaseStringUTFChars(env, language, locale);
-        }
-        if (tz) (*env)->ReleaseStringUTFChars(env, zone, tz);
+        ProxySailHome((char *)path);
         (*env)->ReleaseStringUTFChars(env, home, path);
     }
 }
