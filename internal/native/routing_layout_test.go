@@ -15,6 +15,16 @@ import (
 	"github.com/zatxm/proxysail-app/internal/profile"
 )
 
+func requireFieldActionAligned(t *testing.T, input, button *widget) {
+	t.Helper()
+	field, action := input.content.Bounds(), button.pointer.Bounds()
+	// Measure from the bottom of the 42-pixel outline, excluding the floating label.
+	center := field.Y + field.H - 42.0/2
+	if action.X <= field.X+field.W || math.Abs(float64(action.Y+action.H/2-center)) > 1 {
+		t.Fatalf("%q must align with the visible field: field=%v action=%v", button.text, field, action)
+	}
+}
+
 func TestNativeWindowRoutingLayout(t *testing.T) {
 	u := testUI(t)
 	if err := u.backend.SaveConfigFile("", "custom.conf", "[Rule]\nFINAL,DIRECT"); err != nil {
@@ -235,15 +245,10 @@ func TestNativeWindowRoutingLayout(t *testing.T) {
 			t.Fatalf("configuration field %s does not align within its row: %v vs %v", key, r, nameBox)
 		}
 	}
-	inline := func(input, button *widget) {
-		t.Helper()
-		x, y, w, h := input.bounds()
-		bx, by, _, bh := button.bounds()
-		if bx <= x+w || math.Abs(float64((2*y+h)-(2*by+bh))) > 2 {
-			t.Fatalf("button %q does not follow its field on the same row", button.text)
-		}
+	requireFieldActionAligned(t, v.inputs["importURL"], find("解析"))
+	if find("解析").icon != "file-search" {
+		t.Fatal("URL preview should show a document with a magnifier")
 	}
-	inline(v.inputs["importURL"], find("解析"))
 	v.inputs["importURL"].edit(server.URL + "/preview.conf")
 	find("解析").click()
 	pumpUI()
@@ -265,10 +270,7 @@ func TestNativeWindowRoutingLayout(t *testing.T) {
 	pump()
 	v.inputs["importMethod"].edit("file")
 	pumpUI()
-	inline(v.inputs["importMethod"], find("选择文件"))
-	if !strings.Contains(find("选择文件").classes, "icon-upload") {
-		t.Fatal("file upload must use the upward upload icon")
-	}
+	requireFieldActionAligned(t, v.inputs["importMethod"], requireFilePicker(t, v, "选择文件"))
 	file := filepath.Join(t.TempDir(), "uploaded.conf")
 	if err := os.WriteFile(file, []byte(content), 0600); err != nil {
 		t.Fatal(err)

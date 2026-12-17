@@ -205,7 +205,10 @@ func TestSyncServiceFormMatchesProviderLayout(t *testing.T) {
 		if service != "FTP" {
 			input("hostKey", "SSH主机指纹")
 			input("auth", "认证方式").edit("key")
-			input("keyFile", "私钥文件")
+			key := input("keyFile", "私钥文件")
+			if requireFilePicker(t, v, "选择私钥文件").parent != key.parent {
+				t.Fatal("private key picker must stay inside the key input")
+			}
 			input("secret", "私钥口令")
 		} else {
 			input("secret", "密码")

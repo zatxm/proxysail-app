@@ -494,26 +494,28 @@ func (w *widget) paintLineIcon(p *ui.Painter, icon string) {
 		arc(0, 0, 6.3, .18, math.Pi-.35)
 		path(pair(6, -6.5), pair(6, -2.2), pair(1.7, -2.2))
 		path(pair(-6, 6.5), pair(-6, 2.2), pair(-1.7, 2.2))
-	case "external":
-		path(pair(-1, -6), pair(-6, -6), pair(-6, 6), pair(6, 6), pair(6, 1))
-		line(-1, 1, 6, -6)
-		path(pair(1, -6), pair(6, -6), pair(6, -1))
 	case "share":
 		line(-4, -1.5, 3.5, -5.5)
 		line(-4, 1.5, 3.5, 5.5)
 		ring(-6, 0, 2.2)
 		ring(6, -6, 2.2)
 		ring(6, 6, 2.2)
-	case "import", "download", "upload", "up", "down":
+	case "code":
+		path(pair(-4, -4), pair(-8, 0), pair(-4, 4))
+		path(pair(4, -4), pair(8, 0), pair(4, 4))
+		line(2, -7, -2, 7)
+	case "file-search":
+		path(pair(-2, 7), pair(-7, 7), pair(-7, -7), pair(2, -7), pair(6, -3), pair(6, -1))
+		path(pair(2, -7), pair(2, -3), pair(6, -3))
+		ring(1.5, 2, 3.5)
+		line(4, 4.5, 7, 7.5)
+	case "up", "down":
 		dir := float32(1)
-		if icon == "upload" || icon == "up" {
+		if icon == "up" {
 			dir = -1
 		}
-		if icon != "up" && icon != "down" {
-			path(pair(-7, 3), pair(-7, 7), pair(7, 7), pair(7, 3))
-		}
-		line(0, -7*dir, 0, 3*dir)
-		path(pair(-3.5, -0.5*dir), pair(0, 3*dir), pair(3.5, -0.5*dir))
+		line(0, -6*dir, 0, 6*dir)
+		path(pair(-4.5, 1.5*dir), pair(0, 6*dir), pair(4.5, 1.5*dir))
 	case "back":
 		path(pair(-1, -5), pair(-6, 0), pair(-1, 5))
 		line(-6, 0, 6, 0)

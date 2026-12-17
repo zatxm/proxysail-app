@@ -26,7 +26,7 @@ func (v *nativeView) nodeImportFields(box *widget) {
 	})
 	v.inputs["nodeImportMethod"] = method
 	if method.value == "file" {
-		v.pack(box, v.formRow("方式", method, v.button("选择文件", "link icon-upload", false, false, func() {
+		v.pack(box, v.formRow("方式", method, v.filePickerButton("选择文件", func() {
 			u.pickFile("导入节点", "*", func(path string) {
 				if path != "" {
 					u.field("nodeImportPath").SetText(path)

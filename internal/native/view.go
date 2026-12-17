@@ -59,6 +59,10 @@ func (v *nativeView) button(text, kind string, config, disabled bool, action fun
 	return w
 }
 
+func (v *nativeView) filePickerButton(label string, action func()) *widget {
+	return v.backupIconButton("folder-open", label, false, action)
+}
+
 // moreButton opens a text dropdown. Entries are built on demand, so labels and
 // visibility follow the current state.
 func (v *nativeView) moreButton(entries func() []menuEntry) *widget {
@@ -904,7 +908,7 @@ func (v *nativeView) editor() *widget {
 			v.pack(box, v.label("可保存此类型的配置；此版本尚未集成其连接内核。", "alert error"))
 		}
 		if u.draft.Kind() == "lua" {
-			v.pack(box, v.button("载入 HTTP CONNECT 示例", "link", false, false, func() { u.field("opt.script").SetText(profile.LuaHTTPExample); u.render() }))
+			v.pack(box, v.button("载入 HTTP CONNECT 示例", "link icon-code", false, false, func() { u.field("opt.script").SetText(profile.LuaHTTPExample); u.render() }))
 		}
 
 	case "import":

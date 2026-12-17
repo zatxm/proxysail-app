@@ -41,7 +41,13 @@ func (v *nativeView) formRow(title string, control *widget, trailing ...*widget)
 			return control
 		}
 		control.setExpand(true)
-		return v.box("", true, 10, false, append([]*widget{control}, trailing...)...)
+		actions := v.box("", true, 10, false, trailing...)
+		if title != "" {
+			// Fego reserves 10 logical pixels above the visible field for
+			// FloatingLabel. Match that inset when centering adjacent controls.
+			actions.pointer.Padding(10, 0, 0, 0)
+		}
+		return v.box("", true, 10, false, control, actions)
 	}
 	if title == "" {
 		return control

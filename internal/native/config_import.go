@@ -66,7 +66,7 @@ func (v *nativeView) configImportFields(box *widget) {
 	var methodActions []*widget
 	switch u.field("importMethod").Text() {
 	case "file":
-		methodActions = append(methodActions, v.button("选择文件", "link icon-upload", false, false, func() {
+		methodActions = append(methodActions, v.filePickerButton("选择文件", func() {
 			u.pickFile("新增规则配置", "*", func(filename string) {
 				if filename != "" {
 					u.field("importPath").SetText(filename)
@@ -83,7 +83,7 @@ func (v *nativeView) configImportFields(box *widget) {
 	v.pack(box, v.formRow("方式", method, methodActions...))
 	if u.field("importMethod").Text() == "url" {
 		address := v.input("importURL", "https://…", false, false, false)
-		parse := v.button("解析", "primary icon-refresh", false, false, func() {
+		parse := v.button("解析", "primary icon-file-search", false, false, func() {
 			input := strings.TrimSpace(u.field("importURL").Text())
 			parsed, err := url.Parse(input)
 			if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" || parsed.User != nil {

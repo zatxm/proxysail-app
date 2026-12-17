@@ -9,7 +9,7 @@ func iconName(text string) string {
 		{"代理泄漏检测", "shield"}, {"路由", "route"}, {"代理", "layers"},
 		{"TCP", "tcp"}, {"UDP", "udp"}, {"DNS设置", "server"},
 		{"测试", "test"}, {"关于", "info"}, {"通用", "settings"}, {"备份", "folder"},
-		{"返回", "back"}, {"取消", "close"}, {"载入", "import"}, {"添加", "add"},
+		{"返回", "back"}, {"取消", "close"}, {"添加", "add"},
 		{"删除", "delete"}, {"编辑", "edit"}, {"更新", "refresh"}, {"分享", "share"},
 	} {
 		if strings.Contains(text, r.match) {

@@ -27,7 +27,7 @@ func (f *syncForm) fileServerFields(input func(string, string, string) *widget, 
 		return append(fields, secret)
 	}
 	keyFile := input("keyFile", "私钥文件", "")
-	pick := v.backupIconButton("file-add", "选择私钥文件", false, func() {
+	pick := v.filePickerButton("选择私钥文件", func() {
 		u.pickFile("选择私钥文件", "", func(file string) {
 			if file != "" && u.popup == f.dialog && v.inputs["sync.keyFile"] == keyFile {
 				u.field("sync.keyFile").SetText(file)

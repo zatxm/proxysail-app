@@ -11,6 +11,21 @@ import (
 	"github.com/zatxm/proxysail-app/internal/profile"
 )
 
+func requireFilePicker(t *testing.T, v *nativeView, label string) *widget {
+	t.Helper()
+	for _, c := range v.controls {
+		w := c.widget
+		if w.text == label && w.visible {
+			if w.icon != "folder-open" || !hasClass(w.classes, "icon-only") || w.buttonCaption != nil {
+				t.Fatalf("%q must use an icon-only open folder, got %q", label, w.classes)
+			}
+			return w
+		}
+	}
+	t.Fatalf("missing file picker %q", label)
+	return nil
+}
+
 func TestNativeWindowXHTTPAndImport(t *testing.T) {
 	u := testUI(t)
 	u.notify = requestIdle
@@ -51,6 +66,7 @@ func TestNativeWindowXHTTPAndImport(t *testing.T) {
 	v.inputs["content"].edit("draft")
 	v.inputs["nodeImportMethod"].edit("file")
 	pump()
+	requireFieldActionAligned(t, v.inputs["nodeImportMethod"], requireFilePicker(t, v, "选择文件"))
 	if u.field("content").Text() != "draft" {
 		t.Fatal("switching mode lost draft")
 	}
