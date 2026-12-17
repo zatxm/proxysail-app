@@ -110,14 +110,6 @@ func validateNodeOptions(n Node) error {
 			}
 		}
 	}
-	if encoding := n.PacketEncoding(); encoding != "" && encoding != "none" {
-		if encoding != "stream" || !SupportsPacketAddr(n.Kind()) {
-			return fmt.Errorf("当前节点不支持此 UDP 封装")
-		}
-		if version := n.TextOption("uot-version"); version != "" && version != "0" {
-			return fmt.Errorf("流式 PacketAddr 与 UDP Over TCP 只能选择一种")
-		}
-	}
 	if n.Kind() == "anytls" || n.Kind() == "snell" {
 		if _, _, _, err := n.IdleTimeout(); err != nil {
 			return err

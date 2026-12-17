@@ -20,12 +20,12 @@ func TestUDPSettingsPortsAndDefaults(t *testing.T) {
 		}
 	}
 	s.Ports = ""
-	if s.DirectOnly("hysteria2") || !s.DirectOnly("http") {
+	if s.DirectOnly(Node{Type: "hysteria2"}) || !s.DirectOnly(Node{Type: "http"}) {
 		t.Fatal("relay protocols")
 	}
 	off := false
 	s.Relay = &off
-	if !s.DirectOnly("ss") {
+	if !s.DirectOnly(Node{Type: "ss"}) {
 		t.Fatal("relay disabled")
 	}
 }

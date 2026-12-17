@@ -9,6 +9,9 @@ import (
 
 func coreOutbound(n profile.Node) map[string]any {
 	out := map[string]any{"type": n.Kind(), "tag": "proxy", "server": n.Server, "server_port": n.Port}
+	if n.UDPOnly {
+		out["network"] = "udp"
+	}
 	number := func(key string, def int) int {
 		if text := n.TextOption(key); text != "" {
 			v, _ := strconv.Atoi(text)

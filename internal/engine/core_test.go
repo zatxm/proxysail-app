@@ -13,10 +13,10 @@ import (
 	"fmt"
 	"github.com/goccy/go-json"
 	"github.com/miekg/dns"
-	"github.com/zatxm/proxysail-core/v26"
 	"github.com/zatxm/proxysail-app/internal/profile"
 	"github.com/zatxm/proxysail-app/internal/routing"
 	"github.com/zatxm/proxysail-app/internal/traffic"
+	"github.com/zatxm/proxysail-core/v26"
 	"go.uber.org/zap"
 	"io"
 	"net"
@@ -43,6 +43,9 @@ func freePort(t *testing.T) int {
 func protocolFixture(t *testing.T, p profile.Protocol) profile.Node {
 	t.Helper()
 	n := profile.Node{ID: "test", Type: p.ID, Name: p.Label, Server: "127.0.0.1", Port: 443, Password: "protocol-test-secret", Method: "aes-256-gcm", Options: map[string]any{}}
+	if p.ID == "socks4" || p.ID == "socks4a" {
+		n.Password = ""
+	}
 	for _, field := range p.Fields {
 		if field.Default != "" {
 			n.SetOption(field.Key, field.Default)
@@ -177,7 +180,7 @@ func TestUnifiedProtocolRoundTrips(t *testing.T) {
 	cert.Close()
 	key, _ := x509.MarshalPKCS8PrivateKey(pair.PrivateKey)
 	tlsServer := map[string]any{"enabled": true, "certificate": []string{string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[0]}))}, "key": []string{string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}))}}
-	for _, label := range []string{"ss", "ssr", "socks5", "socks5s", "http", "https", "vmess", "vless", "trojan", "trojan/ios", "trojan/ipv6", "trojan/ipv6-detour", "trojan/quantumult-pin", "trojan/v2fly-earlydata", "hysteria", "hysteria2", "hysteria2/ipv6", "hysteria2/loon-gecko", "tuic", "juicity", "anytls", "snell", "snell/default", "snell/unshaped", "snell/unsafe-raw", "relay", "brook"} {
+	for _, label := range []string{"ss", "ssr", "socks4", "socks4a", "socks5", "socks5s", "http", "https", "http2", "vmess", "vless", "trojan", "trojan/ios", "trojan/ipv6", "trojan/ipv6-detour", "trojan/quantumult-pin", "trojan/v2fly-earlydata", "hysteria", "hysteria2", "hysteria2/ipv6", "hysteria2/loon-gecko", "tuic", "juicity", "anytls", "snell", "snell/default", "snell/unshaped", "snell/unsafe-raw", "relay", "brook"} {
 		t.Run(label, func(t *testing.T) {
 			kind, mode, _ := strings.Cut(label, "/")
 			p, _ := profile.ProtocolByID(kind)
@@ -216,10 +219,14 @@ func TestUnifiedProtocolRoundTrips(t *testing.T) {
 			if in["method"] == nil {
 				delete(in, "method")
 			}
-			for _, field := range []string{"protocol", "protocol_param", "obfs", "obfs_param", "version", "up_mbps", "down_mbps"} {
+			for _, field := range []string{"protocol", "protocol_param", "obfs", "obfs_param", "version", "http_version", "up_mbps", "down_mbps"} {
 				if v, ok := out[field]; ok {
 					in[field] = v
 				}
+			}
+			if kind == "socks4" || kind == "socks4a" {
+				delete(in, "version")
+				delete(in, "users")
 			}
 			if snellMode {
 				in["version"], in["mode"] = "6", mode

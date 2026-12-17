@@ -13,7 +13,7 @@ import (
 var textProxyKinds = map[string]string{
 	"shadowsocks": "ss", "ss": "ss", "shadowsocksr": "ssr", "ssr": "ssr",
 	"vmess": "vmess", "vless": "vless", "trojan": "trojan",
-	"http": "http", "https": "https", "socks5": "socks5", "socks5-tls": "socks5s",
+	"http": "http", "https": "https", "socks4": "socks4", "socks4a": "socks4a", "socks5": "socks5", "socks5-tls": "socks5s",
 	"hysteria2": "hysteria2", "hy2": "hysteria2", "anytls": "anytls",
 	"snell": "snell", "wireguard": "wireguard", "tailscale": "tailscale",
 }
@@ -244,7 +244,10 @@ func parseProxyTextNode(line string) (Node, error) {
 		}
 	case "vless":
 		n.SetOption("uuid", firstProxyValue(pos(0), password))
-	case "socks5", "socks5s", "http", "https":
+	case "socks4", "socks4a", "socks5", "socks5s", "http", "https":
+		if (kind == "socks4" || kind == "socks4a") && options["over-tls"] == "true" {
+			return Node{}, errors.New("SOCKS4/4a 不支持 TLS")
+		}
 		n.SetOption("username", firstProxyValue(pos(0), options["username"]))
 		n.Password = firstProxyValue(pos(1), password)
 		if options["over-tls"] == "true" {
@@ -365,12 +368,17 @@ func parseProxyTextNode(line string) (Node, error) {
 	if name := options["tls-profile"]; name == "chrome" || name == "safari" || name == "firefox" {
 		n.SetOption("client-fingerprint", name)
 	}
-	switch options["udp-over-tcp"] {
-	case "true", "sp.v1":
-		n.SetOption("uot-version", "1")
-	case "sp.v2":
-		n.SetOption("uot-version", "2")
+	// Loon's unversioned true uses the original packet format.
+	uot := make(map[string]any)
+	for _, key := range uotKeys {
+		if value, ok := options[key]; ok {
+			uot[key] = value
+		}
 	}
+	if err := normalizeUOTOptions(uot, "1"); err != nil {
+		return Node{}, err
+	}
+	put(&n, "uot-version", uot["uot-version"])
 	if secret := options["salamander-password"]; secret != "" {
 		n.SetOption("obfs", "salamander")
 		n.SetOption("obfs-password", secret)

@@ -7,6 +7,7 @@ import (
 	"github.com/goccy/go-json"
 	"net/http"
 	"net/netip"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -256,6 +257,11 @@ func parseSIP008(servers []any, limit int) ([]Node, error) {
 		for _, key := range []string{"server", "server_port", "method", "password", "plugin", "plugin_opts"} {
 			out[key] = server[key]
 		}
+		for _, key := range []string{"udp_over_tcp", "udp_over_tcp_version", "packet_encoding", "tcp_fast_open"} {
+			if v, ok := server[key]; ok {
+				out[key] = v
+			}
+		}
 		node, err := parseSingOutbound(out, mapString(server, "remarks"))
 		if err != nil {
 			return nil, fmt.Errorf("Shadowsocks 节点 %d：%w", i+1, err)
@@ -271,6 +277,31 @@ func parseSingOutbound(o map[string]any, name string) (Node, error) {
 		kind = "hysteria2"
 	}
 	allowed := []string{"type", "tag", "server", "server_port", "tcp_fast_open", "password", "method", "uuid", "security", "alter_id", "flow", "username", "congestion_control", "up_mbps", "down_mbps", "plugin", "tls", "transport", "obfs"}
+	switch kind {
+	case "socks":
+		allowed = append(allowed, "version")
+		switch mapString(o, "version") {
+		case "", "5":
+			kind = "socks5"
+		case "4", "4a":
+			kind = "socks" + mapString(o, "version")
+		default:
+			return Node{}, errors.New("SOCKS 版本须为 4、4a 或 5")
+		}
+	case "http":
+		allowed = append(allowed, "http_version")
+		switch mapString(o, "http_version") {
+		case "", "0", "1":
+		case "2":
+			kind = "http2"
+		default:
+			return Node{}, errors.New("不支持的 HTTP 代理版本")
+		}
+	case "naive":
+		allowed = append(allowed, "quic", "extra_headers")
+	case "brook":
+		allowed = append(allowed, "udp_over_tcp", "udp_over_stream", "without_brook_protocol", "client_hkdf_info", "server_hkdf_info")
+	}
 	if kind == "snell" {
 		allowed = append(allowed, "version", "mode", "multiplex", "idle_session_timeout")
 	}
@@ -287,32 +318,41 @@ func parseSingOutbound(o map[string]any, name string) (Node, error) {
 	case "trusttunnel":
 		allowed = append(allowed, "client_random_auth_key", "http_version", "quic")
 	}
-	packetKind := kind
-	if kind == "shadowsocks" {
-		packetKind = "ss"
-	} else if kind == "socks" {
-		packetKind = "socks5"
-	}
-	if knownField(packetKind, "uot-version") {
-		allowed = append(allowed, "udp_over_tcp")
-	}
-	if SupportsPacketAddr(packetKind) {
-		allowed = append(allowed, "packet_encoding")
-	}
 	if kind == "shadowsocks" || kind == "ss" {
+		kind = "ss"
 		allowed = append(allowed, "plugin_opts")
+	}
+	// The outbound network list limits payloads, independently of the
+	// transport (e.g. WebSocket). Preserve TCP-only via the node UDP switch.
+	var tcp, udp bool
+	if raw := o["network"]; raw != nil && supportsPayloadNetwork(kind) {
+		allowed = append(allowed, "network")
+		list, ok := raw.([]any)
+		if !ok {
+			list = []any{raw}
+		}
+		for _, value := range list {
+			switch value {
+			case "tcp":
+				tcp = true
+			case "udp":
+				udp = true
+			default:
+				return Node{}, errors.New("节点网络须为 TCP 或 UDP")
+			}
+		}
+	}
+	if supportsUOT(kind) {
+		allowed = append(allowed, "udp_over_tcp", "udp_over_tcp_version")
+	}
+	if SupportsPacketAddr(kind) {
+		allowed = append(allowed, "packet_encoding")
 	}
 	if kind == "hysteria2" {
 		allowed = append(allowed, "server_ports", "hop_interval", "hop_interval_max")
 	}
 	if err := unsupportedKeys(o, allowed...); err != nil {
 		return Node{}, err
-	}
-	switch kind {
-	case "shadowsocks":
-		kind = "ss"
-	case "socks":
-		kind = "socks5"
 	}
 	if _, ok := ProtocolByID(kind); !ok {
 		return Node{}, fmt.Errorf("不支持的出站类型 %s", kind)
@@ -326,14 +366,49 @@ func parseSingOutbound(o map[string]any, name string) (Node, error) {
 		name = server
 	}
 	n := Node{ID: ID(), Type: kind, Name: name, Server: server, Port: port, Password: mapString(o, "password")}
+	if tcp || udp {
+		n.UDPOnly = udp && !tcp
+		n.SetOption("udp", udp)
+	}
 	put(&n, "packet-encoding", o["packet_encoding"])
 	put(&n, "tfo", o["tcp_fast_open"])
-	if raw := o["udp_over_tcp"]; raw != nil {
-		version, err := importUOT(raw)
-		if err != nil {
-			return Node{}, err
+	if kind == "brook" {
+		for _, k := range []string{"udp_over_tcp", "udp_over_stream", "without_brook_protocol", "client_hkdf_info", "server_hkdf_info"} {
+			put(&n, strings.ReplaceAll(k, "_", "-"), o[k])
 		}
-		n.SetOption("uot-version", version)
+	} else if err := normalizeUOTOptions(o, "2"); err != nil {
+		return Node{}, err
+	}
+	put(&n, "uot-version", o["uot-version"])
+	if kind == "naive" {
+		if raw, ok := o["quic"]; ok {
+			enabled, err := importedBool(fmt.Sprint(raw))
+			if err != nil {
+				return Node{}, err
+			}
+			if enabled {
+				n.SetOption("transport", "quic")
+			}
+		}
+		if raw := o["extra_headers"]; raw != nil {
+			values, ok := raw.(map[string]any)
+			if !ok {
+				return Node{}, errors.New("Naive 附加标头格式无效")
+			}
+			headers, err := importedHTTPHeaders(values)
+			if err != nil {
+				return Node{}, err
+			}
+			var lines []string
+			for key, values := range headers {
+				if len(values) != 1 {
+					return Node{}, errors.New("Naive 每个标头只能设置一个值")
+				}
+				lines = append(lines, key+": "+values[0])
+			}
+			sort.Strings(lines)
+			n.SetOption("extra-headers", strings.Join(lines, "\n"))
+		}
 	}
 	if kind == "anytls" || kind == "snell" {
 		idle := map[string]any{"idle-session-check-interval": o["idle_session_check_interval"], "idle-session-timeout": o["idle_session_timeout"], "min-idle-session": o["min_idle_session"]}
@@ -491,7 +566,7 @@ func parseSingOutbound(o map[string]any, name string) (Node, error) {
 		if err := unsupportedKeys(tr, transportFields...); err != nil {
 			return Node{}, err
 		}
-		if network != "ws" && network != "websocket" && network != "http" && network != "httpupgrade" && network != "grpc" {
+		if !(kind == "brook" && network == "quic") && network != "ws" && network != "websocket" && network != "http" && network != "httpupgrade" && network != "grpc" {
 			return Node{}, fmt.Errorf("不支持的传输方式 %s", network)
 		}
 		if network == "websocket" {
@@ -518,6 +593,13 @@ func parseSingOutbound(o map[string]any, name string) (Node, error) {
 		if hosts := tr["host"]; hosts != nil {
 			put(&n, "transport-host", hosts)
 		}
+	}
+	if kind == "brook" {
+		if n.TextOption("network") == "ws" && n.TextOption("tls") == "true" {
+			n.SetOption("network", "wss")
+		}
+		put(&n, "path", n.Option("transport-path"))
+		put(&n, "host", n.Option("transport-host"))
 	}
 	if obfs := mapObject(o, "obfs"); obfs != nil {
 		if err := unsupportedKeys(obfs, "type", "password", "min_packet_size", "max_packet_size"); err != nil {

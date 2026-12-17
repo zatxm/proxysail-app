@@ -3,7 +3,9 @@ package engine
 import (
 	"testing"
 
+	"github.com/goccy/go-json"
 	"github.com/zatxm/proxysail-app/internal/profile"
+	"github.com/zatxm/proxysail-core/v26"
 )
 
 func TestSubscriptionUDPAndFastOpenReachCores(t *testing.T) {
@@ -13,9 +15,16 @@ func TestSubscriptionUDPAndFastOpenReachCores(t *testing.T) {
 	n.SetOption("tfo", true)
 	c.Nodes, c.Selected = []profile.Node{n}, n.ID
 	sing := BuildConfig(c, "127.0.0.1:19090", "test")
+	raw, err := json.Marshal(sing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := proxysail.Check(t.Context(), raw); err != nil {
+		t.Fatal(err)
+	}
 	out := sing["outbounds"].([]any)[1].(map[string]any)
-	if out["network"] != "tcp" || out["tcp_fast_open"] != true {
-		t.Fatal("sing-box ignored subscription options")
+	if out["network"] != nil || out["tcp_fast_open"] != true {
+		t.Fatal("invalid Shadowsocks network option or missing TCP fast open")
 	}
 	found := false
 	for _, raw := range sing["route"].(map[string]any)["rules"].([]any) {
@@ -47,5 +56,47 @@ func TestSubscriptionRuntimeOptions(t *testing.T) {
 	n.SetOption("reality-opts.public-key", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
 	if coreTLS(n)["insecure"] == true {
 		t.Fatal("stored insecure flag broke Reality authentication")
+	}
+}
+
+func TestPacketRoutesUseSelectedNode(t *testing.T) {
+	for _, uri := range []string{
+		"socks5s://proxy.example?uot-version=1",
+		"http2://proxy.example?uot-version=1",
+		"naive+https://tester:pass@proxy.example?uot-version=2",
+		"naive+quic://tester:pass@proxy.example?uot-version=1",
+		"brook://server?server=proxy.example:443&password=pass&udpovertcp=true",
+		"brook://quicserver?quicserver=quic://proxy.example:443&password=pass&udpoverstream=true&withoutBrookProtocol=true",
+		"vless://12345678-1234-4234-8234-123456789012@proxy.example:443?packetEncoding=xudp&security=none",
+	} {
+		n, err := profile.ParseURI(uri)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, mode := range []string{"global", "tun"} {
+			c := profile.Default()
+			c.Nodes, c.Selected, c.Settings.Mode = []profile.Node{n}, n.ID, mode
+			config := BuildConfig(c, "127.0.0.1:0", "test")
+			raw, err := json.Marshal(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := proxysail.Check(t.Context(), raw); err != nil {
+				t.Fatal(mode, n.Kind(), err)
+			}
+			out := config["outbounds"].([]any)[1].(map[string]any)
+			if n.TextOption("uot-version") == "1" && out["udp_over_tcp_version"] != 1 {
+				t.Fatal("lost UoT v1")
+			}
+			if n.Kind() == "brook" && out["udp_over_tcp"] != true && out["udp_over_stream"] != true {
+				t.Fatal("lost Brook UDP mode")
+			}
+			for _, v := range config["route"].(map[string]any)["rules"].([]any) {
+				rule := v.(map[string]any)
+				if rule["network"] == "udp" && (rule["outbound"] == "direct" || rule["action"] == "reject") {
+					t.Fatal(n.Kind(), mode, rule)
+				}
+			}
+		}
 	}
 }

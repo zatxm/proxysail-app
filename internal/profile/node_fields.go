@@ -11,7 +11,7 @@ var TransportHeaders = []string{"none", "srtp", "utp", "wechat-video", "dtls", "
 
 func DetailedProtocol(kind string) bool {
 	switch kind {
-	case "shadowtls", "vmess", "vless", "relay", "socks5", "socks5s", "http", "https", "http2", "http3", "trojan", "hysteria", "hysteria2", "anytls", "tuic", "juicity", "ssh", "wireguard", "openconnect", "trusttunnel", "masque", "snell", "mieru", "brook", "lua", "sudoku", "naive", "tailscale":
+	case "shadowtls", "vmess", "vless", "relay", "socks4", "socks4a", "socks5", "socks5s", "http", "https", "http2", "http3", "trojan", "hysteria", "hysteria2", "anytls", "tuic", "juicity", "ssh", "wireguard", "openconnect", "trusttunnel", "masque", "snell", "mieru", "brook", "lua", "sudoku", "naive", "tailscale":
 		return true
 	}
 	return false
@@ -115,6 +115,8 @@ func detailedNodeFields(n Node) []Field {
 			fields = append(fields, tlsNodeFields(n, false, false, false, false)...)
 		}
 		fields = append(fields, boolean("mux", "多路复用", "false"), boolean("tfo", "TCP 快速打开", "false"), boolean("udp", "UDP 转发", "false"))
+	case "socks4", "socks4a":
+		fields = []Field{f("username", "用户 ID", false), boolean("tfo", "TCP 快速打开", "false")}
 	case "relay", "socks5", "socks5s", "http", "https", "http2", "http3":
 		fields = []Field{f("username", "用户", false)}
 		switch n.Kind() {
@@ -136,7 +138,7 @@ func detailedNodeFields(n Node) []Field {
 		if n.Kind() == "https" || n.Kind() == "http2" || n.Kind() == "http3" {
 			fields = append(fields, boolean("padding", "填充", "false"))
 		}
-		if n.Kind() == "http2" || n.Kind() == "http3" {
+		if supportsUOT(n.Kind()) {
 			fields = append(fields, choose("uot-version", "UDP Over TCP", "0", "0", "1", "2"))
 		}
 	case "trojan":
@@ -179,7 +181,7 @@ func detailedNodeFields(n Node) []Field {
 		fields = advancedNodeFields(n)
 	}
 	if SupportsPacketAddr(n.Kind()) {
-		fields = append(fields, packetAddrField())
+		fields = append(fields, packetAddrField(n.Kind()))
 	}
 	return fields
 }
@@ -224,6 +226,10 @@ func knownNodeFields(n Node) []Field {
 			node.SetOption("network", "ws")
 			node.SetOption("lua-file", "custom")
 			fields = append(fields, extraNodeFields(node)...)
+			if p.ID == "brook" {
+				node.SetOption("network", "quic")
+				fields = append(fields, extraNodeFields(node)...)
+			}
 			if p.ID == "snell" {
 				node.SetOption("version", "6")
 				fields = append(fields, extraNodeFields(node)...)

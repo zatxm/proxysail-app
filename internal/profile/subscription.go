@@ -97,6 +97,9 @@ func ParseSubscription(content string, s Subscription, defaultConfig string) ([]
 	}
 	for i := range nodes {
 		for key, value := range map[string]string{"udp": s.UDP, "skip-cert-verify": s.Insecure, "tfo": s.FastOpen} {
+			if key == "udp" && (nodes[i].Kind() == "socks4" || nodes[i].Kind() == "socks4a") {
+				continue
+			}
 			if value == "true" && !(key == "skip-cert-verify" && nodes[i].TextOption("reality-opts.public-key") != "") {
 				nodes[i].SetOption(key, true)
 			}

@@ -34,6 +34,7 @@ type Node struct {
 	DialProxy  *UpstreamProxy `json:"-"`
 	TCP        *TCPSettings   `json:"-"`
 	Type       string         `json:"type,omitempty"`
+	UDPOnly    bool           `json:"udpOnly,omitempty"`
 	Options    map[string]any `json:"options,omitempty"`
 	ID         string         `json:"id"`
 	Name       string         `json:"name"`
@@ -187,6 +188,9 @@ func (n Node) Validate() error {
 		if n.Port < 1 || n.Port > 65535 {
 			return errors.New("服务器端口必须为 1–65535")
 		}
+	}
+	if err := n.validatePacketOptions(); err != nil {
+		return err
 	}
 	if n.Kind() != "ss" && n.Kind() != "ssr" {
 		return n.validateProtocol()

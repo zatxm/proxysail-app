@@ -9,6 +9,8 @@ func (n Node) UsesQUIC() bool {
 	switch n.Kind() {
 	case "http3", "tuic", "juicity", "hysteria", "hysteria2":
 		return true
+	case "brook":
+		return n.TextOption("network") == "quic"
 	case "vmess", "vless", "trojan":
 		network := n.TextOption("network")
 		return network == "quic" || network == "xhttp" && NodeTLSEnabled(n) &&

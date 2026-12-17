@@ -7,7 +7,7 @@ import (
 )
 
 func NodePasswordField(kind string) bool {
-	return kind != "vmess" && kind != "vless" && kind != "wireguard" && kind != "masque" && kind != "sudoku" && kind != "tailscale"
+	return kind != "socks4" && kind != "socks4a" && kind != "vmess" && kind != "vless" && kind != "wireguard" && kind != "masque" && kind != "sudoku" && kind != "tailscale"
 }
 
 func advancedNodeFields(n Node) []Field {

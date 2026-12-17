@@ -95,6 +95,14 @@ func validateExtraOptions(n Node) error {
 				return fmt.Errorf("HTTP 伪装 Host 需为域名或 IP")
 			}
 		}
+	case "brook":
+		network := n.TextOption("network")
+		if network == "quic" && n.TextOption("udp-over-tcp") == "true" || network != "quic" && n.TextOption("udp-over-stream") == "true" {
+			return fmt.Errorf("Brook UDP 封装与传输方式不匹配")
+		}
+		if n.TextOption("without-brook-protocol") == "true" && (network != "ws" && network != "wss" && network != "quic" || n.TextOption("client-hkdf-info") != "" || n.TextOption("server-hkdf-info") != "") {
+			return fmt.Errorf("Brook Simple 需要 WebSocket 或 QUIC，不能设置 HKDF")
+		}
 	case "naive":
 		if _, err := n.NaiveHeaders(); err != nil {
 			return err

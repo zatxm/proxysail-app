@@ -56,8 +56,8 @@ func coreOptions(n profile.Node, out map[string]any) {
 	if n.Plugin != "" && n.Plugin != "none" {
 		out["plugin"], out["plugin_opts"] = n.Plugin, n.PluginOpts
 	}
-	if profile.SupportsPacketAddr(n.Kind()) && n.PacketEncoding() == "stream" {
-		out["packet_encoding"] = "stream"
+	if encoding := n.PacketEncoding(); profile.SupportsPacketAddr(n.Kind()) && encoding != "" && encoding != "none" {
+		out["packet_encoding"] = encoding
 	}
 	switch n.Kind() {
 	case "anytls":
@@ -94,13 +94,16 @@ func coreOptions(n profile.Node, out map[string]any) {
 		}
 		out["method"] = n.EffectiveOption("cipher", fallbackValue(n.Method, profile.DefaultSSMethod))
 		out["ota"] = text("ota") == "true"
+	case "socks4", "socks4a":
+		out["type"] = "socks"
+		out["version"] = strings.TrimPrefix(n.Kind(), "socks")
 	case "socks5", "socks5s":
 		out["type"] = "socks"
 		out["version"] = "5"
 	case "https", "http2", "http3":
 		out["type"] = "http"
-		if n.Kind() == "http2" {
-			out["type"] = "http"
+		if n.Kind() == "http2" && text("naive") != "true" {
+			out["http_version"] = 2
 		}
 		if n.Kind() == "http3" {
 			out["type"] = "naive"
@@ -194,8 +197,21 @@ func coreOptions(n profile.Node, out map[string]any) {
 		set("multiplexing", "multiplexing")
 	case "brook":
 		if network := text("network"); network == "ws" || network == "wss" {
-			out["transport"] = map[string]any{"type": "ws", "path": n.EffectiveOption("path", "/"), "headers": map[string]any{"Host": text("host")}}
+			tr := map[string]any{"type": "ws", "path": n.EffectiveOption("path", "/")}
+			if host := text("host"); host != "" {
+				tr["headers"] = map[string]any{"Host": host}
+			}
+			out["transport"] = tr
+		} else if network == "quic" {
+			out["transport"] = map[string]any{"type": "quic"}
 		}
+		for _, key := range []string{"without-brook-protocol", "udp-over-tcp", "udp-over-stream"} {
+			if text(key) == "true" {
+				out[strings.ReplaceAll(key, "-", "_")] = true
+			}
+		}
+		set("client_hkdf_info", "client-hkdf-info")
+		set("server_hkdf_info", "server-hkdf-info")
 	case "lua":
 		script, _ := n.LuaScript()
 		out["script"] = script
@@ -238,8 +254,11 @@ func coreOptions(n profile.Node, out map[string]any) {
 			out["min_idle_session"] = minimum
 		}
 	}
-	if text("uot-version") != "" && text("uot-version") != "0" {
+	if n.UOTEnabled() {
 		out["udp_over_tcp"] = true
+		if text("uot-version") == "1" {
+			out["udp_over_tcp_version"] = 1
+		}
 	}
 	if profile.NodeTLSEnabled(n) || n.Kind() == "masque" || n.Kind() == "brook" && text("network") == "wss" {
 		tls := coreTLS(n)

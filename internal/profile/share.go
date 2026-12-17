@@ -10,11 +10,13 @@ import (
 	"strings"
 )
 
+var brookSwitches = map[string]string{"udpovertcp": "udp-over-tcp", "udpoverstream": "udp-over-stream", "withoutBrookProtocol": "without-brook-protocol", "insecure": "skip-cert-verify", "udp": "udp"}
+
 // ShareURI uses protocol schemes; URI remains the lossless internal export format.
 func ShareURI(n Node) string {
 	n = n.Clone()
 	NormalizeSS(&n)
-	if n.UsesXDrive() {
+	if n.UsesXDrive() || n.UDPOnly {
 		return protocolURI(n)
 	}
 	b64 := func(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
@@ -30,6 +32,20 @@ func ShareURI(n Node) string {
 				q.Set("address", server)
 			}
 			server = (&url.URL{Scheme: network, Host: host, Path: n.EffectiveOption("path", "/")}).String()
+		}
+		if n.UsesQUIC() {
+			kind = "quicserver"
+			server = "quic://" + server
+		}
+		for key, src := range brookSwitches {
+			if value := n.TextOption(src); value == "true" || key == "udp" && value == "false" {
+				q.Set(key, value)
+			}
+		}
+		for key, src := range map[string]string{"clientHKDFInfo": "client-hkdf-info", "serverHKDFInfo": "server-hkdf-info", "sni": "sni"} {
+			if value := n.TextOption(src); value != "" {
+				q.Set(key, value)
+			}
 		}
 		q.Set(kind, server)
 		return "brook://" + kind + "?" + q.Encode()
@@ -58,7 +74,7 @@ func ShareURI(n Node) string {
 	}
 	if n.Kind() == "vmess" {
 		m := map[string]any{"v": "2", "ps": n.Name, "add": n.Server, "port": strconv.Itoa(n.Port), "id": n.TextOption("uuid"), "aid": n.EffectiveOption("alterId", "0"), "scy": n.EffectiveOption("cipher", "auto"), "net": n.EffectiveOption("network", "tcp"), "type": "none", "host": n.TextOption("transport-host"), "path": n.TextOption("transport-path"), "sni": n.TextOption("sni"), "alpn": n.TextOption("alpn"), "fp": n.TextOption("client-fingerprint")}
-		if encoding := n.PacketEncoding(); encoding == "stream" {
+		if encoding := n.PacketEncoding(); encoding != "" && encoding != "none" {
 			m["packetEncoding"] = encoding
 		}
 		if m["net"] == "grpc" {
@@ -112,7 +128,7 @@ func ShareURI(n Node) string {
 		q.Set(key, s)
 	}
 	for key, value := range n.Options {
-		if key == "packet-encoding" && n.PacketEncoding() != "stream" ||
+		if key == "packet-encoding" && n.PacketEncoding() == "none" ||
 			key == "disable-session-reuse" && n.TextOption(key) != "true" {
 			continue
 		}
@@ -123,6 +139,11 @@ func ShareURI(n Node) string {
 	scheme := n.Kind()
 	user := url.UserPassword(n.TextOption("username"), n.Password)
 	switch scheme {
+	case "socks4", "socks4a":
+		user = nil
+		if id := n.TextOption("username"); id != "" {
+			user = url.User(id)
+		}
 	case "ss":
 		user = url.User(b64(n.Method + ":" + n.Password))
 		if strings.HasPrefix(n.Method, "2022-") {

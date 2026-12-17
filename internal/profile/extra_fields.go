@@ -41,9 +41,24 @@ func extraNodeFields(n Node) []Field {
 		pattern.Placeholder = "Base64"
 		fields = []Field{f("username", "用户", false), choose("transport", "传输方式", "tcp", "tcp", "udp"), pattern, boolean("user-hint", "用户提示", "false"), boolean("udp", "UDP 转发", "true")}
 	case "brook":
-		fields = []Field{choose("network", "传输方式", "none", "none", "ws", "wss")}
+		fields = []Field{choose("network", "传输方式", "none", "none", "ws", "wss", "quic")}
 		if n.TextOption("network") == "ws" || n.TextOption("network") == "wss" {
 			fields = append(fields, withGroup("传输设置", f("host", "Host", false), textDefault("path", "路径", "/"))...)
+		}
+		network := n.TextOption("network")
+		if network == "wss" || network == "quic" {
+			fields = append(fields, f("sni", "SNI", false), boolean("skip-cert-verify", "允许不安全", "false"))
+		}
+		if network == "quic" {
+			fields = append(fields, boolean("udp-over-stream", "UDP Over Stream", "false"))
+		} else {
+			fields = append(fields, boolean("udp-over-tcp", "UDP Over TCP", "false"))
+		}
+		if network == "ws" || network == "wss" || network == "quic" {
+			fields = append(fields, boolean("without-brook-protocol", "Simple", "false"))
+		}
+		if n.TextOption("without-brook-protocol") != "true" {
+			fields = append(fields, f("client-hkdf-info", "Client HKDF Info", false), f("server-hkdf-info", "Server HKDF Info", false))
 		}
 		fields = append(fields, boolean("udp", "UDP 转发", "true"))
 	case "lua":

@@ -58,6 +58,8 @@ var Protocols = []Protocol{
 	{"vmess", "VMess", "proxysail-core", combine([]Field{secret("uuid", "UUID", true), choose("cipher", "加密方式", "auto", "auto", "aes-128-gcm", "chacha20-poly1305", "none"), number("alterId", "Alter ID", "0"), choose("tls", "TLS", "false", "false", "true")}, transportFields, tlsFields)},
 	{"vless", "VLESS", "proxysail-core", combine([]Field{secret("uuid", "UUID", true), choose("flow", "Flow", "", "", "xtls-rprx-vision"), choose("tls", "TLS", "true", "false", "true"), f("reality-opts.public-key", "REALITY 公钥", false), f("reality-opts.short-id", "REALITY Short ID", false)}, transportFields, tlsFields)},
 	{"trojan", "Trojan", "proxysail-core", combine(transportFields, tlsFields)},
+	{"socks4", "SOCKS4", "proxysail-core", []Field{f("username", "用户 ID", false)}},
+	{"socks4a", "SOCKS4a", "proxysail-core", []Field{f("username", "用户 ID", false)}},
 	{"socks5", "Socks5", "proxysail-core", []Field{f("username", "用户名", false)}},
 	{"socks5s", "Socks5 Over TLS", "proxysail-core", combine([]Field{f("username", "用户名", false)}, tlsFields)},
 	{"http", "HTTP", "proxysail-core", []Field{f("username", "用户名", false)}},
@@ -230,6 +232,14 @@ func (n Node) validateProtocol() error {
 	}
 	if len(n.Password) > 4096 {
 		return errors.New("密码过长")
+	}
+	if n.Kind() == "socks4" || n.Kind() == "socks4a" {
+		if n.Password != "" || n.TextOption("udp") == "true" || n.TextOption("tls") == "true" {
+			return errors.New("SOCKS4/4a 仅支持用户 ID 和 TCP 连接")
+		}
+		if user := n.TextOption("username"); len(user) > 255 || strings.ContainsRune(user, 0) {
+			return errors.New("SOCKS4 用户 ID 无效")
+		}
 	}
 	needsPassword := map[string]bool{"ssr": true, "trojan": true, "hysteria2": true, "anytls": true, "snell": true, "lua": true, "mieru": true, "trusttunnel": true, "juicity": true, "brook": true, "naive": true, "http3": true}
 	if needsPassword[n.Type] && n.Password == "" {

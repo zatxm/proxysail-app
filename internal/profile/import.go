@@ -57,17 +57,20 @@ func ParseURI(raw string) (Node, error) {
 	if u.Scheme == "brook" && u.User == nil && u.Query().Get(u.Host) != "" {
 		q := u.Query()
 		kind := u.Host
-		if kind != "server" && kind != "wsserver" && kind != "wssserver" {
+		if kind != "server" && kind != "wsserver" && kind != "wssserver" && kind != "quicserver" {
 			return Node{}, errors.New("Brook 链接传输方式无效")
 		}
 		server := q.Get(kind)
 		network := "none"
 		host, path := "", ""
-		if kind == "wsserver" || kind == "wssserver" {
+		if kind != "server" {
 			network = strings.TrimSuffix(kind, "server")
 			parsed, e := url.Parse(server)
 			if e != nil {
 				return Node{}, e
+			}
+			if parsed.Scheme != network || parsed.User != nil {
+				return Node{}, errors.New("Brook 服务器地址无效")
 			}
 			server = parsed.Host
 			path = parsed.Path
@@ -90,8 +93,25 @@ func ParseURI(raw string) (Node, error) {
 			n.SetOption("path", path)
 		}
 		if host != "" {
-			n.SetOption("host", host)
+			if network != "quic" {
+				n.SetOption("host", host)
+			}
+			if network == "wss" || network == "quic" {
+				n.SetOption("sni", host)
+			}
 		}
+		for key, dest := range brookSwitches {
+			if q.Has(key) {
+				b, err := importedBool(q.Get(key))
+				if err != nil {
+					return Node{}, err
+				}
+				n.SetOption(dest, b)
+			}
+		}
+		put(&n, "client-hkdf-info", q.Get("clientHKDFInfo"))
+		put(&n, "server-hkdf-info", q.Get("serverHKDFInfo"))
+		put(&n, "sni", q.Get("sni"))
 		if n.Name == "" {
 			n.Name = address
 		}
@@ -127,7 +147,7 @@ func ParseURI(raw string) (Node, error) {
 		return n, n.Validate()
 	}
 	kind := strings.ToLower(u.Scheme)
-	aliases := map[string]string{"hy2": "hysteria2", "socks": "socks5", "socks5-tls": "socks5s", "socks5+tls": "socks5s", "http+tls": "https", "wg": "wireguard", "ss2022": "ss", "gost-relay": "relay", "naive+https": "naive", "naive+quic": "http3"}
+	aliases := map[string]string{"hy2": "hysteria2", "socks": "socks5", "socks5-tls": "socks5s", "socks5+tls": "socks5s", "http+tls": "https", "wg": "wireguard", "ss2022": "ss", "gost-relay": "relay", "naive+https": "naive", "naive+quic": "naive"}
 	if alias := aliases[kind]; alias != "" {
 		kind = alias
 	}
@@ -138,7 +158,7 @@ func ParseURI(raw string) (Node, error) {
 		return Node{}, fmt.Errorf("不支持的节点协议：%s", kind)
 	}
 	port := 443
-	if kind == "socks5" {
+	if kind == "socks5" || kind == "socks4" || kind == "socks4a" {
 		port = 1080
 	}
 	if kind == "http" {
@@ -191,6 +211,9 @@ func ParseURI(raw string) (Node, error) {
 	q, err := parseNodeQuery(u.RawQuery)
 	if err != nil {
 		return Node{}, err
+	}
+	if u.Scheme == "naive+quic" {
+		q.Set("transport", "quic")
 	}
 	if hopping != "" {
 		if q.Has("ports") || q.Has("mport") {
@@ -329,6 +352,19 @@ func parseNodeQuery(raw string) (url.Values, error) {
 			}
 		}
 		q.Set(key, values[0])
+	}
+	uot := make(map[string]any)
+	for _, key := range uotKeys {
+		if q.Has(key) {
+			uot[key] = q.Get(key)
+			q.Del(key)
+		}
+	}
+	if err := normalizeUOTOptions(uot, "2"); err != nil {
+		return nil, err
+	}
+	if v, ok := uot["uot-version"].(string); ok {
+		q.Set("uot-version", v)
 	}
 	return q, nil
 }
@@ -699,6 +735,8 @@ func parseStructured(content string, limit int, rules *[]string) ([]Node, error)
 			kind = "ss"
 		case "gost-relay":
 			kind = "relay"
+		case "socks":
+			kind = "socks5"
 		case "hy2":
 			kind = "hysteria2"
 		}

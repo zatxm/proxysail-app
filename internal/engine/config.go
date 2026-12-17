@@ -28,9 +28,6 @@ func buildConfig(c profile.Config, control, secret string, tunnel bool) map[stri
 	if tfo := selected.Option("tfo"); tfo != nil {
 		outbound["tcp_fast_open"] = selected.TextOption("tfo") == "true"
 	}
-	if selected.TextOption("udp") == "false" && selected.Kind() == "ss" {
-		outbound["network"] = "tcp"
-	}
 	outbounds := []any{map[string]any{"type": "direct", "tag": "direct"}}
 	if selected.ID != "" {
 		outbounds = append(outbounds, outbound)
@@ -81,7 +78,7 @@ func buildConfig(c profile.Config, control, secret string, tunnel bool) map[stri
 	}
 	config["dns"] = dnsconfig.Build(c, tunnel, "", domains)
 	config["route"].(map[string]any)["default_domain_resolver"] = "bootstrap"
-	if selected.TextOption("udp") == "false" && c.Settings.Mode != "direct" && c.Settings.UDP.RelayEnabled() && !c.Settings.UDP.DirectOnly(selected.Kind()) {
+	if selected.TextOption("udp") == "false" && c.Settings.Mode != "direct" && c.Settings.UDP.RelayEnabled() && !c.Settings.UDP.DirectOnly(selected) {
 		route := config["route"].(map[string]any)
 		route["rules"] = append([]any{map[string]any{"network": "udp", "action": "reject"}}, route["rules"].([]any)...)
 	}
@@ -90,7 +87,7 @@ func buildConfig(c profile.Config, control, secret string, tunnel bool) map[stri
 		route["rules"] = append([]any{map[string]any{"port": []int{53}, "action": "hijack-dns"}}, route["rules"].([]any)...)
 	}
 	route := config["route"].(map[string]any)
-	route["rules"] = append(udpconfig.Rules(c.Settings.UDP, c.Settings.UDP.DirectOnly(selected.Kind())), route["rules"].([]any)...)
+	route["rules"] = append(udpconfig.Rules(c.Settings.UDP, c.Settings.UDP.DirectOnly(selected)), route["rules"].([]any)...)
 	return config
 }
 

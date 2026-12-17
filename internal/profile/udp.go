@@ -48,11 +48,19 @@ func (s UDPSettings) Validate() error {
 	_, err := s.PortRanges()
 	return err
 }
-func (s UDPSettings) DirectOnly(kind string) bool {
+func (s UDPSettings) DirectOnly(n Node) bool {
 	if !s.RelayEnabled() {
 		return true
 	}
-	switch kind {
+	if n.UOTEnabled() || n.PacketEncoding() == "stream" {
+		return false
+	}
+	switch n.Kind() {
+	case "snell":
+		v, _ := strconv.Atoi(n.EffectiveOption("version", "1"))
+		return v < 3
+	case "anytls", "tuic", "juicity", "wireguard", "tailscale", "masque", "openconnect", "trusttunnel", "brook", "mieru", "sudoku", "ssh":
+		return false
 	case "ss", "ssr", "socks5", "socks5s", "vmess", "hysteria", "hysteria2", "relay", "trojan", "vless":
 		return false
 	}

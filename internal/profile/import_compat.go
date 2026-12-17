@@ -17,7 +17,7 @@ func finishImportedNode(n *Node) error {
 	if network := n.TextOption("network"); network != "" {
 		n.SetOption("network", importNetwork(network))
 	}
-	for _, key := range []string{"tls", "skip-cert-verify", "tfo", "udp", "mux", "disable-session-reuse"} {
+	for _, key := range []string{"tls", "skip-cert-verify", "tfo", "udp", "mux", "disable-session-reuse", "udp-over-tcp", "udp-over-stream", "without-brook-protocol"} {
 		if raw := n.TextOption(key); raw != "" {
 			if key == "tls" {
 				switch strings.ToLower(raw) {
@@ -39,8 +39,17 @@ func finishImportedNode(n *Node) error {
 			n.SetOption(key, b)
 		}
 	}
-	if version := n.TextOption("uot-version"); version != "" && version != "0" && (n.Kind() != "naive" || version != "2") {
-		return errors.New("此节点不支持指定的 UDP Over TCP 版本")
+	// Imported nodes with no explicit UDP switch must not inherit the
+	// editor's opt-in default and silently reject datagrams.
+	if n.Option("udp") == nil {
+		switch n.Kind() {
+		case "vmess", "vless", "tuic", "juicity":
+			n.SetOption("udp", true)
+		case "snell":
+			if version, _ := strconv.Atoi(n.TextOption("version")); version >= 3 {
+				n.SetOption("udp", true)
+			}
+		}
 	}
 	if encoding := n.PacketEncoding(); encoding != "" {
 		n.SetOption("packet-encoding", encoding)
@@ -195,16 +204,14 @@ func normalizeClashOptions(m map[string]any, kind string) error {
 	alias("congestion-controller", "congestion-control", "congestion_control")
 	alias("udp-relay-mode", "udp_relay_mode")
 	alias("sni", "servername", "server-name", "server_name")
-	alias("udp-over-tcp", "udp_over_tcp")
-	if raw := m["udp-over-tcp"]; raw != nil {
-		version, err := importUOT(raw)
-		if err != nil {
-			return err
-		}
-		if m["uot-version"] == nil {
-			m["uot-version"] = version
-		}
-		delete(m, "udp-over-tcp")
+	if kind == "brook" {
+		alias("udp-over-tcp", "udp_over_tcp", "udpovertcp")
+		alias("udp-over-stream", "udp_over_stream", "udpoverstream")
+		alias("without-brook-protocol", "without_brook_protocol", "withoutBrookProtocol")
+		alias("client-hkdf-info", "client_hkdf_info", "clientHKDFInfo")
+		alias("server-hkdf-info", "server_hkdf_info", "serverHKDFInfo")
+	} else if err := normalizeUOTOptions(m, "2"); err != nil {
+		return err
 	}
 	if kind == "hysteria2" {
 		alias("ports", "server-ports", "server_ports")
@@ -305,25 +312,4 @@ func importIdleOptions(m map[string]any, kind string) error {
 		m["idle-timeout"] = strings.Join(values, ",")
 	}
 	return nil
-}
-
-func importUOT(raw any) (string, error) {
-	version := "2"
-	if options, ok := raw.(map[string]any); ok {
-		if err := unsupportedKeys(options, "enabled", "version"); err != nil {
-			return "", err
-		}
-		raw = options["enabled"]
-		if v := mapString(options, "version"); v != "" {
-			version = v
-		}
-	}
-	b, err := importedBool(fmt.Sprint(raw))
-	if err != nil || version != "1" && version != "2" {
-		return "", errors.New("UDP Over TCP 配置无效")
-	}
-	if !b {
-		return "0", nil
-	}
-	return version, nil
 }

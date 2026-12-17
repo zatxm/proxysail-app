@@ -22,10 +22,10 @@ import (
 	"time"
 
 	"github.com/miekg/dns"
-	"github.com/zatxm/proxysail-core/v26"
 	"github.com/zatxm/proxysail-app/internal/profile"
 	"github.com/zatxm/proxysail-app/internal/traffic"
 	"github.com/zatxm/proxysail-app/internal/tunmode"
+	"github.com/zatxm/proxysail-core/v26"
 	"go.uber.org/zap"
 )
 
@@ -110,7 +110,7 @@ func tunIntegrationProbe() error {
 
 // This must run under unshare -Urn with a disposable default-route interface.
 func TestTUNLinuxIntegratedRuntime(t *testing.T) {
-	for _, kind := range []string{"socks5", "hysteria2"} {
+	for _, kind := range []string{"socks5", "hysteria2", "socks5/1", "socks5/2", "ss/1", "ss/2", "http2/1", "http2/2"} {
 		for _, auth := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/authentication=%t", kind, auth), func(t *testing.T) { runTUNLinuxIntegratedRuntime(t, kind, auth) })
 		}
@@ -140,14 +140,22 @@ func runTUNLinuxIntegratedRuntime(t *testing.T, kind string, auth bool) {
 	tcpTarget, _ := strconv.Atoi(tcpPort)
 	udpTarget, _ := strconv.Atoi(udpPort)
 	inbound := map[string]any{"type": "socks", "tag": "peer", "listen": "127.0.0.1"}
-	if kind == "hysteria2" {
+	kind, uot, _ := strings.Cut(kind, "/")
+	if kind == "ss" {
+		inbound["type"], inbound["method"], inbound["password"] = "shadowsocks", "aes-256-gcm", "local-pass"
+	}
+	if kind == "hysteria2" || kind == "http2" {
 		fixture := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 		pair := fixture.TLS.Certificates[0]
 		fixture.Close()
 		key, _ := x509.MarshalPKCS8PrivateKey(pair.PrivateKey)
-		inbound["type"] = "hysteria2"
-		inbound["users"] = []any{map[string]any{"password": "hy2-node-private"}}
-		inbound["obfs"] = map[string]any{"type": "salamander", "password": "local-obfs"}
+		if kind == "http2" {
+			inbound["type"], inbound["http_version"] = "http", 2
+		} else {
+			inbound["type"] = "hysteria2"
+			inbound["users"] = []any{map[string]any{"password": "hy2-node-private"}}
+			inbound["obfs"] = map[string]any{"type": "salamander", "password": "local-obfs"}
+		}
 		inbound["tls"] = map[string]any{"enabled": true, "certificate": []string{string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[0]}))}, "key": []string{string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}))}}
 	}
 	raw, _ := json.Marshal(map[string]any{"log": map[string]any{"disabled": true}, "inbounds": []any{inbound}, "outbounds": []any{map[string]any{"type": "direct", "tag": "direct"}}, "route": map[string]any{"final": "direct", "rules": []any{map[string]any{"network": "tcp", "action": "route-options", "override_address": "127.0.0.1", "override_port": tcpTarget}, map[string]any{"network": "udp", "action": "route-options", "override_address": "127.0.0.1", "override_port": udpTarget}}}})
@@ -174,6 +182,15 @@ func runTUNLinuxIntegratedRuntime(t *testing.T, kind string, auth bool) {
 		c.Settings.Proxy.Password = "proxysail-private"
 	}
 	c.Nodes = []profile.Node{{ID: "peer", Name: "local peer", Type: kind, Server: host, Port: nodePort}}
+	if uot != "" {
+		c.Nodes[0].SetOption("uot-version", uot)
+	}
+	if kind == "ss" {
+		c.Nodes[0].Method, c.Nodes[0].Password = "aes-256-gcm", "local-pass"
+	}
+	if kind == "http2" {
+		c.Nodes[0].SetOption("skip-cert-verify", true)
+	}
 	if kind == "hysteria2" {
 		c.Nodes[0].Password = "hy2-node-private"
 		c.Nodes[0].SetOption("skip-cert-verify", true)
