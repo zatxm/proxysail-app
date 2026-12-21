@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 for lib in libX11.so.6; do
   ldconfig -p 2>/dev/null | grep -F "$lib" >/dev/null || { echo "Missing $lib; install the runtime dependencies in README.md." >&2; exit 1; }
 done
-prefix=${PROXYSAIL_INSTALL_PREFIX:-"$HOME/.local"}
+prefix=$(realpath -m -- "${PROXYSAIL_INSTALL_PREFIX:-$HOME/.local}")
 target="$prefix/opt/proxysail"
 mkdir -p "$target" "$prefix/bin" "$prefix/share/applications" "$prefix/share/icons/hicolor/scalable/apps"
 install -m 755 proxysail proxysail-core uninstall.sh "$target/"

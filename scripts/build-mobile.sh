@@ -149,7 +149,7 @@ with (root / 'PlugIns/PacketTunnel.appex/Info.plist').open('wb') as f:
                        NSExtension=dict(NSExtensionPointIdentifier='com.apple.networkextension.packet-tunnel',
                                         NSExtensionPrincipalClass='ProxySailPacketTunnel')), f)
 PY
-    if [[ $sdk == iphoneos ]]; then
+    if [[ $sdk == iphoneos && ${IOS_UNSIGNED:-0} != 1 && ( -n ${IOS_IDENTITY:-} || -n ${IOS_APP_PROFILE:-} || -n ${IOS_TUNNEL_PROFILE:-} ) ]]; then
         : "${IOS_IDENTITY:?set IOS_IDENTITY}" "${IOS_APP_PROFILE:?set IOS_APP_PROFILE}" "${IOS_TUNNEL_PROFILE:?set IOS_TUNNEL_PROFILE}"
         for component in app tunnel; do
             if [[ $component == app ]]; then
@@ -178,6 +178,15 @@ PY
         done
         codesign --force --sign "$IOS_IDENTITY" --entitlements "$tmp/tunnel.entitlements" "$tunnel"
         codesign --force --sign "$IOS_IDENTITY" --entitlements "$tmp/app.entitlements" "$app"
+    elif [[ $sdk == iphoneos ]]; then
+        python3 - "$tmp/unsigned.entitlements" <<'PY'
+import plistlib, sys
+
+with open(sys.argv[1], 'wb') as f:
+    plistlib.dump({'com.apple.developer.networking.networkextension': ['packet-tunnel-provider']}, f)
+PY
+        codesign --force --sign - --entitlements "$tmp/unsigned.entitlements" "$tunnel"
+        codesign --force --sign - --entitlements "$tmp/unsigned.entitlements" "$app"
     else
         codesign --force --sign - "$tunnel"
         codesign --force --sign - "$app"

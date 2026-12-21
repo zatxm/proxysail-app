@@ -155,7 +155,7 @@ jobs:
     needs: tests
     runs-on: macos-26
     outputs:
-      signed: ${{ steps.sign.outcome == 'success' }}
+      package: ${{ steps.sign.outputs.package || steps.unsigned.outputs.package }}
     env:
       HAS_IOS_SIGNING_KEY: ${{ secrets.PROXYSAIL_IOS_P12_BASE64 != '' }}
     steps:
@@ -190,7 +190,7 @@ jobs:
           xcrun simctl io "$device" screenshot dist/iPhone-Simulator.png
       - name: Build signed iPhone release
         id: sign
-        if: (github.event_name == 'release' || inputs.tag != '') && env.HAS_IOS_SIGNING_KEY == 'true'
+        if: (github.event_name == 'release' || github.event_name == 'workflow_dispatch' || inputs.tag != '') && env.HAS_IOS_SIGNING_KEY == 'true'
         env:
           RELEASE_IOS_CERT: ${{ secrets.PROXYSAIL_IOS_P12_BASE64 }}
           IOS_CERT_PASSWORD: ${{ secrets.PROXYSAIL_IOS_P12_PASSWORD }}
@@ -217,7 +217,20 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain"
           IOS_IDENTITY=$(security find-identity -p codesigning -v "$keychain" | awk '$1 == "1)" { print $2; exit }')
           export IOS_IDENTITY
-          APPLE_SDK=iphoneos bash scripts/build-mobile.sh ios "dist/ProxySail-$PROXYSAIL_VERSION-iOS.ipa"
+          package="dist/ProxySail-$PROXYSAIL_VERSION-iOS.ipa"
+          APPLE_SDK=iphoneos bash scripts/build-mobile.sh ios "$package"
+          echo "package=$package" >> "$GITHUB_OUTPUT"
+      - name: Build unsigned iPhone IPA
+        id: unsigned
+        if: steps.sign.outcome == 'skipped'
+        env:
+          PROXYSAIL_MOBILE_ID: ${{ vars.PROXYSAIL_IOS_BUNDLE_ID || 'org.proxysail.mobile' }}
+        run: |
+          set -euo pipefail
+          export PROXYSAIL_VERSION="${MOBILE_VERSION#v}"
+          package="dist/ProxySail-$PROXYSAIL_VERSION-iOS-unsigned.ipa"
+          APPLE_SDK=iphoneos IOS_UNSIGNED=1 bash scripts/build-mobile.sh ios "$package"
+          echo "package=$package" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v6
         with:
           name: proxysail-ios
@@ -229,7 +242,7 @@ jobs:
   publish-ios:
     name: Publish iOS
     needs: ios
-    if: (github.event_name == 'release' || inputs.tag != '') && needs.ios.outputs.signed == 'true'
+    if: (github.event_name == 'release' || inputs.tag != '') && needs.ios.outputs.package != ''
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -238,7 +251,8 @@ jobs:
         with:
           name: proxysail-ios
           path: dist
-      - name: Attach signed IPA to the release
+      - name: Attach IPA to the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$MOBILE_VERSION" "dist/ProxySail-${MOBILE_VERSION#v}-iOS.ipa" --repo "$GITHUB_REPOSITORY" --clobber
+          PACKAGE: ${{ needs.ios.outputs.package }}
+        run: gh release upload "$MOBILE_VERSION" "$PACKAGE" --repo "$GITHUB_REPOSITORY" --clobber

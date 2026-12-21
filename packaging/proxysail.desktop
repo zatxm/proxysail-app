@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=ProxySail
-Exec=proxysail
+Exec=/usr/bin/proxysail
 Icon=proxysail
 Categories=Network;
 Terminal=false

@@ -36,7 +36,7 @@ case "$target" in
     app="$user_home/.local/bin/proxysail"
     test -x "$user_home/.local/opt/proxysail/proxysail-core"
     test "$(runuser -u proxysail -- "$app" --version)" = "$app_version"
-    test -f "$user_home/.local/share/applications/proxysail.desktop"
+    grep -Fxq "Exec=\"$user_home/.local/opt/proxysail/proxysail\"" "$user_home/.local/share/applications/proxysail.desktop"
     runuser -u proxysail -- xvfb-run -a bash -euc '
       export PROXYSAIL_HOME="$HOME/.proxysail"
       "$1" >"$HOME/launch.log" 2>&1 &
@@ -89,7 +89,7 @@ esac
 test "$(proxysail --version)" = "$app_version"
 test -x /usr/libexec/proxysail-tun-worker
 test -x /usr/libexec/proxysail-core
-test -f /usr/share/applications/proxysail.desktop
+grep -Fxq 'Exec=/usr/bin/proxysail' /usr/share/applications/proxysail.desktop
 for dependency in ip pkexec zenity xdg-open; do
   command -v "$dependency" || { echo "$target/$arch: missing installed command $dependency" >&2; exit 1; }
 done
