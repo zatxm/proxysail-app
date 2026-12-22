@@ -10,7 +10,7 @@ require (
 	github.com/sagernet/sing v0.9.6
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	github.com/zalando/go-keyring v0.2.9
-	github.com/zatxm/fego/v26 v26.1216.150653
+	github.com/zatxm/fego/v26 v26.1221.194643
 	github.com/zatxm/lumberjack/v26 v26.0.0
 	github.com/zatxm/proxysail-core/v26 v26.1221.102545
 	go.uber.org/zap v1.28.0

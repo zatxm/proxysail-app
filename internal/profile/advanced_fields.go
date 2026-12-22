@@ -135,5 +135,8 @@ func (n Node) IdleTimeout() (check, timeout, minimum int, err error) {
 			return 0, 0, 0, fmt.Errorf("空闲超时参数无效")
 		}
 	}
+	if n.Kind() == "anytls" && parsed[2] > 64 {
+		return 0, 0, 0, fmt.Errorf("AnyTLS 最少空闲连接数须为 0–64")
+	}
 	return parsed[0], parsed[1], parsed[2], nil
 }

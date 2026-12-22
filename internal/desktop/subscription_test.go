@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/goccy/go-json"
@@ -30,9 +32,13 @@ func TestSubscriptionFormatsReachCoreThroughEveryEntry(t *testing.T) {
 	}{
 		{"Reality authenticated TLS", "shadowrocket", "Shadowrocket/1.0", "vless://12345678-1234-4234-8234-123456789012@proxy.example:443?security=reality&serverName=edge.example&allowInsecure=1&pbk=GXqCcRr2jj63s0iEf-VsVqgL0klG_ATVi3rs3KEmGHM&sid=ab12&fp=chrome&type=raw#fixture", map[string]string{"sni": "edge.example", "skip-cert-verify": "false", "network": "tcp", "tls": "true"}},
 		{"Shadowrocket hopping", "shadowrocket", "Shadowrocket/1.0", "hy2://fixture@proxy.example:443,4500-4600/?hop_interval=12s-24s&obfs=salamander&obfs_password=mask&alpn=h3&udp=1&udp=1#fixture", map[string]string{"ports": "443,4500-4600", "hop-interval": "12s", "hop-interval-max": "24s", "udp": "true", "obfs-password": "mask"}},
+		{"AnyTLS URI", "shadowrocket", "Shadowrocket/1.0", base64.StdEncoding.EncodeToString([]byte("anytls://fixture@proxy.example:443/?sni=edge.example&insecure=0&fp=chrome&udp=1&idle-session-check-interval=12&idle-session-timeout=1m&min-idle-session=0#fixture")), map[string]string{"idle-timeout": "12,60,0", "sni": "edge.example", "client-fingerprint": "chrome", "udp": "true", "skip-cert-verify": "false"}},
+		{"Snell URI", "v2ray", "v2ray", "snell://fixture@proxy.example:443?version=4&idle_session_timeout=2m#fixture", map[string]string{"idle-timeout": "120"}},
+		{"Quantumult X AnyTLS", "quantumultx", "Quantumult%20X/1.0", "[server_local]\nanytls=proxy.example:443,password=pass,idle_session_check_interval=5s,idle_session_timeout=1m,min_idle_session=2,disable_session_reuse=0,tag=fixture", map[string]string{"idle-timeout": "5,60,2", "disable-session-reuse": "false"}},
 		{"Clash legacy WS", "clashmeta", "ClashMeta", `proxies:
   - {name: fixture, type: trojan, server: proxy.example, port: 443, password: 123456, tcp-fast-open: 1, ws-path: /entry, ws-headers: {Host: edge.example}, smux: {enabled: false, protocol: h2mux}}`, map[string]string{"network": "ws", "transport-host": "edge.example", "transport-path": "/entry", "tfo": "true"}},
 		{"Clash AnyTLS", "clashmeta", "ClashMeta", `- {name: fixture, type: anytls, server: proxy.example, port: 443, password: pass, idle-session-check-interval: 12, idle-session-timeout: 60, min-idle-session: 3}`, map[string]string{"idle-timeout": "12,60,3"}},
+		{"AnyTLS mixed keys", "sing-box", "sing-box 1.14.0", `{"outbounds":[{"type":"anytls","tag":"fixture","server":"proxy.example","server_port":443,"password":"pass","idle-session-check-interval":"15s","idleSessionTimeout":"1m","min_idle_session":0,"tls":{"enabled":true}}]}`, map[string]string{"idle-timeout": "15,60,0"}},
 		{"sing-box AnyTLS", "sing-box", "sing-box 1.14.0", `{"outbounds":[{"type":"anytls","tag":"fixture","server":"proxy.example","server_port":443,"password":"pass","tcp_fast_open":true,"idle_session_check_interval":"12s","idle_session_timeout":"1m","min_idle_session":3,"tls":{"enabled":true,"server_name":"edge.example","certificate_public_key_sha256":["` + pinHex + `"]}}]}`, map[string]string{"idle-timeout": "12,60,3", "tls-pubkey-sha256": pinHex, "tfo": "true"}},
 		{"sing-box TUIC", "sing-box", "sing-box 1.14.0", `{"outbounds":[{"type":"tuic","tag":"fixture","server":"proxy.example","server_port":443,"uuid":"12345678-1234-4234-8234-123456789012","password":"pass","congestion_control":"new_reno","udp_relay_mode":"quic","tls":{"enabled":true}}]}`, map[string]string{"congestion-controller": "new_reno", "udp-relay-mode": "quic"}},
 		{"SOCKS4a", "sing-box", "sing-box 1.14.0", `{"outbounds":[{"type":"socks","version":"4a","tag":"fixture","server":"proxy.example","server_port":1080,"username":"client"}]}`, map[string]string{"username": "client"}},
@@ -135,6 +141,50 @@ rules: ["DOMAIN,fixture.example,fixture"]`, map[string]string{"up": "30", "down"
 			}
 			check()
 		})
+	}
+}
+
+func TestMixedSubscriptionRefreshWithAnyTLS(t *testing.T) {
+	a := testApp(t)
+	var feed strings.Builder
+	for i := 1; i <= 10; i++ {
+		fmt.Fprintf(&feed, "https://127.0.0.1:%d/?allowInsecure=0#node%d\n", 8000+i, i)
+	}
+	const pool = "anytls://fixture@127.0.0.1:8443/?idle-session-check-interval=30&idle-session-timeout=30&min-idle-session="
+	var calls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		content := feed.String()
+		switch calls.Add(1) {
+		case 2:
+			content += pool + "1"
+		case 3:
+			content += pool + "65"
+		}
+		fmt.Fprint(w, base64.StdEncoding.EncodeToString([]byte(content)))
+	}))
+	defer server.Close()
+	a.client = server.Client()
+	if n, err := a.SaveSubscription("mixed", server.URL); n != 10 || err != nil {
+		t.Fatalf("add: %d, %v", n, err)
+	}
+	sub := a.GetState().Config.Subscriptions[0]
+	if n, err := a.RefreshSubscription(sub.ID); n != 11 || err != nil {
+		t.Fatalf("refresh: %d, %v", n, err)
+	}
+	before, err := os.ReadFile(a.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.RefreshSubscription(sub.ID); err == nil || !strings.Contains(err.Error(), "第 11 行") {
+		t.Fatalf("invalid pool was not identified on line 11: %v", err)
+	}
+	after, err := os.ReadFile(a.path)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("invalid subscription overwrote the previous snapshot", err)
+	}
+	c := a.GetState().Config
+	if len(c.Nodes) != 11 || c.Nodes[10].TextOption("idle-timeout") != "30,30,1" || c.Subscriptions[0].URL != server.URL {
+		t.Fatal("in-memory subscription changed after a failed update")
 	}
 }
 

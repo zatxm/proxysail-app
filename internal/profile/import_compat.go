@@ -219,13 +219,11 @@ func normalizeClashOptions(m map[string]any, kind string) error {
 		alias("hop-interval-max", "hop_interval_max")
 		alias("obfs-password", "obfs_password")
 	}
-	if kind == "anytls" || kind == "snell" {
-		alias("idle-session-timeout", "idle_session_timeout")
-		alias("idle-session-check-interval", "idle_session_check_interval")
-		alias("min-idle-session", "min_idle_session")
-		if err := importIdleOptions(m, kind); err != nil {
-			return err
-		}
+	if kind == "anytls" {
+		alias("disable-session-reuse", "disable_session_reuse", "disableSessionReuse")
+	}
+	if err := normalizeIdleMap(m, kind); err != nil {
+		return err
 	}
 	if v, ok := m["tls"]; ok && v != nil {
 		b, err := importedBool(mapString(m, "tls"))
@@ -279,37 +277,69 @@ func importNetwork(network string) string {
 	return strings.ToLower(network)
 }
 
-func importIdleOptions(m map[string]any, kind string) error {
-	keys := []string{"idle-session-check-interval", "idle-session-timeout", "min-idle-session"}
-	if m[keys[0]] == nil && m[keys[1]] == nil && m[keys[2]] == nil {
+func normalizeIdleMap(m map[string]any, kind string) error {
+	if kind != "anytls" && kind != "snell" {
 		return nil
 	}
-	if m["idle-timeout"] != nil {
-		return errors.New("空闲超时重复设置")
+	idle, err := importIdleOptions(kind, func(key string) string {
+		value := mapString(m, key)
+		delete(m, key)
+		return value
+	})
+	if err != nil {
+		return err
 	}
+	if idle != "" {
+		m["idle-timeout"] = idle
+	}
+	return nil
+}
+
+// All subscription formats use the same pool defaults, units and aliases.
+// Strict parsers remove the consumed keys in take before checking leftovers.
+func importIdleOptions(kind string, take func(string) string) (string, error) {
+	compact := take("idle-timeout")
 	values := []string{"30", "30", "1"}
-	for i, k := range keys {
-		raw := mapString(m, k)
-		delete(m, k)
+	found := false
+	for i, keys := range [][3]string{
+		{"idle-session-check-interval", "idle_session_check_interval", "idleSessionCheckInterval"},
+		{"idle-session-timeout", "idle_session_timeout", "idleSessionTimeout"},
+		{"min-idle-session", "min_idle_session", "minIdleSession"},
+	} {
+		var raw string
+		for _, key := range keys {
+			v := strings.TrimSpace(take(key))
+			if v == "" {
+				continue
+			}
+			if _, err := strconv.Atoi(v); err != nil && i < 2 {
+				d, err := time.ParseDuration(v)
+				if err != nil || d%time.Second != 0 {
+					return "", fmt.Errorf("%s 必须为整数秒", keys[0])
+				}
+				v = strconv.FormatInt(int64(d/time.Second), 10)
+			}
+			if raw != "" && raw != v {
+				return "", fmt.Errorf("节点参数重复且值不一致：%s", keys[0])
+			}
+			raw = v
+		}
 		if raw == "" {
 			continue
 		}
+		if compact != "" {
+			return "", errors.New("空闲超时重复设置")
+		}
 		if i != 1 && kind == "snell" {
-			return fmt.Errorf("Snell 不支持配置项 %s", k)
+			return "", fmt.Errorf("Snell 不支持配置项 %s", keys[0])
 		}
-		if _, err := strconv.Atoi(raw); err != nil && i < 2 {
-			d, err := time.ParseDuration(raw)
-			if err != nil || d%time.Second != 0 {
-				return errors.New("空闲超时必须为整数秒")
-			}
-			raw = strconv.Itoa(int(d / time.Second))
-		}
-		values[i] = raw
+		values[i], found = raw, true
+	}
+	if !found {
+		return compact, nil
 	}
 	if kind == "snell" {
-		m["idle-timeout"] = values[1]
-	} else {
-		m["idle-timeout"] = strings.Join(values, ",")
+		return values[1], nil
 	}
-	return nil
+	return strings.Join(values, ","), nil
 }

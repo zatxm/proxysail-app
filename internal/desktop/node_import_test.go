@@ -54,6 +54,51 @@ func TestImportURLsAtomicallyAndRetainsRules(t *testing.T) {
 	}
 }
 
+func TestImportHTTPNodesAndSubscriptionURLs(t *testing.T) {
+	var downloads, unexpected atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("token") == "fixture" || r.URL.Path == "/feed" {
+			downloads.Add(1)
+			fmt.Fprintln(w, "socks5://127.0.0.1:1080#remote")
+			return
+		}
+		unexpected.Add(1)
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer server.Close()
+	lines := []string{
+		server.URL + "/?allowInsecure=1&sni=edge.example#first",
+		server.URL + "?allowInsecure=0#second",
+		server.URL + "#named",
+		strings.Replace(server.URL, "https://", "https://user:pass@", 1) + "#authenticated",
+		strings.Replace(server.URL, "https://", "http://", 1) + "/?tfo=1#plain",
+		"anytls://pass@127.0.0.1:443/?idle-session-check-interval=30&idle-session-timeout=30&min-idle-session=1#pool",
+	}
+	content := strings.Join(lines, "\n")
+	for _, raw := range []string{content, base64.StdEncoding.EncodeToString([]byte(content))} {
+		a := testApp(t)
+		a.client = server.Client()
+		count, err := a.Import(raw)
+		if err != nil || count != len(lines) || unexpected.Load() != 0 {
+			t.Fatalf("imported %d, node downloads %d, err %v", count, unexpected.Load(), err)
+		}
+		c := a.GetState().Config
+		if len(c.Subscriptions) != 0 || len(c.Nodes) != len(lines) || c.Nodes[0].TextOption("sni") != "edge.example" || c.Nodes[5].TextOption("idle-timeout") != "30,30,1" {
+			t.Fatal("local proxy list changed during import")
+		}
+	}
+	for _, link := range []string{server.URL + "/feed?udp=1", server.URL + "?token=fixture&udp=1", "clash://install-config?url=" + url.QueryEscape(server.URL+"/feed")} {
+		a := testApp(t)
+		a.client = server.Client()
+		if count, err := a.Import(link + "\n" + lines[0]); err != nil || count != 2 || len(a.GetState().Config.Subscriptions) != 1 {
+			t.Fatalf("mixed subscription: %d, %v", count, err)
+		}
+	}
+	if downloads.Load() != 3 || unexpected.Load() != 0 {
+		t.Fatalf("subscription downloads %d, proxy requests %d", downloads.Load(), unexpected.Load())
+	}
+}
+
 func TestImportKaringLink(t *testing.T) {
 	a := testApp(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

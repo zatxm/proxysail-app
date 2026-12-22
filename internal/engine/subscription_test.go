@@ -39,8 +39,10 @@ func TestSubscriptionUDPAndFastOpenReachCores(t *testing.T) {
 }
 
 func TestSubscriptionRuntimeOptions(t *testing.T) {
-	n := profile.Node{Type: "anytls", Name: "node", Server: "example.org", Port: 443, Password: "fixture"}
-	n.SetOption("idle-timeout", "12,90,4")
+	n, err := profile.ParseURI("anytls://fixture@example.org:443?idle-session-check-interval=12&idle-session-timeout=90s&min-idle-session=4")
+	if err != nil {
+		t.Fatal(err)
+	}
 	out := coreOutbound(n)
 	if out["idle_session_check_interval"] != "12s" || out["idle_session_timeout"] != "90s" || out["min_idle_session"] != 4 {
 		t.Fatal("AnyTLS idle settings did not reach the correct core fields")

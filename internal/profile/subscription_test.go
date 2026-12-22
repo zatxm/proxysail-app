@@ -9,6 +9,44 @@ import (
 	"github.com/zatxm/proxysail-app/internal/routing"
 )
 
+func TestIdleSessionURIOptions(t *testing.T) {
+	const prefix = "anytls://pass@proxy.example:443/?"
+	for _, tc := range []struct{ query, want string }{
+		{"idle-session-check-interval=30&idle-session-timeout=30&min-idle-session=1", "30,30,1"},
+		{"idle_session_timeout=1m30s&min_idle_session=0", "30,90,0"},
+		{"idle_session_timeout=60&idle-session-timeout=1m", "30,60,1"},
+		{"idleSessionCheckInterval=5s&idleSessionTimeout=24h&minIdleSession=64", "5,86400,64"},
+		{"idle-session-check-interval=10s", "10,30,1"},
+		{"idle-timeout=10%2C90%2C4", "10,90,4"},
+		{"udp=true", ""},
+	} {
+		n, err := ParseURI(prefix + tc.query)
+		if err != nil || n.TextOption("idle-timeout") != tc.want {
+			t.Fatalf("%s: got %q, %v", tc.query, n.TextOption("idle-timeout"), err)
+		}
+		shared, err := ParseURI(ShareURI(n))
+		if err != nil || shared.TextOption("idle-timeout") != tc.want {
+			t.Fatalf("round trip %s: got %q, %v", tc.query, shared.TextOption("idle-timeout"), err)
+		}
+	}
+	for _, link := range []string{
+		prefix + "idle-session-timeout=1.5s",
+		prefix + "idle-session-timeout=25h",
+		prefix + "idle-session-check-interval=0",
+		prefix + "min-idle-session=-1",
+		prefix + "min-idle-session=65",
+		prefix + "min-idle-session=2&min_idle_session=3",
+		prefix + "idle-timeout=1,2,3&idle-session-timeout=3",
+		prefix + "idle-session-timeout=1m&unrecognized-option=on",
+		"snell://pass@proxy.example:443?idle-session-check-interval=10",
+		"trojan://pass@proxy.example:443?min-idle-session=1",
+	} {
+		if _, err := ParseURI(link); err == nil {
+			t.Errorf("accepted invalid settings in %s", link)
+		}
+	}
+}
+
 func TestSubscriptionFilterLimitAndOverrides(t *testing.T) {
 	var input strings.Builder
 	for i := range 1100 {

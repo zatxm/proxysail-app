@@ -34,6 +34,31 @@ func githubRaw(raw string) string {
 	return raw
 }
 
+// HTTP proxies and subscription downloads share the same URL schemes. A
+// named endpoint or a root URL with node options can be a credentialless
+// proxy. Never fetch it to decide which kind of link it is.
+func isHTTPNodeLink(u *url.URL) bool {
+	if u.User != nil {
+		return true
+	}
+	if u.Path != "" && u.Path != "/" {
+		return false
+	}
+	q := u.Query()
+	if q.Has("token") || q.Has("flag") || q.Has("format") {
+		return false
+	}
+	for key := range q {
+		switch strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(key, "-", ""), "_", "")) {
+		case "sni", "servername", "peer", "allowinsecure", "insecure", "skipcertverify",
+			"fp", "fingerprint", "clientfingerprint", "alpn", "pinsha256", "tlssha256", "tlspubkeysha256",
+			"tfo", "tcpfastopen", "fastopen", "udp", "username", "password":
+			return true
+		}
+	}
+	return u.Port() != "" && u.Fragment != "" && u.RawQuery == ""
+}
+
 func (a *App) Import(content string) (int, error) {
 	content = strings.TrimSpace(content)
 	if filepath.IsAbs(content) || strings.HasPrefix(content, "~/") {
@@ -102,7 +127,8 @@ func (a *App) Import(content string) (int, error) {
 			}
 			parsed, err := url.Parse(line)
 			name, password := "", ""
-			if err == nil && isSubscriptionLink(parsed) {
+			explicitSubscription := err == nil && isSubscriptionLink(parsed)
+			if explicitSubscription {
 				name, password = parsed.Query().Get("name"), parsed.Query().Get("decrypt-password")
 				if name == "" {
 					name = parsed.Fragment
@@ -117,7 +143,7 @@ func (a *App) Import(content string) (int, error) {
 					return 0, errors.New("订阅链接缺少有效地址")
 				}
 			}
-			if err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Hostname() != "" && parsed.User == nil {
+			if err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Hostname() != "" && (explicitSubscription || !isHTTPNodeLink(parsed)) {
 				group, err := a.subscriptionImportGroup(profile.Subscription{URL: line, Name: name, Password: password, KeepRules: true})
 				if err != nil {
 					return 0, err

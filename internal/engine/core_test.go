@@ -180,7 +180,7 @@ func TestUnifiedProtocolRoundTrips(t *testing.T) {
 	cert.Close()
 	key, _ := x509.MarshalPKCS8PrivateKey(pair.PrivateKey)
 	tlsServer := map[string]any{"enabled": true, "certificate": []string{string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[0]}))}, "key": []string{string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}))}}
-	for _, label := range []string{"ss", "ssr", "socks4", "socks4a", "socks5", "socks5s", "http", "https", "http2", "vmess", "vless", "trojan", "trojan/ios", "trojan/ipv6", "trojan/ipv6-detour", "trojan/quantumult-pin", "trojan/v2fly-earlydata", "hysteria", "hysteria2", "hysteria2/ipv6", "hysteria2/loon-gecko", "tuic", "juicity", "anytls", "snell", "snell/default", "snell/unshaped", "snell/unsafe-raw", "relay", "brook"} {
+	for _, label := range []string{"ss", "ssr", "socks4", "socks4a", "socks5", "socks5s", "http", "https", "http2", "vmess", "vless", "trojan", "trojan/ios", "trojan/ipv6", "trojan/ipv6-detour", "trojan/quantumult-pin", "trojan/v2fly-earlydata", "hysteria", "hysteria2", "hysteria2/ipv6", "hysteria2/loon-gecko", "tuic", "juicity", "anytls", "anytls/uri-pool", "snell", "snell/default", "snell/unshaped", "snell/unsafe-raw", "relay", "brook"} {
 		t.Run(label, func(t *testing.T) {
 			kind, mode, _ := strings.Cut(label, "/")
 			p, _ := profile.ProtocolByID(kind)
@@ -261,6 +261,8 @@ func TestUnifiedProtocolRoundTrips(t *testing.T) {
 			n.Port, _ = strconv.Atoi(port)
 			var text string
 			switch mode {
+			case "uri-pool":
+				text = fmt.Sprintf("anytls://%s@%s/?pinSHA256=%x&idle-session-check-interval=30&idle-session-timeout=30&min-idle-session=1#fixture", url.User(n.Password), server.Address("peer"), sha256.Sum256(pair.Certificate[0]))
 			case "quantumult-pin":
 				text = fmt.Sprintf("trojan=%s,password=%s,over-tls=true,tls-verification=true,tls-cert-sha256=%x,tag=fixture", server.Address("peer"), n.Password, sha256.Sum256(pair.Certificate[0]))
 			case "v2fly-earlydata":

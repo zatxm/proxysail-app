@@ -276,6 +276,7 @@ func parseProxyTextNode(line string) (Node, error) {
 	// change TLS verification, transport or UDP behavior between updates.
 	for _, keys := range [][]string{
 		{"fast-open", "tfo", "tcp-fast-open"}, {"udp", "udp-relay"}, {"sni", "tls-host", "server-name"},
+		{"disable-session-reuse", "disable_session_reuse", "disablesessionreuse"},
 		{"transport", "network"}, {"flow", "vless-flow"}, {"protocol", "ssr-protocol"},
 		{"protocol-param", "ssr-protocol-param"}, {"public-key", "reality-base64-pubkey"},
 		{"short-id", "reality-hex-shortid"}, {"packet-encoding", "packet_encoding"}, {"client-fingerprint", "fingerprint", "fp"},
@@ -307,16 +308,13 @@ func parseProxyTextNode(line string) (Node, error) {
 	}
 
 	if kind == "anytls" || kind == "snell" {
-		m := map[string]any{}
-		for _, k := range []string{"idle-session-check-interval", "idle-session-timeout", "min-idle-session"} {
-			if options[k] != "" {
-				m[k] = options[k]
-			}
-		}
-		if err := importIdleOptions(m, kind); err != nil {
+		idle, err := importIdleOptions(kind, func(key string) string {
+			return options[strings.ToLower(key)]
+		})
+		if err != nil {
 			return Node{}, err
 		}
-		put(&n, "idle-timeout", m["idle-timeout"])
+		put(&n, "idle-timeout", idle)
 	}
 	if kind == "hysteria2" {
 		if n.TextOption("ports") != "" {

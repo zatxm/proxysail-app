@@ -230,7 +230,18 @@ func ParseURI(raw string) (Node, error) {
 	preferURIQuery(q, "client-fingerprint", "fp", "fingerprint", "clientFingerprint", "client_fingerprint")
 	preferURIQuery(q, "packet-encoding", "packet_encoding", "packetEncoding")
 	preferURIQuery(q, "client-random-auth-key", "client_random_auth_key")
-	preferURIQuery(q, "disable-session-reuse", "disable_session_reuse")
+	preferURIQuery(q, "disable-session-reuse", "disable_session_reuse", "disableSessionReuse")
+	if kind == "anytls" || kind == "snell" {
+		idle, err := importIdleOptions(kind, func(key string) string {
+			value := q.Get(key)
+			q.Del(key)
+			return value
+		})
+		if err != nil {
+			return Node{}, err
+		}
+		put(&n, "idle-timeout", idle)
+	}
 	preferURIQuery(q, "tfo", "tcp_fast_open", "tcp-fast-open", "fast-open")
 	if kind == "vless" || kind == "vmess" || kind == "trojan" {
 		preferURIQuery(q, "pbk", "publicKey", "reality_public_key", "reality-public-key")

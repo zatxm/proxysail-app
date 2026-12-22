@@ -303,7 +303,7 @@ func parseSingOutbound(o map[string]any, name string) (Node, error) {
 		allowed = append(allowed, "udp_over_tcp", "udp_over_stream", "without_brook_protocol", "client_hkdf_info", "server_hkdf_info")
 	}
 	if kind == "snell" {
-		allowed = append(allowed, "version", "mode", "multiplex", "idle_session_timeout")
+		allowed = append(allowed, "version", "mode", "multiplex", "idle-timeout")
 	}
 	switch kind {
 	case "vless":
@@ -312,7 +312,7 @@ func parseSingOutbound(o map[string]any, name string) (Node, error) {
 			allowed = append(allowed, "multiplex")
 		}
 	case "anytls":
-		allowed = append(allowed, "disable_session_reuse", "idle_session_check_interval", "idle_session_timeout", "min_idle_session")
+		allowed = append(allowed, "disable_session_reuse", "idle-timeout")
 	case "tuic":
 		allowed = append(allowed, "version", "token", "udp_relay_mode")
 	case "trusttunnel":
@@ -350,6 +350,9 @@ func parseSingOutbound(o map[string]any, name string) (Node, error) {
 	}
 	if kind == "hysteria2" {
 		allowed = append(allowed, "server_ports", "hop_interval", "hop_interval_max")
+	}
+	if err := normalizeIdleMap(o, kind); err != nil {
+		return Node{}, err
 	}
 	if err := unsupportedKeys(o, allowed...); err != nil {
 		return Node{}, err
@@ -410,13 +413,7 @@ func parseSingOutbound(o map[string]any, name string) (Node, error) {
 			n.SetOption("extra-headers", strings.Join(lines, "\n"))
 		}
 	}
-	if kind == "anytls" || kind == "snell" {
-		idle := map[string]any{"idle-session-check-interval": o["idle_session_check_interval"], "idle-session-timeout": o["idle_session_timeout"], "min-idle-session": o["min_idle_session"]}
-		if err := importIdleOptions(idle, kind); err != nil {
-			return Node{}, err
-		}
-		put(&n, "idle-timeout", idle["idle-timeout"])
-	}
+	put(&n, "idle-timeout", o["idle-timeout"])
 	switch kind {
 	case "tuic":
 		put(&n, "version", o["version"])
