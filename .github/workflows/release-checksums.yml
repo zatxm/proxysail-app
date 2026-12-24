@@ -1,0 +1,34 @@
+name: Refresh release checksums
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+
+jobs:
+  checksums:
+    # Only the shared manifest is serialized. Packages are already downloadable.
+    concurrency:
+      group: release-checksums-${{ inputs.tag }}
+      queue: max
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Refresh SHA256SUMS from all uploaded packages
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          release_id=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" --jq .id)
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$release_id/assets" --jq '
+            .[] | select(.state == "uploaded" and (.name | test("^(proxysail[-_]|ProxySail-).+\\.(apk|ipa|deb|rpm|pkg|tar\\.gz|pkg\\.tar\\.zst|exe|zip)$")))
+            | select(.digest != null and (.digest | test("^sha256:[a-f0-9]{64}$")))
+            | "\(.digest | sub("^sha256:"; ""))  \(.name)"
+          ' | LC_ALL=C sort -k2 > SHA256SUMS
+          if [[ -s SHA256SUMS ]]; then
+            gh release upload "$RELEASE_TAG" SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
+          fi

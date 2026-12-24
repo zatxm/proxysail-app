@@ -1,0 +1,17 @@
+name: Release Android
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    uses: ./.github/workflows/mobile.yml
+    with:
+      platform: android
+      tag: ${{ github.event.release.tag_name }}
+      publish: true
+    secrets: inherit

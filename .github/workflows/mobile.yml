@@ -12,46 +12,66 @@ on:
       - 'go.mod'
       - 'go.sum'
       - '.github/workflows/mobile.yml'
+      - '.github/workflows/release-android.yml'
+      - '.github/workflows/release-ios.yml'
   workflow_dispatch:
   workflow_call:
     inputs:
+      platform:
+        type: string
+        required: true
       tag:
         type: string
         required: true
-  release:
-    types: [published]
+      ref:
+        type: string
+        default: ''
+      publish:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 env:
   GOWORK: 'off'
-  MOBILE_VERSION: ${{ inputs.tag || github.event.release.tag_name || 'v1.0.0' }}
-  PROXYSAIL_BUILD_NUMBER: ${{ github.run_number }}
+  MOBILE_VERSION: ${{ inputs.tag || 'v1.0.0' }}
 
 jobs:
   tests:
     name: Go tests
     runs-on: ubuntu-24.04
+    outputs:
+      build: ${{ steps.version.outputs.build }}
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+      - id: version
+        name: Set a build number shared by automatic and manual releases
+        run: |
+          [[ "$MOBILE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          # Workflow run counters restart when splitting platforms. Count seconds since 2020 UTC.
+          echo "build=$(( $(git log -1 --format=%ct) - 1577836800 ))" >> "$GITHUB_OUTPUT"
       - run: CGO_ENABLED=0 go test -mod=readonly -p 1 ./...
 
   android:
+    if: inputs.platform != 'ios'
     needs: tests
     runs-on: ubuntu-24.04
     env:
+      PROXYSAIL_BUILD_NUMBER: ${{ needs.tests.outputs.build }}
       HAS_ANDROID_SIGNING_KEY: ${{ secrets.PROXYSAIL_ANDROID_KEYSTORE_BASE64 != '' }}
     outputs:
       signing: ${{ env.HAS_ANDROID_SIGNING_KEY }}
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:
@@ -98,8 +118,8 @@ jobs:
 
   android-release:
     name: Publish Android ${{ matrix.abi }}
-    needs: android
-    if: (github.event_name == 'release' || inputs.tag != '') && needs.android.outputs.signing == 'true'
+    needs: [tests, android]
+    if: inputs.publish && needs.android.outputs.signing == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -110,11 +130,13 @@ jobs:
           - { arch: arm64, abi: arm64 }
           - { arch: amd64, abi: x86_64 }
     env:
+      PROXYSAIL_BUILD_NUMBER: ${{ needs.tests.outputs.build }}
       ANDROID_ARCH: ${{ matrix.arch }}
       APK_ABI: ${{ matrix.abi }}
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:
@@ -151,16 +173,28 @@ jobs:
           path: ${{ steps.sign.outputs.package }}
           if-no-files-found: error
 
+  android-checksums:
+    needs: android-release
+    if: ${{ !cancelled() && inputs.publish && needs.android-release.result != 'skipped' }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release-checksums.yml
+    with:
+      tag: ${{ inputs.tag }}
+
   ios:
+    if: inputs.platform != 'android'
     needs: tests
     runs-on: macos-26
     outputs:
       package: ${{ steps.sign.outputs.package || steps.unsigned.outputs.package }}
     env:
+      PROXYSAIL_BUILD_NUMBER: ${{ needs.tests.outputs.build }}
       HAS_IOS_SIGNING_KEY: ${{ secrets.PROXYSAIL_IOS_P12_BASE64 != '' }}
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:
@@ -190,7 +224,7 @@ jobs:
           xcrun simctl io "$device" screenshot dist/iPhone-Simulator.png
       - name: Build signed iPhone release
         id: sign
-        if: (github.event_name == 'release' || github.event_name == 'workflow_dispatch' || inputs.tag != '') && env.HAS_IOS_SIGNING_KEY == 'true'
+        if: (inputs.publish || (github.event_name == 'workflow_dispatch' && !inputs.tag)) && env.HAS_IOS_SIGNING_KEY == 'true'
         env:
           RELEASE_IOS_CERT: ${{ secrets.PROXYSAIL_IOS_P12_BASE64 }}
           IOS_CERT_PASSWORD: ${{ secrets.PROXYSAIL_IOS_P12_PASSWORD }}
@@ -242,7 +276,7 @@ jobs:
   publish-ios:
     name: Publish iOS
     needs: ios
-    if: (github.event_name == 'release' || inputs.tag != '') && needs.ios.outputs.package != ''
+    if: inputs.publish && needs.ios.outputs.package != ''
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -256,3 +290,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PACKAGE: ${{ needs.ios.outputs.package }}
         run: gh release upload "$MOBILE_VERSION" "$PACKAGE" --repo "$GITHUB_REPOSITORY" --clobber
+
+  ios-checksums:
+    needs: publish-ios
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release-checksums.yml
+    with:
+      tag: ${{ inputs.tag }}

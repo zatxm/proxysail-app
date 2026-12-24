@@ -1,0 +1,17 @@
+name: Release iOS
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  ios:
+    uses: ./.github/workflows/mobile.yml
+    with:
+      platform: ios
+      tag: ${{ github.event.release.tag_name }}
+      publish: true
+    secrets: inherit
