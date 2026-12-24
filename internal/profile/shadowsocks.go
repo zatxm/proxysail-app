@@ -120,7 +120,7 @@ func (n Node) validateShadowsocks() error {
 		if len(value) > 32768 {
 			return fmt.Errorf("%s参数过长", field.Title)
 		}
-		if field.Kind == "choice" && !slices.Contains(field.Choices, value) {
+		if field.Kind == "choice" && field.Key != "plugin-opts.client-fingerprint" && !slices.Contains(field.Choices, value) {
 			return fmt.Errorf("%s选项无效", field.Title)
 		}
 		if field.Kind == "switch" && value != "true" && value != "false" {
@@ -221,6 +221,10 @@ func NormalizeSS(n *Node) {
 		}
 	}
 	if n.Plugin == "shadow-tls" {
+		if fp := n.TextOption("client-fingerprint"); fp != "" {
+			setMissing("plugin-opts.client-fingerprint", fp)
+			delete(n.Options, "client-fingerprint")
+		}
 		setMissing("plugin-opts.server", n.Server)
 		setMissing("plugin-opts.port", n.Port)
 		setMissing("plugin-opts.password", n.Password)

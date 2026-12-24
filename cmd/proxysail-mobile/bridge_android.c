@@ -2,6 +2,7 @@
 
 #include <jni.h>
 #include <stdint.h>
+#include <string.h>
 
 static JavaVM *vm;
 static jclass bridge;
@@ -72,6 +73,30 @@ int lbAndroidProtect(int64_t id, int fd) {
     jmethodID method = (*env)->GetStaticMethodID(env, bridge, "protectSocket", "(JI)Z");
     jboolean ok = method ? (*env)->CallStaticBooleanMethod(env, bridge, method, (jlong)id, (jint)fd) : JNI_FALSE;
     return finish(env, attached, ok);
+}
+char *lbSecret(const char *ref, const char *value) {
+    int attached = 0;
+    JNIEnv *env = getEnv(&attached);
+    if (!env) return NULL;
+    char *result = NULL;
+    if ((*env)->PushLocalFrame(env, 4) == 0) {
+        jmethodID method = (*env)->GetStaticMethodID(env, bridge, "secret", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+        jstring key = method ? (*env)->NewStringUTF(env, ref) : NULL;
+        jstring data = key && value ? (*env)->NewStringUTF(env, value) : NULL;
+        if (key && (!value || data)) {
+            jstring reply = (*env)->CallStaticObjectMethod(env, bridge, method, key, data);
+            if (!(*env)->ExceptionCheck(env) && reply) {
+                const char *text = (*env)->GetStringUTFChars(env, reply, NULL);
+                if (text) {
+                    result = strdup(text);
+                    (*env)->ReleaseStringUTFChars(env, reply, text);
+                }
+            }
+        }
+        (*env)->PopLocalFrame(env, NULL);
+    }
+    finish(env, attached, JNI_TRUE);
+    return result;
 }
 int lbAndroidOpen(const char *url) {
     int attached = 0;

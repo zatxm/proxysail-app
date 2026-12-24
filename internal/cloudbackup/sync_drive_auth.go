@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/goccy/go-json"
-	"github.com/zalando/go-keyring"
 	"github.com/zatxm/proxysail-app/internal/childproc"
 )
 
@@ -202,13 +201,14 @@ func driveAuthorize(ctx context.Context, kind string, cfg driveOAuthConfig, clie
 }
 
 var driveTokenMu sync.Mutex
+var openAuthorization = childproc.OpenURL
 
 func driveAccess(ctx context.Context, p Target, credential string, client *http.Client) (string, error) {
 	driveTokenMu.Lock()
 	defer driveTokenMu.Unlock()
 	if p.KeyRef != "" {
 		var err error
-		credential, err = keyring.Get(credentialsService, p.KeyRef)
+		credential, err = ReadSecret(p.KeyRef)
 		if err != nil {
 			return "", err
 		}
@@ -234,7 +234,7 @@ func driveAccess(ctx context.Context, p Target, credential string, client *http.
 		if err != nil {
 			return "", err
 		}
-		if err = keyring.Set(credentialsService, p.KeyRef, string(b)); err != nil {
+		if err = StoreSecret(p.KeyRef, string(b)); err != nil {
 			return "", err
 		}
 	}
@@ -255,7 +255,7 @@ func AuthorizeDrive(ctx context.Context, p Target, secret string) (string, strin
 	if p.Kind == BaiduDrive && secret == "" {
 		return "", "", errors.New("请输入SecretKey")
 	}
-	token, err := driveAuthorize(ctx, p.Kind, p.driveOAuth(secret), client, childproc.OpenURL)
+	token, err := driveAuthorize(ctx, p.Kind, p.driveOAuth(secret), client, openAuthorization)
 	if err != nil {
 		return "", "", err
 	}

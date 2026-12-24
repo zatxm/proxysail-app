@@ -180,7 +180,7 @@ func TestUnifiedProtocolRoundTrips(t *testing.T) {
 	cert.Close()
 	key, _ := x509.MarshalPKCS8PrivateKey(pair.PrivateKey)
 	tlsServer := map[string]any{"enabled": true, "certificate": []string{string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[0]}))}, "key": []string{string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}))}}
-	for _, label := range []string{"ss", "ssr", "socks4", "socks4a", "socks5", "socks5s", "http", "https", "http2", "vmess", "vless", "trojan", "trojan/ios", "trojan/ipv6", "trojan/ipv6-detour", "trojan/quantumult-pin", "trojan/v2fly-earlydata", "hysteria", "hysteria2", "hysteria2/ipv6", "hysteria2/loon-gecko", "tuic", "juicity", "anytls", "anytls/uri-pool", "snell", "snell/default", "snell/unshaped", "snell/unsafe-raw", "relay", "brook"} {
+	for _, label := range []string{"ss", "ssr", "socks4", "socks4a", "socks5", "socks5s", "http", "https", "http2", "vmess", "vless", "trojan", "trojan/ios", "trojan/unsafe", "trojan/qq", "trojan/ipv6", "trojan/ipv6-detour", "trojan/quantumult-pin", "trojan/v2fly-earlydata", "hysteria", "hysteria2", "hysteria2/ipv6", "hysteria2/loon-gecko", "tuic", "juicity", "anytls", "anytls/uri-pool", "snell", "snell/default", "snell/unshaped", "snell/unsafe-raw", "relay", "brook"} {
 		t.Run(label, func(t *testing.T) {
 			kind, mode, _ := strings.Cut(label, "/")
 			p, _ := profile.ProtocolByID(kind)
@@ -261,6 +261,8 @@ func TestUnifiedProtocolRoundTrips(t *testing.T) {
 			n.Port, _ = strconv.Atoi(port)
 			var text string
 			switch mode {
+			case "qq", "unsafe":
+				text = fmt.Sprintf("trojan://%s@%s?fp=%s&pinSHA256=%x#fixture", url.User(n.Password), server.Address("peer"), mode, sha256.Sum256(pair.Certificate[0]))
 			case "uri-pool":
 				text = fmt.Sprintf("anytls://%s@%s/?pinSHA256=%x&idle-session-check-interval=30&idle-session-timeout=30&min-idle-session=1#fixture", url.User(n.Password), server.Address("peer"), sha256.Sum256(pair.Certificate[0]))
 			case "quantumult-pin":
@@ -373,6 +375,44 @@ func TestRoutingAndHTTPFrontUseEmbeddedCore(t *testing.T) {
 		resp.Body.Close()
 		if !blocked && string(body) != "routed" || blocked && resp.StatusCode != 403 {
 			t.Fatal(resp.StatusCode, string(body))
+		}
+	}
+}
+
+func TestSubscriptionFingerprints(t *testing.T) {
+	for name, want := range map[string]string{
+		"unsafe": "", "none": "", "HelloGolang": "", "Default": "chrome140",
+		"qq": "chrome100", "HelloQQ_11_1": "chrome100", "HelloEdge_106": "chrome100",
+		"HelloAndroid_11_OkHttp": "chrome100", "Hello360_7_5": "chrome100",
+		"HelloChrome_120": "chrome120", "chrome-155": "chrome155", "HelloFirefox_105": "firefox",
+		"chrome_pq_psk": "chrome140", "chrome_padding_psk_shuffle": "chrome110",
+		"HelloRandomizedNoALPN": "random", "safari16": "safari16_0", "iOS": "safari15_3",
+	} {
+		t.Run(name, func(t *testing.T) {
+			n, err := profile.ParseURI("trojan://fixture@proxy.example:443?fp=" + name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			n, err = profile.ParseURI(profile.ShareURI(n))
+			if err != nil || n.TextOption("client-fingerprint") != name {
+				t.Fatalf("lost fingerprint on round trip: %v", err)
+			}
+			n.TCP = &profile.TCPSettings{Fingerprint: "Chrome140"}
+			out := coreOutbound(n)
+			tls := out["tls"].(map[string]any)
+			utls, _ := tls["utls"].(map[string]any)
+			if tls["insecure"] == true || want == "" && utls != nil || want != "" && utls["fingerprint"] != want {
+				t.Fatalf("unexpected TLS settings: %v", tls)
+			}
+			raw, _ := json.Marshal(map[string]any{"outbounds": []any{out}})
+			if err := proxysail.Check(t.Context(), raw); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	for _, name := range []string{"hello", "chrome_bad", "invalid", "chrome%0Aunsafe"} {
+		if _, err := profile.ParseURI("trojan://fixture@proxy.example:443?fp=" + name); err == nil {
+			t.Errorf("accepted invalid fingerprint %s", name)
 		}
 	}
 }
@@ -682,5 +722,31 @@ func TestProfileIPRulesKeepProxyHostname(t *testing.T) {
 	rules, _ := coreProfileRules(&routing.Parsed{Rules: []routing.Rule{{Type: "IP-CIDR", Value: "192.0.2.0/24", Action: "direct"}}})
 	if len(rules) != 1 || rules[0].(map[string]any)["ip_cidr"] == nil {
 		t.Fatalf("unexpected route actions: %v", rules)
+	}
+}
+
+func TestShadowTLSFingerprintProfiles(t *testing.T) {
+	for _, kind := range []string{"ss", "shadowtls"} {
+		n := profile.Node{Name: "test", Type: kind, Server: "proxy.example", Port: 443, Password: "fixture"}
+		if kind == "ss" {
+			n.Method, n.Plugin = "aes-256-gcm", "shadow-tls"
+		}
+		prefix := profile.ShadowTLSPrefix(n)
+		n.SetOption(prefix+"version", "3")
+		n.SetOption(prefix+"host", "tls.example")
+		n.SetOption(prefix+"client-fingerprint", "HelloQQ_11_1")
+		if err := n.Validate(); err != nil {
+			t.Fatal(kind, err)
+		}
+		out := coreOutbound(n)
+		tls := out["tls"].(map[string]any)
+		utls, _ := tls["utls"].(map[string]any)
+		if tls["server_name"] != "tls.example" || tls["insecure"] == true || utls["fingerprint"] != "chrome100" {
+			t.Fatal(kind, tls)
+		}
+		raw, _ := json.Marshal(map[string]any{"outbounds": []any{out}})
+		if err := proxysail.Check(t.Context(), raw); err != nil {
+			t.Fatal(kind, err)
+		}
 	}
 }

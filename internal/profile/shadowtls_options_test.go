@@ -16,7 +16,7 @@ func TestShadowTLSFieldsAndRoundTrip(t *testing.T) {
 	}
 	fields := NodeFields(standalone)
 	plugin := SSPluginFields("shadow-tls")
-	if len(plugin) != len(fields)+3 || len(ShadowTLSFingerprints) != 12 {
+	if len(plugin) != len(fields)+3 || !reflect.DeepEqual(fields[len(fields)-1].Choices, TLSFingerprints) {
 		t.Fatal("incomplete shared fields")
 	}
 	for i, field := range fields {
@@ -45,7 +45,7 @@ func TestShadowTLSFieldsAndRoundTrip(t *testing.T) {
 	if standalone.Masked().Password != "" || standalone.Masked().TextOption("client-fingerprint") != "qq" {
 		t.Fatal("masking")
 	}
-	for _, fingerprint := range ShadowTLSFingerprints {
+	for _, fingerprint := range TLSFingerprints {
 		n := standalone.Clone()
 		n.SetOption("version", "1")
 		n.SetOption("client-fingerprint", fingerprint)

@@ -27,7 +27,7 @@ While ProxySail is running, use its tray icon to show the main window or quit. T
 
 On Android 6 or later, download `-Android-arm64.apk` for most phones or `-Android-x86_64.apk` for Intel or AMD devices and x86-64 emulators. Import and select a node, choose **Rules** or **Global**, and approve the VPN prompt the first time you connect.
 
-On iOS 15 or later, import and select a WireGuard node, connect in **Global** mode, and approve the VPN prompt. Install a signed build provisioned for your device or use TestFlight.
+On iOS 15 or later, install a signed build provisioned for your device or use TestFlight. Import and select a node, choose **Rules** or **Global**, and approve the VPN prompt the first time you connect.
 
 ## Connect
 
@@ -45,16 +45,16 @@ Use **Latency test** to compare nodes. Choose **Auto select** from a node group�
 
 ## Routing, DNS, and logs
 
-- In **Settings → Proxy**, you can allow LAN devices to connect, require a username and password, or configure an upstream proxy.
+- In **Settings → Proxy**, you can allow LAN devices to connect, require a username and password, or configure an upstream proxy. On phones, enable the local listener only if other apps need an HTTP or SOCKS5 port. It is off by default.
 - Open **Routing rules** in **Settings** to choose a routing configuration, manage custom rules, and adjust the region or update schedule. Subscription rules apply to the nodes from that subscription.
-- Open **DNS settings** to change resolvers, run a query, or open the DNS leak test. Without a DNS core, as on phones, the leak test opens the web check directly.
+- Open **DNS settings** to change resolvers, run a query, or open the DNS leak test. When connected, the report checks bootstrap, direct and proxied DNS. On phones, it also checks whether the VPN handles DNS requests. Open the web test from the report for an additional check.
 - In **Data**, turn on proxy or DNS logging and set an automatic cleanup interval. Proxy logs record each connection when it ends, with its destination, matched rule, outbound node, duration, and upload/download traffic; rejected or failed connections are recorded immediately, and plaintext HTTP requests also record the URL and method. HTTPS remains encrypted, so logs show the connection target for encrypted requests. The **App logs** tab shows ProxySail's own events, such as connecting, disconnecting, updates, and errors.
 
 ## General settings
 
 Open **Settings → General** to change the language and theme. On desktop you can also choose the startup window state and a resolution preset. A preset scales the content inside the window. On Linux, restart ProxySail after changing the window system.
 
-Use **App updates** to see your current version or check for updates. Automatic updates check when enabled, at startup, and every six hours while ProxySail is running. On desktop, turn on **Proxy** in this section to check for updates and download installers over your current ProxySail connection.
+Use **App updates** to see your current version or check for updates. Automatic updates check when enabled, at startup, and every six hours while ProxySail is running. Connect to a node and turn on **Proxy** to check for updates and download installers over your current ProxySail connection. On Android, open the saved APK to install it. On iOS, if a signed IPA is available, use your original installation method to update.
 
 ## Backup and sync
 
@@ -62,6 +62,6 @@ Open **Settings → Backup and sync**. Choose **Export encrypted backup** to cre
 
 Choose which data to back up or sync. **App settings** includes all General and Connectivity test settings. **Proxy** covers the local listener, network sharing, and upstream proxy. You can select **TCP/UDP** and **DNS settings** separately. **Data settings** includes the proxy and DNS logging switches and the log retention period. Log history, caches, and live connections stay on the device. Copy any external certificate files referenced by nodes separately.
 
-Add a sync service, then select **Sync now**. Services include WebDAV, S3, GitHub Gist, Gitee, Gitea, GitLab, Google Drive, OneDrive, Baidu Netdisk, SSH, SFTP, and FTP. File-server paths are relative to the login directory. SSH and SFTP verify the server using a host fingerprint or local `known_hosts`, and support password authentication or a private key on desktop. FTP sends login credentials in plaintext. Backup files are encrypted locally. Use the same remote file and backup password on both devices. If both devices change the same category, ProxySail reports a conflict. Review the changes, then choose **Restore from cloud** or **Overwrite cloud backup**. On desktop you can save credentials and enable automatic sync. The service's **Proxy** switch uses your active ProxySail connection. Local backups include the downloaded rule database.
+Add a sync service, then select **Sync now**. Services include WebDAV, S3, GitHub Gist, Gitee, Gitea, GitLab, Google Drive, OneDrive, Baidu Netdisk, SSH, SFTP, and FTP. File-server paths are relative to the login directory. SSH and SFTP verify the server using a host fingerprint or local `known_hosts`, and support password authentication or a private key. FTP sends login credentials in plaintext. Backup files are encrypted locally. Use the same remote file and backup password on both devices. If both devices change the same category, ProxySail reports a conflict. Review the changes, then choose **Restore from cloud** or **Overwrite cloud backup**. You can save credentials in secure device storage and sync automatically while the app is running. The service's **Proxy** switch uses your active ProxySail connection. Local backups include the downloaded rule database.
 
 The data folder defaults to `~/.proxysail` on Linux and macOS. The Windows installer uses the folder you choose, defaulting to `%USERPROFILE%\.proxysail`. Uninstalling the app keeps this folder. The portable edition keeps its own settings and logs in `user-data` beside the executable. On another computer, re-enter any sync passwords saved in Windows Credential Manager.

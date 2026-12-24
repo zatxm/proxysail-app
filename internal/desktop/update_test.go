@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,7 +17,11 @@ import (
 	"time"
 
 	"github.com/zatxm/proxysail-app/internal/cloudbackup"
+	"github.com/zatxm/proxysail-app/internal/corebackend"
+	"github.com/zatxm/proxysail-app/internal/coreipc"
 	"github.com/zatxm/proxysail-app/internal/profile"
+	"github.com/zatxm/proxysail-app/internal/traffic"
+	"github.com/zatxm/proxysail-core/v26/native"
 )
 
 func TestAppUpdateProxyRequiresConnection(t *testing.T) {
@@ -30,13 +35,44 @@ func TestAppUpdateProxyRequiresConnection(t *testing.T) {
 		t.Error("check tried a direct request with the proxy enabled")
 		return nil, errors.New("unexpected request")
 	})
-	if _, err := a.LatestAppRelease(t.Context()); !errors.Is(err, ErrUpdateProxyDisconnected) {
-		t.Fatalf("check without a proxy connection: %v", err)
+	for _, mobile := range []bool{false, true} {
+		a.mobile = mobile
+		if _, err := a.LatestAppRelease(t.Context()); !errors.Is(err, ErrUpdateProxyDisconnected) {
+			t.Fatalf("check without a proxy connection (mobile=%t): %v", mobile, err)
+		}
+	}
+}
+
+func TestMobileUpdatePackage(t *testing.T) {
+	if got := updatePackage("1.2.3", "ios", "arm64", ""); got != "ProxySail-1.2.3-iOS.ipa" {
+		t.Fatal(got)
+	}
+	for arch, abi := range map[string]string{"amd64": "x86_64", "arm64": "arm64"} {
+		if got := updatePackage("1.2.3", "android", arch, ""); got != "ProxySail-1.2.3-Android-"+abi+".apk" {
+			t.Fatal(got)
+		}
 	}
 }
 
 func TestAppUpdateUsesConnectedProxy(t *testing.T) {
-	a := autoSelectApp(t)
+	t.Run("desktop", func(t *testing.T) { checkUpdateProxy(t, autoSelectApp(t)) })
+	t.Run("mobile", func(t *testing.T) {
+		a := testApp(t)
+		a.config.Settings.Mode = "global"
+		a.UseMobileLauncher(func(ctx context.Context, req coreipc.Request, record func(traffic.Entry)) (coreipc.Session, error) {
+			device, peer := net.Pipe()
+			t.Cleanup(func() { peer.Close() })
+			return coreipc.LaunchEmbedded(ctx, req, record, func(ctx context.Context, r io.Reader, w io.Writer) error {
+				return corebackend.RunAttached(ctx, r, w, func(context.Context) (corebackend.Tunnel, error) {
+					return corebackend.Tunnel{Device: device, Info: native.DesktopTUNInfo{Name: "test-vpn"}}, nil
+				})
+			})
+		})
+		checkUpdateProxy(t, a)
+	})
+}
+
+func checkUpdateProxy(t *testing.T, a *App) {
 	const payload = "test installer"
 	origin := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, payload)
@@ -70,6 +106,19 @@ func TestAppUpdateUsesConnectedProxy(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Disconnect()
+	if a.mobile {
+		address := a.engine.ProxyURL()
+		if address == nil || address.Hostname() != "127.0.0.1" || address.User == nil || address.User.Username() == "test-user" {
+			t.Fatal("mobile app requests must use a private authenticated listener")
+		}
+		// Cancel the actual DNS traffic but exercise all resolver and VPN branches.
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		report, err := a.engine.DNSDiagnostics(ctx, a.GetState().Config)
+		if err != nil || !strings.Contains(report, "UDP/53") || !strings.Contains(report, "TCP/53") {
+			t.Fatal("mobile DNS diagnostics skipped the embedded VPN", err, report)
+		}
+	}
 
 	if _, err := a.LatestAppRelease(t.Context()); err == nil || checks.Load() != 1 {
 		t.Fatalf("the GitHub check did not reach the connected proxy: %v, %d requests", err, checks.Load())
@@ -89,6 +138,10 @@ func TestAppUpdateUsesConnectedProxy(t *testing.T) {
 	target := cloudbackup.Target{Kind: "WebDAV", URL: origin.URL + "/backup.psbak", UseAppProxy: true}
 	if err := a.ProbeSyncTarget(t.Context(), target, "", SyncTargetOptions{}); err == nil || downloads.Load() != 2 {
 		t.Fatalf("sync connection test did not use the connected proxy: %v, %d requests", err, downloads.Load())
+	}
+	sub := profile.Subscription{URL: origin.URL, UseAppProxy: true}
+	if _, err := a.downloadSubscription(sub); err == nil || downloads.Load() != 3 {
+		t.Fatalf("subscription did not use the connected proxy: %v, %d requests", err, downloads.Load())
 	}
 }
 

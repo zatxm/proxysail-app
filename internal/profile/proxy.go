@@ -7,6 +7,7 @@ import (
 )
 
 type ProxySettings struct {
+	MobileListener bool          `json:"mobileListener,omitempty"`
 	AllowLAN       bool          `json:"allowLAN,omitempty"`
 	Authentication bool          `json:"authentication,omitempty"`
 	Username       string        `json:"username,omitempty"`

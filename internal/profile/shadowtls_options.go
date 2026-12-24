@@ -6,8 +6,6 @@ import (
 	"strings"
 )
 
-var ShadowTLSFingerprints = []string{"none", "chrome", "firefox", "edge", "safari", "360", "qq", "ios", "android", "random", "randomized", "Chrome150"}
-
 // The standalone transport and Shadowsocks plugin use the same TLS options.
 func shadowTLSFields(prefix string) []Field {
 	key := func(s string) string { return prefix + s }
@@ -24,7 +22,7 @@ func shadowTLSFields(prefix string) []Field {
 		placeholder(f(key("alpn"), "应用层协议协商", false), "逗号分隔，如 h2,http/1.1"),
 		placeholder(multilineSecret(key("certificate"), "证书", false), "PEM 证书或本地文件路径"),
 		boolean(key("skip-cert-verify"), "允许不安全", "false"),
-		choose(key("client-fingerprint"), "uTLS 指纹", "none", ShadowTLSFingerprints...),
+		choose(key("client-fingerprint"), "uTLS 指纹", "none", TLSFingerprints...),
 	)...)
 	return fields
 }
@@ -70,8 +68,8 @@ func ValidateShadowTLSOptions(n Node) error {
 			return fmt.Errorf("ShadowTLS 端口必须为 1–65535")
 		}
 	}
-	if n.EffectiveOption(prefix+"version", "1") == "3" && n.TextOption(prefix+"client-fingerprint") == "android" {
-		return fmt.Errorf("android 指纹仅支持 TLS 1.2，请在 ShadowTLS 3 中选择其他指纹")
+	if _, ok := CoreFingerprint(n.TextOption(prefix + "client-fingerprint")); !ok {
+		return fmt.Errorf("uTLS 指纹选项无效")
 	}
 	return nil
 }

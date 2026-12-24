@@ -8,6 +8,9 @@ import android.net.Uri;
 import android.net.VpnService;
 import android.os.Build;
 import android.provider.OpenableColumns;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.util.Base64;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -15,6 +18,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.ref.WeakReference;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
 
 public final class ProxySailBridge {
     private static final int VPN_PERMISSION = 118, PICK_FILE = 119, SAVE_FILE = 120;
@@ -99,6 +108,38 @@ public final class ProxySailBridge {
         return ProxySailVpnService.protect(request, fd);
     }
 
+    public static synchronized String secret(String ref, String value) throws Exception {
+        String alias = "org.proxysail.mobile.backup";
+        android.content.SharedPreferences prefs = context.getSharedPreferences(alias, Context.MODE_PRIVATE);
+        if ("".equals(value)) return prefs.edit().remove(ref).commit() ? "" : null;
+        KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+        store.load(null);
+        SecretKey key = (SecretKey) store.getKey(alias, null);
+        if (key == null) {
+            if (value == null || !prefs.getAll().isEmpty()) return null;
+            KeyGenerator gen = KeyGenerator.getInstance("AES", "AndroidKeyStore");
+            gen.init(new KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
+            key = gen.generateKey();
+        }
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        byte[] aad = ref.getBytes(StandardCharsets.US_ASCII);
+        if (value == null) {
+            String sealed = prefs.getString(ref, null);
+            if (sealed == null) return null;
+            String[] parts = sealed.split(":", 2);
+            cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP)));
+            cipher.updateAAD(aad);
+            return new String(cipher.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), StandardCharsets.US_ASCII);
+        }
+        cipher.init(Cipher.ENCRYPT_MODE, key);
+        cipher.updateAAD(aad);
+        String sealed = Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP) + ":" +
+                Base64.encodeToString(cipher.doFinal(value.getBytes(StandardCharsets.US_ASCII)), Base64.NO_WRAP);
+        return prefs.edit().putString(ref, sealed).commit() ? "" : null;
+    }
+
     public static boolean chooseFile(String path) {
         Activity host = activity.get();
         if (host == null || host.isFinishing()) return false;
@@ -106,7 +147,8 @@ public final class ProxySailBridge {
             exportPath = path;
             Intent intent = new Intent(path == null ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_CREATE_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
-            intent.setType(path == null ? "*/*" : "application/octet-stream");
+            intent.setType(path == null ? "*/*" : path.endsWith(".apk")
+                    ? "application/vnd.android.package-archive" : "application/octet-stream");
             if (path != null) intent.putExtra(Intent.EXTRA_TITLE, new File(path).getName());
             try {
                 host.startActivityForResult(intent, path == null ? PICK_FILE : SAVE_FILE);

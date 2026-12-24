@@ -5,10 +5,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zatxm/fego/v26"
 	"github.com/zatxm/proxysail-app/internal/desktop"
 )
 
 func TestGeneralUpdateSettings(t *testing.T) {
+	t.Run("desktop", func(t *testing.T) { checkUpdateSettings(t, false) })
+	t.Run("mobile", func(t *testing.T) { checkUpdateSettings(t, true) })
+}
+
+func checkUpdateSettings(t *testing.T, mobile bool) {
 	u := testUI(t)
 	u.navigate("settings")
 	u.openDetail("general")
@@ -17,7 +23,14 @@ func TestGeneralUpdateSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer v.dispose()
+	if mobile {
+		v.mobile, v.compact = true, true
+	}
 	v.render()
+	if mobile {
+		v.tester.Width, v.tester.Height = 360, 720
+		v.tester.Send(fego.Event{Kind: fego.Resize})
+	}
 	v.tester.Step()
 	button := func(text string) *widget {
 		t.Helper()
@@ -30,6 +43,9 @@ func TestGeneralUpdateSettings(t *testing.T) {
 		return nil
 	}
 	timing := fmt.Sprintf("开启时和每次启动时检查，运行期间每%d小时检查一次。确认更新后自动下载、安装并重启。", appUpdateCheckHours)
+	if mobile {
+		timing = fmt.Sprintf("开启时和每次启动时检查，运行期间每%d小时检查一次。", appUpdateCheckHours)
+	}
 	hintVisible := func() bool {
 		for _, w := range v.widgets {
 			if w.text == timing {
@@ -65,6 +81,18 @@ func TestGeneralUpdateSettings(t *testing.T) {
 	}
 	if !hintVisible() || !errorInline || u.popup != nil || button("检查更新") != check {
 		t.Fatal("enabling automatic updates should show timing and report errors inline without rebuilding")
+	}
+	u.checkAppUpdate(true)
+	if u.checkingUpdate {
+		t.Fatal("automatic checks should wait for reconnection")
+	}
+	if mobile {
+		installed := time.Now()
+		u.finishAppUpdateCheck(true, desktop.AppRelease{Tag: "v1.2.3", VersionTime: installed.Add(time.Second), Page: "https://github.com/zatxm/proxysail-app/releases"}, installed, nil)
+		if u.pendingUpdate == nil || u.pendingUpdate.kind != "app-update" {
+			t.Fatal("mobile release notification requires no desktop installer")
+		}
+		u.pendingUpdate = nil
 	}
 	button("自动更新").click()
 	waitJob(t, u)

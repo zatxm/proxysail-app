@@ -2,28 +2,13 @@ package engine
 
 import (
 	"context"
-	"github.com/goccy/go-json"
-	"strings"
+	"time"
 
+	"github.com/goccy/go-json"
 	"github.com/zatxm/proxysail-app/internal/coreipc"
 	"github.com/zatxm/proxysail-app/internal/profile"
-	"time"
 )
 
-func tlsFingerprint(value string) (string, error) {
-	value = strings.ToLower(value)
-	switch value {
-	case "", "default", "none":
-		return "", nil
-	case "safari":
-		return "safari26_3", nil
-	case "ios":
-		// This profile has the same ClientHello as the subscription's iOS profile.
-		return "safari15_3", nil
-	default:
-		return value, nil
-	}
-}
 func nodeConnectionIssue(n profile.Node) error {
 	raw, err := json.Marshal(map[string]any{"outbounds": appendUpstream([]any{coreOutbound(n)}, n.DialProxy), "route": map[string]any{"final": "proxy"}})
 	if err != nil {

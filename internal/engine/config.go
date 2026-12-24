@@ -105,7 +105,7 @@ func coreTLS(n profile.Node) map[string]any {
 		tls["alpn"] = optionList(n, "alpn")
 	}
 	if !n.UsesQUIC() {
-		if fp, _ := tlsFingerprint(n.TCPFingerprint()); fp != "" {
+		if fp, _ := profile.CoreFingerprint(n.TCPFingerprint()); fp != "" {
 			tls["utls"] = map[string]any{"enabled": true, "fingerprint": fp}
 		}
 	}

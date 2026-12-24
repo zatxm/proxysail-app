@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/goccy/go-json"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/zatxm/proxysail-app/internal/coreipc"
+	"github.com/zatxm/proxysail-app/internal/mobilevpn"
 	"github.com/zatxm/proxysail-app/internal/profile"
 	"github.com/zatxm/proxysail-app/internal/routing"
 	"github.com/zatxm/proxysail-app/internal/traffic"
@@ -36,6 +38,7 @@ type Engine struct {
 	mu      sync.Mutex
 	runtime coreipc.Session
 	mobile  coreipc.Launcher
+	proxy   *url.URL
 	cancel  context.CancelFunc
 
 	traffic                    *traffic.Store
@@ -88,9 +91,6 @@ func (e *Engine) StartContext(ctx context.Context, c profile.Config) error {
 	if c.Settings.Mode != "direct" && node.ID == "" {
 		return errors.New("请先选择一个节点")
 	}
-	if ios && (node.Kind() != "wireguard" || c.Settings.Mode != "global" || c.Settings.Proxy.Upstream.Enabled) {
-		return errors.New("iOS 需要选择 WireGuard 节点，并关闭前置代理")
-	}
 	if c.Settings.Mode == "rule" {
 		var parsed routing.Parsed
 		var err error
@@ -121,7 +121,8 @@ func (e *Engine) StartContext(ctx context.Context, c profile.Config) error {
 	useFront = useFront && !mobile
 	// Reserve the public port before allocating private listeners.
 	var reservations []net.Listener
-	if !mobile {
+	private := mobile && !c.Settings.Proxy.MobileListener
+	if !private {
 		reservation, portErr := net.Listen("tcp", net.JoinHostPort(c.Settings.Proxy.ListenHost(), fmt.Sprint(publicPort)))
 		if portErr != nil {
 			return fmt.Errorf("本地代理端口不可用：%w", portErr)
@@ -167,6 +168,21 @@ func (e *Engine) StartContext(ctx context.Context, c profile.Config) error {
 			}
 		}
 	}
+	p := c.Settings.Proxy
+	if private {
+		// Other apps can reach loopback. Use fresh credentials and never inherit LAN sharing.
+		var err error
+		publicPort, err = reserve()
+		if err != nil {
+			return err
+		}
+		p = profile.ProxySettings{Authentication: true, Username: "proxysail", Password: profile.ID(), Upstream: p.Upstream}
+		c.Settings.Proxy, c.Settings.Port = p, publicPort
+	}
+	e.proxy = &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", fmt.Sprint(publicPort))}
+	if p.Authentication {
+		e.proxy.User = url.UserPassword(p.Username, p.Password)
+	}
 	e.secret = profile.ID()
 	controlPort, controlErr := reserve()
 	if controlErr != nil {
@@ -190,31 +206,21 @@ func (e *Engine) StartContext(ctx context.Context, c profile.Config) error {
 		inbounds := config["inbounds"].([]any)
 		route := config["route"].(map[string]any)
 		if mobile {
-			in["auto_route"], in["strict_route"], in["dns_mode"] = false, false, "disabled"
-			inbounds = nil
+			in["auto_route"], in["strict_route"], in["dns_mode"] = false, false, "hijack"
 			if ios {
-				experimental := config["experimental"].(map[string]any)
-				delete(experimental, "clash_api")
-				delete(experimental, "cache_file")
-				route["rules"] = []any{}
-			} else {
-				in["dns_mode"] = "hijack"
+				if err := mobilevpn.PackRuleSets(route, filepath.Join(filepath.Dir(e.dir), "rules-data")); err != nil {
+					return err
+				}
 			}
 		}
 		config["inbounds"] = append(inbounds, in)
-		if !ios {
-			route["rules"] = append([]any{map[string]any{"inbound": []string{"tun-in"}, "port": []int{53}, "action": "hijack-dns"}}, route["rules"].([]any)...)
-		}
+		route["rules"] = append([]any{map[string]any{"inbound": []string{"tun-in"}, "port": []int{53}, "action": "hijack-dns"}}, route["rules"].([]any)...)
 		if !mobile {
 			route["auto_detect_interface"] = true
 		}
 	}
 
-	var ports []int
-	release := func() {}
-	if !mobile {
-		ports, release, err = configureDNSChecks(config)
-	}
+	ports, release, err := configureDNSChecks(config)
 	if err != nil {
 		return err
 	}
@@ -253,6 +259,9 @@ func (e *Engine) StartContext(ctx context.Context, c profile.Config) error {
 	}
 	e.runtime = session
 	e.control = session.ControllerAddress()
+	if ios && e.control == "" {
+		e.control = net.JoinHostPort("127.0.0.1", fmt.Sprint(controlPort))
+	}
 	e.done = make(chan struct{})
 	for _, group := range e.fallbackGroups {
 		go monitorFallback(e.control, e.secret, e.done, group)
@@ -301,6 +310,7 @@ func (e *Engine) cleanup() {
 		e.trafficQueue = nil
 	}
 	e.dnsPorts = nil
+	e.proxy = nil
 	e.dnsServers = nil
 	e.dnsConfig = profile.Config{}
 }
@@ -311,6 +321,15 @@ func (e *Engine) Stop() {
 	e.status = Status{CoreAvailable: true}
 }
 func (e *Engine) Connected() bool { return e.State().Connected }
+func (e *Engine) ProxyURL() *url.URL {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.connected() || e.proxy == nil {
+		return nil
+	}
+	address := *e.proxy
+	return &address
+}
 func (e *Engine) State() Status {
 	e.mu.Lock()
 	defer e.mu.Unlock()

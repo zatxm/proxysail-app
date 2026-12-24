@@ -1,9 +1,22 @@
 package native
 
 import (
-	"github.com/zatxm/proxysail-app/internal/profile"
 	"strconv"
+	"strings"
+
+	"github.com/zatxm/proxysail-app/internal/profile"
 )
+
+func fingerprintLabel(name string) string {
+	fp, ok := profile.CoreFingerprint(name)
+	if !ok || strings.EqualFold(name, fp) || strings.EqualFold(name, "default") || strings.EqualFold(name, "none") {
+		return name
+	}
+	if fp == "" {
+		fp = "Go TLS"
+	}
+	return name + " (" + fp + ")"
+}
 
 func (u *UI) openTCP() { u.openDetail("tcp-settings") }
 func (u *UI) editTCP() {
@@ -39,7 +52,7 @@ func (v *nativeView) tcpEditor(box *widget) {
 	u := v.ui
 	opts := make([]option, 0, len(profile.TCPFingerprints))
 	for _, fp := range profile.TCPFingerprints {
-		opts = append(opts, option{fp, fp})
+		opts = append(opts, option{fp, fingerprintLabel(fp)})
 	}
 	choice := func(title, key string, options []option) *widget {
 		w := v.selectWidget(u.field(key).Text(), options, false, func(value string) { u.field(key).SetText(value) })

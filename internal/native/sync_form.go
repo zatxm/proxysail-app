@@ -29,7 +29,7 @@ type syncForm struct {
 	original, target          cloudbackup.Target
 	scroll, fields, msg, save *widget
 	auth                      *desktop.SyncAuthorization
-	shownPassword             string
+	shownPassword, mobileKey  string
 }
 
 // Keep the service selector and footer in place while swapping the provider's form.
@@ -38,9 +38,7 @@ func (v *nativeView) syncTargetFields(ctx context.Context, box *widget) {
 	f := syncForm{v: v, dialog: u.popup, ctx: ctx, original: u.syncDraft}
 	var choices []option
 	for _, kind := range cloudbackup.Kinds {
-		if !v.mobile || !(cloudbackup.Target{Kind: kind}).OAuth() || kind == f.original.Kind {
-			choices = append(choices, option{kind, kind})
-		}
+		choices = append(choices, option{kind, kind})
 	}
 	kind := v.selectWidget(f.original.Kind, choices, false, f.show)
 	v.inputs["sync.kind"] = kind
@@ -71,7 +69,7 @@ func (f *syncForm) show(kind string) {
 	f.scroll.scrollPosition(0)
 	v.clear(f.fields)
 	u.clearBackupSecrets()
-	f.auth, f.shownPassword = nil, ""
+	f.auth, f.shownPassword, f.mobileKey = nil, "", ""
 	p := f.original.FormTarget()
 	if kind != p.Kind {
 		p = cloudbackup.Target{ID: p.ID, Kind: kind}
@@ -96,7 +94,7 @@ func (f *syncForm) show(kind string) {
 		"endpoint": p.Endpoint, "url": p.URL, "user": p.User, "file": file, "directory": directory,
 		"bucket": p.Bucket, "region": p.Region, "api": p.API,
 		"proxy": strconv.FormatBool(p.UseAppProxy), "http": strconv.FormatBool(p.AllowHTTP),
-		"pathStyle": strconv.FormatBool(!p.VirtualHost), "cli": strconv.FormatBool(kind == "GitHub Gist" && f.original.ID != "" && kind == f.original.Kind && p.KeyRef == ""),
+		"pathStyle": strconv.FormatBool(!p.VirtualHost), "cli": strconv.FormatBool(!v.mobile && kind == "GitHub Gist" && f.original.ID != "" && kind == f.original.Kind && p.KeyRef == ""),
 	} {
 		u.field("sync." + key).SetText(value)
 	}
@@ -138,14 +136,12 @@ func (f *syncForm) show(kind string) {
 		fields = []*widget{f.hint("备份在本机加密。代码片段ID留空时，首次同步会创建私密代码片段。")}
 		key := secret("访问令牌")
 		id := input("url", "代码片段ID（可选）", "")
-		if !v.mobile {
-			create := v.backupIconButton("file-add", "创建私密代码片段", false, f.createSnippet)
-			id = v.backupInputGroup(id, create)
-			if kind == "GitHub Gist" {
-				fields = append(fields, v.formSwitch("sync.cli", "使用GitHub CLI登录"))
-				key.update = func() { key.setVisible(!f.checked("cli")) }
-				key.update()
-			}
+		create := v.backupIconButton("file-add", "创建私密代码片段", false, f.createSnippet)
+		id = v.backupInputGroup(id, create)
+		if !v.mobile && kind == "GitHub Gist" {
+			fields = append(fields, v.formSwitch("sync.cli", "使用GitHub CLI登录"))
+			key.update = func() { key.setVisible(!f.checked("cli")) }
+			key.update()
 		}
 		fields = append(fields, key, id, input("file", "文件名", defaults.File), input("api", "API地址（可选）", api), pass)
 	default:
@@ -159,13 +155,9 @@ func (f *syncForm) show(kind string) {
 			v.pack(f.fields, row)
 		}
 	}
-	if v.mobile {
-		v.pack(f.fields, f.hint("同步时输入访问凭据和备份密码。"))
-	} else {
-		proxy := v.formSwitch("sync.proxy", "代理")
-		f.resetAuthorizationOnChange("proxy")
-		v.pack(f.fields, proxy)
-	}
+	proxy := v.formSwitch("sync.proxy", "代理")
+	f.resetAuthorizationOnChange("proxy")
+	v.pack(f.fields, proxy)
 	f.feedback("", false)
 	f.save.update = func() {
 		label := "保存"
@@ -180,9 +172,6 @@ func (f *syncForm) show(kind string) {
 }
 
 func (f *syncForm) secret(key, label, ref, hint string) *widget {
-	if f.v.mobile {
-		return nil
-	}
 	var reveal func()
 	if ref != "" && key == "password" {
 		hint = "••••••••"
@@ -254,9 +243,6 @@ func (f *syncForm) driveFields(input func(string, string, string) *widget, p clo
 	if p.Kind != cloudbackup.OneDrive {
 		fields = append(fields, f.secret("secret", secret, p.KeyRef, ""))
 	}
-	if v.mobile {
-		return fields
-	}
 	state := v.label("", "help")
 	state.update = func() {
 		label := "尚未授权"
@@ -308,13 +294,20 @@ func (f *syncForm) draft() (cloudbackup.Target, string, desktop.SyncTargetOption
 		p.HostKey = ""
 		if p.Kind != "FTP" {
 			p.HostKey = f.read("hostKey")
-			if !f.v.mobile {
-				p.KeyFile = ""
-				if f.v.inputs["sync.auth"].value == "key" {
-					p.KeyFile = f.read("keyFile")
-					if p.KeyFile == "" {
+			p.KeyFile = ""
+			if f.v.inputs["sync.auth"].value == "key" {
+				p.KeyFile = f.read("keyFile")
+				if f.v.mobile {
+					p.KeyFile = cloudbackup.DeviceSSHKey
+					switch {
+					case f.mobileKey != "":
+						secret = f.mobileKey + "\x00" + secret
+					case f.target.KeyFile != p.KeyFile || f.target.KeyRef == "" || secret != "" || p.Endpoint != f.target.Endpoint || p.User != f.target.User || p.Port != f.target.FileServerPort() || p.HostKey != f.target.HostKey:
 						return p, "", options, errors.New("请选择私钥文件")
 					}
+				}
+				if p.KeyFile == "" {
+					return p, "", options, errors.New("请选择私钥文件")
 				}
 			}
 		}
@@ -462,9 +455,6 @@ func (f *syncForm) submit() {
 		return
 	}
 	password := u.field("sync.password").Text()
-	if f.v.mobile && p.FileServer() {
-		secret = "" // Mobile prompts again at sync time.
-	}
 	if password == f.shownPassword {
 		password = ""
 	}
@@ -485,9 +475,6 @@ func (f *syncForm) submit() {
 }
 
 func (f *syncForm) validateCredentials(p cloudbackup.Target, secret string, options desktop.SyncTargetOptions) error {
-	if f.v.mobile {
-		return nil
-	}
 	if p.OAuth() && options.Authorization == nil && (p.KeyRef == "" || p.User != f.target.User || p.URL != f.target.URL || secret != "") {
 		return errors.New("请先授权云盘账号")
 	}

@@ -36,7 +36,7 @@ func (u *UI) checkAppUpdate(automatic bool) {
 		automatic && (!u.state.Config.Settings.AutoCheckUpdates || time.Now().Before(u.nextAppCheck)) {
 		return
 	}
-	if automatic && u.state.Config.Settings.UpdateViaProxy && !u.view.mobile && !u.status.Connected &&
+	if automatic && u.state.Config.Settings.UpdateViaProxy && !u.status.Connected &&
 		u.appUpdateStatus == desktop.ErrUpdateProxyDisconnected.Error() {
 		return
 	}
@@ -75,7 +75,7 @@ func (u *UI) finishAppUpdateCheck(automatic bool, release desktop.AppRelease, in
 		u.appUpdateStatus = "适用于此设备的安装包暂不可下载，请稍后重试。"
 		return
 	}
-	if !automatic || u.state.Config.Settings.AutoCheckUpdates && !installed.IsZero() && release.Asset.Name != "" {
+	if !automatic || u.state.Config.Settings.AutoCheckUpdates && !installed.IsZero() && (u.view.mobile || release.Asset.Name != "") {
 		u.pendingUpdate = &popup{kind: "app-update", title: "更新ProxySail", release: release}
 		u.automaticUpdatePrompt = automatic
 	}
@@ -115,7 +115,15 @@ func (u *UI) installAppRelease(release desktop.AppRelease) {
 	if u.updatingApp || u.updateInstalled || u.busy {
 		return
 	}
+	if u.view.mobile && release.Asset.Name != "" {
+		u.closePopup()
+		u.saveFile(func(dir string) (string, error) {
+			return u.backend.DownloadAppUpdate(context.Background(), release, dir, nil)
+		})
+		return
+	}
 	if !u.canInstallAppRelease(release) {
+		u.closePopup()
 		u.openExternal(release.Page)
 		return
 	}

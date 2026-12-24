@@ -2,6 +2,7 @@ package native
 
 import (
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -40,6 +41,11 @@ func (v *nativeView) nodeField(spec profile.Field) *widget {
 		return v.nodeRow(title, w)
 	}
 	if spec.Kind == "choice" {
+		current := u.field(id).Text()
+		fingerprint := spec.Key == "client-fingerprint" || spec.Key == "plugin-opts.client-fingerprint"
+		if fingerprint && current != "" && !slices.Contains(spec.Choices, current) {
+			spec.Choices = append(slices.Clip(spec.Choices), current)
+		}
 		options := make([]option, 0, len(spec.Choices))
 		for _, value := range spec.Choices {
 			label := value
@@ -57,9 +63,12 @@ func (v *nativeView) nodeField(spec profile.Field) *widget {
 			if spec.Key == "lua-file" && value == "custom" {
 				label = "本地文件…"
 			}
+			if fingerprint && value != "" {
+				label = fingerprintLabel(value)
+			}
 			options = append(options, option{value, label})
 		}
-		w := v.selectWidget(u.field(id).Text(), options, false, func(value string) {
+		w := v.selectWidget(current, options, false, func(value string) {
 			if spec.Key == "lua-file" && value == "custom" {
 				u.pickFile("导入 Lua 文件", "*.lua", func(path string) {
 					if path != "" {

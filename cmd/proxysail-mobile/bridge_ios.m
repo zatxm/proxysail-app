@@ -3,6 +3,8 @@
 #import <Foundation/Foundation.h>
 #import <NetworkExtension/NetworkExtension.h>
 #import <UIKit/UIKit.h>
+#import <Security/Security.h>
+#include <string.h>
 #include <stdint.h>
 
 extern void ProxySailIOSEvent(int64_t, int, char *);
@@ -14,6 +16,35 @@ static int64_t current;
 static BOOL started;
 static BOOL connected;
 static NSData *pendingConfig;
+
+char *lbSecret(const char *ref, const char *value) {
+    @autoreleasepool {
+        NSDictionary *item = @{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+                               (__bridge id)kSecAttrService: @"org.proxysail.mobile.backup",
+                               (__bridge id)kSecAttrAccount: [NSString stringWithUTF8String:ref]};
+        if (!value) {
+            NSMutableDictionary *query = [item mutableCopy];
+            query[(__bridge id)kSecReturnData] = @YES;
+            CFTypeRef data = NULL;
+            if (SecItemCopyMatching((__bridge CFDictionaryRef)query, &data) != errSecSuccess) return NULL;
+            NSString *text = [[NSString alloc] initWithData:CFBridgingRelease(data) encoding:NSASCIIStringEncoding];
+            return text ? strdup(text.UTF8String) : NULL;
+        }
+        if (!*value) {
+            OSStatus status = SecItemDelete((__bridge CFDictionaryRef)item);
+            return status == errSecSuccess || status == errSecItemNotFound ? strdup("") : NULL;
+        }
+        NSDictionary *attrs = @{(__bridge id)kSecValueData: [NSData dataWithBytes:value length:strlen(value)],
+                                (__bridge id)kSecAttrAccessible: (__bridge id)kSecAttrAccessibleWhenUnlockedThisDeviceOnly};
+        OSStatus status = SecItemUpdate((__bridge CFDictionaryRef)item, (__bridge CFDictionaryRef)attrs);
+        if (status == errSecItemNotFound) {
+            NSMutableDictionary *entry = [item mutableCopy];
+            [entry addEntriesFromDictionary:attrs];
+            status = SecItemAdd((__bridge CFDictionaryRef)entry, NULL);
+        }
+        return status == errSecSuccess ? strdup("") : NULL;
+    }
+}
 
 static void sendEvent(int64_t id, int event, NSString *text) {
     ProxySailIOSEvent(id, event, (char *)text.UTF8String);
@@ -106,7 +137,7 @@ void lbIOSStart(int64_t id, const void *data, int length) {
                     if (!manager) manager = [NETunnelProviderManager new];
                     NETunnelProviderProtocol *protocol = [NETunnelProviderProtocol new];
                     protocol.providerBundleIdentifier = providerID;
-                    protocol.serverAddress = @"ProxySail WireGuard";
+                    protocol.serverAddress = @"ProxySail";
                     manager.protocolConfiguration = protocol;
                     manager.localizedDescription = @"ProxySail";
                     manager.enabled = YES;

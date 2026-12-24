@@ -44,11 +44,11 @@ func syncSSHHostKey(p Target) (ssh.HostKeyCallback, error) {
 	}, nil
 }
 
-func syncSSHAuth(p Target, secret string) ([]ssh.AuthMethod, error) {
-	if p.KeyFile == "" {
-		return []ssh.AuthMethod{ssh.Password(secret)}, nil
-	}
-	file, err := os.Open(p.KeyFile)
+// Mobile pickers return temporary copies. Keep the key with its passphrase in secure storage.
+const DeviceSSHKey = "keychain://ssh"
+
+func ReadSSHKeyFile(path string) ([]byte, error) {
+	file, err := os.Open(path)
 	if err != nil {
 		return nil, errors.New("无法读取SSH私钥文件")
 	}
@@ -60,6 +60,27 @@ func syncSSHAuth(p Target, secret string) ([]ssh.AuthMethod, error) {
 	raw, err := io.ReadAll(io.LimitReader(file, 1<<20+1))
 	if err != nil || len(raw) > 1<<20 {
 		return nil, errors.New("无法读取SSH私钥文件")
+	}
+	return raw, nil
+}
+
+func syncSSHAuth(p Target, secret string) ([]ssh.AuthMethod, error) {
+	if p.KeyFile == "" {
+		return []ssh.AuthMethod{ssh.Password(secret)}, nil
+	}
+	var raw []byte
+	if p.KeyFile == DeviceSSHKey {
+		pem, pass, ok := strings.Cut(secret, "\x00")
+		if !ok || len(pem) > 1<<20 {
+			return nil, errors.New("请选择私钥文件")
+		}
+		raw, secret = []byte(pem), pass
+	} else {
+		var err error
+		raw, err = ReadSSHKeyFile(p.KeyFile)
+		if err != nil {
+			return nil, err
+		}
 	}
 	defer clear(raw)
 	key, err := ssh.ParsePrivateKey(raw)

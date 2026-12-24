@@ -46,23 +46,19 @@ func (v *nativeView) cloudBackupPage() {
 	}
 
 	ready := active.ID != "" && !u.syncBusy
-	var controls []*widget
-	if !v.mobile {
-		auto := v.settingToggle("自动同步", func() bool { return prefs.Auto }, func(on bool) {
-			if on && active.PassRef == "" {
-				u.backupPassword("enable-auto", active.ID, "")
-				return
-			}
-			u.setAutoSync(active, "", "", on)
-		})
-		v.controls[len(v.controls)-1].disabled = !ready
-		hint := v.label("开启后立即同步，应用运行期间每5分钟同步一次。", "wrap")
-		hint.pointer.Muted().FontSize(13)
-		info := v.box("", false, 4, true, v.label("自动同步", ""), hint)
-		row := v.box("", true, 10, false, v.backupIcon("refresh"), info, auto)
-		row.pointer.Padding(12, 18).FillWidth()
-		controls = append(controls, row)
-	}
+	auto := v.settingToggle("自动同步", func() bool { return prefs.Auto }, func(on bool) {
+		if on && active.PassRef == "" {
+			u.backupPassword("enable-auto", active.ID, "")
+			return
+		}
+		u.setAutoSync(active, "", "", on)
+	})
+	v.controls[len(v.controls)-1].disabled = !ready
+	hint := v.label("开启后立即同步，应用运行期间每5分钟同步一次。", "wrap")
+	hint.pointer.Muted().FontSize(13)
+	info := v.box("", false, 4, true, v.label("自动同步", ""), hint)
+	row := v.box("", true, 10, false, v.backupIcon("refresh"), info, auto)
+	row.pointer.Padding(12, 18).FillWidth()
 
 	syncInfo := v.box("", false, 4, true, v.label("同步操作", ""))
 	if u.syncStatus != "" {
@@ -82,9 +78,8 @@ func (v *nativeView) cloudBackupPage() {
 		action("cloud-upload", "覆盖云端备份", "overwrite"),
 		action("cloud-download", "从云端恢复", "restore"))
 	sync.pointer.MinHeight(52).Padding(8, 18).FillWidth()
-	controls = append(controls, sync)
 	add := v.backupIconButton("plus", "添加同步服务", u.syncBusy, func() { u.editSyncTarget(cloudbackup.Target{}) })
-	cloud := v.box("", false, 10, false, v.backupCard(rows...), v.backupCard(controls...))
+	cloud := v.box("", false, 10, false, v.backupCard(rows...), v.backupCard(row, sync))
 	cloud.pointer.FillWidth()
 	v.backupSection("云备份", cloud, add)
 

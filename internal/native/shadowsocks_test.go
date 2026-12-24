@@ -157,7 +157,7 @@ func TestNativeWindowShadowTLS(t *testing.T) {
 	}
 	u.editNode(profile.Node{Type: "shadowtls"})
 	pump()
-	if v.inputs["server"].placeholder != "域名或IP" || v.inputs["opt.tls"] != nil || u.field("opt.version").Text() != "1" || u.field("opt.skip-cert-verify").Text() != "false" || u.field("opt.client-fingerprint").Text() != "none" || len(v.inputs["opt.client-fingerprint"].options) != 12 {
+	if v.inputs["server"].placeholder != "域名或IP" || v.inputs["opt.tls"] != nil || u.field("opt.version").Text() != "1" || u.field("opt.skip-cert-verify").Text() != "false" || u.field("opt.client-fingerprint").Text() != "none" || len(v.inputs["opt.client-fingerprint"].options) != len(profile.TLSFingerprints) {
 		t.Fatal("ShadowTLS form defaults")
 	}
 	v.inputs["server"].edit("example.com")

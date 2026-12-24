@@ -20,17 +20,18 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"os"
 	"strings"
 	"sync"
 	"time"
 	"unsafe"
 
 	json "github.com/goccy/go-json"
-	"github.com/zatxm/proxysail-core/v26/native"
 	"github.com/zatxm/proxysail-app/internal/corebackend"
 	"github.com/zatxm/proxysail-app/internal/coreipc"
 	"github.com/zatxm/proxysail-app/internal/mobilevpn"
 	"github.com/zatxm/proxysail-app/internal/traffic"
+	"github.com/zatxm/proxysail-core/v26/native"
 )
 
 // The core expects an address-family header on Darwin's utun device.
@@ -120,6 +121,21 @@ func ProxySailTunnelStart(id C.int64_t, data unsafe.Pointer, size C.int) {
 		defer t.device.Close()
 		defer tunnels.Delete(t.id)
 		defer cancel()
+		dir, err := os.MkdirTemp("", "proxysail-rules-")
+		if err != nil {
+			started(id, err)
+			return
+		}
+		defer os.RemoveAll(dir)
+		cache, err := os.UserCacheDir()
+		if err != nil {
+			cache = os.TempDir()
+		}
+		req.Config, err = mobilevpn.TunnelConfig(req.Config, dir, cache)
+		if err != nil {
+			started(id, err)
+			return
+		}
 		startup, finish := context.WithTimeout(ctx, 20*time.Second)
 		session, err := coreipc.LaunchEmbedded(startup, req, t.record, func(lifetime context.Context, in io.Reader, out io.Writer) error {
 			return corebackend.RunAttached(lifetime, in, out, func(context.Context) (corebackend.Tunnel, error) {

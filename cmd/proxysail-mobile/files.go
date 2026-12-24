@@ -6,14 +6,38 @@ package main
 #include <stdlib.h>
 int lbPickFile(void);
 int lbSaveFile(const char *path);
+char *lbSecret(const char *ref, const char *value);
 */
 import "C"
 
 import (
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"sync"
 	"unsafe"
 )
+
+// Only ASCII crosses JNI. A nil value reads, an empty value deletes.
+func mobileSecret(ref string, value *string) (string, error) {
+	if _, err := hex.DecodeString(ref); err != nil || len(ref) != 32 {
+		return "", errors.New("无效的凭据引用")
+	}
+	key := C.CString(ref)
+	defer C.free(unsafe.Pointer(key))
+	var data *C.char
+	if value != nil {
+		data = C.CString(base64.StdEncoding.EncodeToString([]byte(*value)))
+		defer C.free(unsafe.Pointer(data))
+	}
+	result := C.lbSecret(key, data)
+	if result == nil {
+		return "", errors.New("无法访问系统安全存储")
+	}
+	defer C.free(unsafe.Pointer(result))
+	raw, err := base64.StdEncoding.DecodeString(C.GoString(result))
+	return string(raw), err
+}
 
 var fileDialog struct {
 	sync.Mutex

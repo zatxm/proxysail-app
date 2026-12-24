@@ -3,7 +3,6 @@ package native
 import (
 	"context"
 	"fmt"
-	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -334,6 +333,9 @@ func (v *nativeView) settingsPage() {
 	dnsRow := v.settingsRow("DNS设置", "", false, u.openDNS)
 	dnsRow.setClasses(dnsRow.classes + " settings-align")
 	proxyRow := v.boundSetting("代理", func() string {
+		if v.mobile && !u.state.Config.Settings.Proxy.MobileListener {
+			return ""
+		}
 		return fmt.Sprintf("%s:%d", u.state.Config.Settings.Proxy.ListenHost(), u.state.Config.Settings.Port)
 	}, false, u.openProxy)
 	proxyRow.setClasses(proxyRow.classes + " settings-align")
@@ -343,16 +345,7 @@ func (v *nativeView) settingsPage() {
 	udpRow.setClasses(udpRow.classes + " settings-align")
 	routingRow := v.settingsRow("路由规则", "", false, func() { u.openPage("config") })
 	routingRow.setClasses(routingRow.classes + " settings-align")
-	switch {
-	case v.mobile && runtime.GOOS == "ios":
-		v.group("连接", tcpRow)
-	case v.mobile:
-		upstream := v.settingsRow("前置代理", "", false, u.openProxy)
-		upstream.setClasses(upstream.classes + " settings-align")
-		v.group("连接", upstream, tcpRow, udpRow, routingRow, dnsRow)
-	default:
-		v.group("连接", proxyRow, tcpRow, udpRow, routingRow, dnsRow)
-	}
+	v.group("连接", proxyRow, tcpRow, udpRow, routingRow, dnsRow)
 }
 func (u *UI) testVisibleNodes() {
 	nodes := filterNodes(u.state.Config.Nodes, u.field("search").Text())

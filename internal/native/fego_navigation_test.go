@@ -254,3 +254,28 @@ func TestNodeEditorSavesFlagWhenAddressChanges(t *testing.T) {
 		t.Fatalf("unmapped address retained the old flag: %v (%s)", err, u.err)
 	}
 }
+
+func TestNavigationFillsCorners(t *testing.T) {
+	for _, mobile := range []bool{false, true} {
+		u := testUI(t)
+		v := &nativeView{ui: u, widgets: map[int]*widget{}, nav: map[string]*widget{}, mobile: mobile, compact: mobile}
+		u.view = v
+		v.buildRoot()
+		defer v.dispose()
+		for _, theme := range []string{"apricot", "dark"} {
+			u.state.Config.Settings.Appearance = theme
+			v.applyTheme()
+			v.render()
+			v.tester.Step()
+			r := v.nav["home"].parent.pointer.Bounds()
+			img := v.tester.Snapshot()
+			for _, x := range []int{int(r.X), int(r.X+r.W) - 1} {
+				for _, y := range []int{int(r.Y), int(r.Y+r.H) - 1} {
+					if got, want := img.RGBAAt(x, y), proxysailTheme(theme).Sidebar; got != want {
+						t.Errorf("mobile=%t %s navigation corner (%d,%d) got %v want %v", mobile, theme, x, y, got, want)
+					}
+				}
+			}
+		}
+	}
+}

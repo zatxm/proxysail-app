@@ -241,3 +241,61 @@ func TestSyncServiceFormMatchesProviderLayout(t *testing.T) {
 		t.Fatal("stopping sync should retain the saved service")
 	}
 }
+
+func TestMobileSettingsParity(t *testing.T) {
+	keyring.MockInit()
+	u := testUI(t)
+	u.navigate("settings")
+	u.openBackups()
+	v, err := newView(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.dispose()
+	v.mobile, v.compact = true, true
+	v.render()
+	u.editSyncTarget(cloudbackup.Target{})
+	v.flush()
+	v.tester.Step()
+	input := func(key string) *widget {
+		t.Helper()
+		w := v.inputs[key]
+		if w == nil {
+			t.Fatalf("missing mobile field %q", key)
+		}
+		return w
+	}
+	kind := input("sync.kind")
+	for _, k := range cloudbackup.Kinds {
+		kind.edit(k)
+		input("sync.proxy")
+		input("sync.password")
+		if k == "GitHub Gist" {
+			input("sync.secret")
+			if v.inputs["sync.cli"] != nil {
+				t.Fatal("mobile sync should not require the desktop CLI")
+			}
+		}
+		if k == "SFTP" || k == "SSH" {
+			input("sync.auth").edit("key")
+			input("sync.keyFile")
+		}
+	}
+	u.closePopup()
+	u.editNode(profile.Node{Type: "subscribe"})
+	v.render()
+	input("subProxy")
+	u.importNodes()
+	u.field("nodeImportMethod").SetText("subscription")
+	v.render()
+	input("nodeImportProxy")
+	n, err := profile.ParseURI("trojan://fixture@proxy.example:443?fp=HelloQQ_11_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.editNode(n)
+	v.render()
+	if input("opt.client-fingerprint").value != "HelloQQ_11_1" {
+		t.Fatal("mobile editor changed the imported client fingerprint")
+	}
+}

@@ -2,7 +2,6 @@ package native
 
 import (
 	"fmt"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -458,9 +457,6 @@ func (v *nativeView) refresh() {
 }
 func (v *nativeView) routingModes() []option {
 	if v.mobile {
-		if runtime.GOOS == "ios" {
-			return modes[1:2]
-		}
 		return modes[:2]
 	}
 	return modes
@@ -946,9 +942,7 @@ func (v *nativeView) editor() *widget {
 func (v *nativeView) subscriptionFields(box *widget) {
 	u := v.ui
 	v.pack(box, v.field("subURL", "URL *", "https://…", false))
-	if !v.mobile {
-		v.pack(box, v.formSwitch("subProxy", "通过当前代理下载订阅"))
-	}
+	v.pack(box, v.formSwitch("subProxy", "通过当前代理下载订阅"))
 	for _, spec := range []struct{ id, title string }{{"subUDP", "UDP 转发"}, {"subInsecure", "允许不安全"}, {"subFastOpen", "TCP 快速打开"}} {
 		control := v.switchInput(spec.id, spec.title)
 		control.setTooltip("关闭时沿用各节点设置，开启时为此订阅的所有节点启用该选项。")

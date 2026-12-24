@@ -196,6 +196,17 @@ func TestSFTPPrivateKey(t *testing.T) {
 	if err := p.Probe(t.Context(), phrase); err != nil {
 		t.Fatal("private key sign-in failed", err)
 	}
+	raw, err := ReadSSHKeyFile(p.KeyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.KeyFile = DeviceSSHKey
+	if _, err := syncSSHAuth(p, phrase); err == nil {
+		t.Fatal("missing device key was accepted")
+	}
+	if err := p.Probe(t.Context(), string(raw)+"\x00"+phrase); err != nil {
+		t.Fatal("device key sign-in failed", err)
+	}
 }
 
 func ftpSyncFixture(t *testing.T, root string) Target {

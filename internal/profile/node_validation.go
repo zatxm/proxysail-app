@@ -11,13 +11,6 @@ import (
 	"strings"
 )
 
-func validLegacyFingerprint(s string) bool {
-	switch strings.ToLower(s) {
-	case "", "hellochrome_auto", "hellochrome_155", "hellofirefox_auto", "hellofirefox_148", "hellosafari_auto", "hellosafari_26_3", "helloios_auto", "chrome", "firefox", "safari", "ios", "edge", "random", "randomized", "chrome_psk", "chrome_pq":
-		return true
-	}
-	return false
-}
 func validateNodeOptions(n Node) error {
 	if method := n.TextOption("transport-method"); method != "" {
 		if _, err := http.NewRequest(method, "http://localhost/", nil); err != nil {

@@ -31,6 +31,15 @@ func updatePackage(version, system, architecture, format string) string {
 		return ""
 	}
 	switch system {
+	case "ios":
+		if architecture == "arm64" {
+			return "ProxySail-" + version + "-iOS.ipa"
+		}
+	case "android":
+		if architecture == "amd64" {
+			architecture = "x86_64"
+		}
+		return "ProxySail-" + version + "-Android-" + architecture + ".apk"
 	case "windows":
 		if format == "portable" {
 			return "ProxySail-" + version + "-windows-" + architecture + "-portable.zip"
@@ -98,6 +107,26 @@ func updateFormat(executable string) string {
 	return ""
 }
 
+func (a *App) DownloadAppUpdate(ctx context.Context, release AppRelease, directory string, progress func(int)) (string, error) {
+	exe, _ := os.Executable()
+	version := strings.TrimPrefix(release.Tag, "v")
+	asset := release.Asset
+	name := updatePackage(version, runtime.GOOS, runtime.GOARCH, updateFormat(exe))
+	digest, digestErr := hex.DecodeString(asset.SHA256)
+	if !appReleaseTag.MatchString(release.Tag) || name == "" || asset.Name != name ||
+		asset.URL != releaseRoot+"/download/"+release.Tag+"/"+name ||
+		digestErr != nil || len(digest) != sha256.Size || asset.Size < 1 || asset.Size > maxUpdateSize {
+		return "", errors.New("适用于此设备的安装包暂不可下载，请稍后重试。")
+	}
+	client, closeClient, err := a.appUpdateClient()
+	if err != nil {
+		return "", err
+	}
+	defer closeClient()
+	path := filepath.Join(directory, name)
+	return path, downloadAppUpdate(ctx, client, asset, path, progress)
+}
+
 // InstallAppUpdate verifies the package before installation. An installation error
 // returns the directory containing the verified package for manual recovery.
 func (a *App) InstallAppUpdate(ctx context.Context, release AppRelease, progress func(int)) (handedOff bool, failedDirectory string, err error) {
@@ -106,19 +135,6 @@ func (a *App) InstallAppUpdate(ctx context.Context, release AppRelease, progress
 		return false, "", err
 	}
 	version := strings.TrimPrefix(release.Tag, "v")
-	asset := release.Asset
-	name := updatePackage(version, runtime.GOOS, runtime.GOARCH, updateFormat(exe))
-	digest, digestErr := hex.DecodeString(asset.SHA256)
-	if !appReleaseTag.MatchString(release.Tag) || name == "" || asset.Name != name ||
-		asset.URL != releaseRoot+"/download/"+release.Tag+"/"+name ||
-		digestErr != nil || len(digest) != sha256.Size || asset.Size < 1 || asset.Size > maxUpdateSize {
-		return false, "", errors.New("适用于此设备的安装包暂不可下载，请稍后重试。")
-	}
-	client, closeClient, err := a.appUpdateClient()
-	if err != nil {
-		return false, "", err
-	}
-	defer closeClient()
 	directory, err := os.MkdirTemp("", "proxysail-update-*")
 	if err != nil {
 		return false, "", err
@@ -128,8 +144,8 @@ func (a *App) InstallAppUpdate(ctx context.Context, release AppRelease, progress
 			_ = os.RemoveAll(directory)
 		}
 	}()
-	path := filepath.Join(directory, name)
-	if err = downloadAppUpdate(ctx, client, asset, path, progress); err != nil {
+	path, err := a.DownloadAppUpdate(ctx, release, directory, progress)
+	if err != nil {
 		return false, "", err
 	}
 	if err = ctx.Err(); err != nil {

@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -145,10 +144,7 @@ func (a *App) normalizeMobileSettings(settings *profile.Settings) {
 		return
 	}
 	settings.SystemProxy = false
-	if runtime.GOOS == "ios" {
-		settings.Mode = "global"
-		settings.Proxy.Upstream.Enabled = false
-	} else if settings.Mode == "tun" {
+	if settings.Mode == "tun" {
 		settings.Mode = "global"
 	} else if settings.Mode == "direct" {
 		settings.Mode = "rule"

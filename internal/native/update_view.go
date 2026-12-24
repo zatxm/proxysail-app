@@ -37,17 +37,13 @@ func (v *nativeView) appUpdateSection() {
 	autoInfo := v.box("", false, 4, true, v.label("自动更新", ""), hint)
 	autoRow := v.box("", true, 12, false, v.backupIcon("refresh"), autoInfo, auto)
 	autoRow.pointer.Padding(8, 18).MinHeight(52).FillWidth()
-	rows := []*widget{autoRow}
-	if !v.mobile {
-		proxy := v.settingToggle("代理", func() bool { return u.state.Config.Settings.UpdateViaProxy }, func(on bool) {
-			u.changeSettings(func(s *profile.Settings) { s.UpdateViaProxy = on })
-		})
-		label := v.label("代理", "")
-		label.setExpand(true)
-		proxyRow := v.box("", true, 12, false, v.backupIcon("port"), label, proxy)
-		proxyRow.pointer.Padding(8, 18).MinHeight(52).FillWidth()
-		rows = append(rows, proxyRow)
-	}
+	proxy := v.settingToggle("代理", func() bool { return u.state.Config.Settings.UpdateViaProxy }, func(on bool) {
+		u.changeSettings(func(s *profile.Settings) { s.UpdateViaProxy = on })
+	})
+	label := v.label("代理", "")
+	label.setExpand(true)
+	proxyRow := v.box("", true, 12, false, v.backupIcon("port"), label, proxy)
+	proxyRow.pointer.Padding(8, 18).MinHeight(52).FillWidth()
 
 	check := v.backupIconButton("refresh", "检查更新", false, func() { u.checkAppUpdate(false) })
 	v.updateCheck = check
@@ -82,8 +78,7 @@ func (v *nativeView) appUpdateSection() {
 	versionInfo := v.box("", false, 4, true, current, version, feedback)
 	versionRow := v.box("", true, 10, false, v.backupIcon("info"), versionInfo, check, restart)
 	versionRow.pointer.Padding(12, 18).FillWidth()
-	rows = append(rows, versionRow)
-	v.backupSection("应用更新", v.backupCard(rows...))
+	v.backupSection("应用更新", v.backupCard(autoRow, proxyRow, versionRow))
 }
 
 func (v *nativeView) showUpdateDialog(p *popup) {
@@ -104,21 +99,30 @@ func (v *nativeView) showUpdateDialog(p *popup) {
 		version := v.dataLabel(appmeta.Version+" → "+strings.TrimPrefix(p.release.Tag, "v"), "")
 		version.pointer.Bold()
 		body = v.box("", false, 10, false, version)
+		unavailable := v.mobile && p.release.Asset.Name == ""
+		action := "更新"
 		if u.canInstallAppRelease(p.release) {
 			help := v.box("", false, 4, false,
 				message("确认后将自动下载并安装。系统可能要求授权。"),
 				message("更新会断开当前连接，安装成功后自动重启。"))
 			help.pointer.FillWidth()
 			v.pack(body, help)
+		} else if unavailable {
+			v.pack(body, message("适用于此设备的安装包暂不可下载，请稍后重试。"))
+			action = "查看版本说明"
+		} else if v.mobile && strings.HasSuffix(p.release.Asset.Name, ".ipa") {
+			v.pack(body, message("确认后下载并校验已签名的IPA。请按原安装方式完成更新。"))
+		} else if v.mobile {
+			v.pack(body, message("确认后下载并校验安装包。保存后请打开安装包完成更新。"))
 		}
-		if p.release.Page != "" {
+		if p.release.Page != "" && !unavailable {
 			buttons = append(buttons, v.backupIconButton("file-link", "查看版本说明", false, func() {
 				u.openExternal(p.release.Page)
 			}))
 		}
 		buttons = append(buttons,
 			v.button("稍后", "backup-dialog-action no-icon", false, false, u.closePopup),
-			v.button("更新", "backup-dialog-action primary no-icon", false, false, func() {
+			v.button(action, "backup-dialog-action primary no-icon", false, false, func() {
 				u.installAppRelease(p.release)
 			}))
 	default:

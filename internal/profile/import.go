@@ -1,6 +1,7 @@
 package profile
 
 import (
+	"cmp"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -428,7 +429,8 @@ func parseVMess(raw string) (Node, error) {
 	if n.Name == "" {
 		n.Name = n.Server
 	}
-	for key, dest := range map[string]string{"id": "uuid", "aid": "alterId", "scy": "cipher", "net": "network", "host": "transport-host", "path": "transport-path", "sni": "sni", "fp": "client-fingerprint", "alpn": "alpn"} {
+	put(&n, "client-fingerprint", cmp.Or(get("fp"), get("client-fingerprint"), get("clientFingerprint"), get("client_fingerprint"), get("fingerprint")))
+	for key, dest := range map[string]string{"id": "uuid", "aid": "alterId", "scy": "cipher", "net": "network", "host": "transport-host", "path": "transport-path", "sni": "sni", "alpn": "alpn"} {
 		if value := get(key); value != "" {
 			n.SetOption(dest, value)
 		}

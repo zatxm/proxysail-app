@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -40,7 +41,7 @@ func number(key, title, def string) Field {
 	return Field{Key: key, Title: title, Kind: "number", Default: def}
 }
 
-var tlsFields = []Field{f("sni", "TLS 服务器名称 SNI", false), choose("skip-cert-verify", "跳过证书验证", "false", "false", "true"), f("alpn", "ALPN（逗号分隔）", false), choose("client-fingerprint", "TLS 指纹", "", "", "chrome", "firefox", "safari", "ios", "edge", "random", "Chrome150")}
+var tlsFields = []Field{f("sni", "TLS 服务器名称 SNI", false), choose("skip-cert-verify", "跳过证书验证", "false", "false", "true"), f("alpn", "ALPN（逗号分隔）", false), choose("client-fingerprint", "TLS 指纹", "Default", TLSFingerprints...)}
 var transportFields = []Field{choose("network", "传输方式", "tcp", "tcp", "ws", "grpc", "h2", "http", "httpupgrade", "xhttp"), f("transport-host", "传输 Host", false), f("transport-path", "传输路径", false), f("service-name", "gRPC 服务名", false)}
 
 func combine(groups ...[]Field) []Field {
@@ -267,12 +268,9 @@ func (n Node) validateProtocol() error {
 			}
 		}
 		if field.Kind == "choice" {
-			valid := false
-			for _, x := range field.Choices {
-				valid = valid || x == value || field.Key == "client-fingerprint" && strings.EqualFold(x, value)
-			}
-			if field.Key == "client-fingerprint" && validLegacyFingerprint(value) {
-				valid = true
+			valid := slices.Contains(field.Choices, value)
+			if field.Key == "client-fingerprint" {
+				_, valid = CoreFingerprint(value)
 			}
 			if field.Key == "flow" && value == "" {
 				valid = true

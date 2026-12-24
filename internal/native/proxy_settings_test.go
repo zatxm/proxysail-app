@@ -201,3 +201,44 @@ func TestNativeWindowProxySettings(t *testing.T) {
 		t.Fatal("language update lost draft")
 	}
 }
+
+func TestMobileListenerRequiresExplicitSharing(t *testing.T) {
+	u := testUI(t)
+	u.state.Config.Settings.Proxy.AllowLAN = true // Imported from a desktop backup.
+	v, err := newView(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.dispose()
+	v.mobile, v.compact = true, true
+	u.navigate("settings")
+	u.openProxy()
+	v.render()
+	u.editProxy("sharing")
+	if u.field("proxy.lan").Text() != "false" {
+		t.Fatal("inactive LAN sharing inherited from desktop")
+	}
+	for _, step := range []struct {
+		section, key string
+		listen, lan  bool
+	}{
+		{"port", "listen", true, false},
+		{"sharing", "lan", true, true},
+		{"port", "listen", false, false},
+	} {
+		u.editProxy(step.section)
+		v.flush()
+		toggle := v.inputs["proxy."+step.key]
+		if toggle == nil {
+			t.Fatal("missing mobile switch", step.key)
+		}
+		toggle.click()
+		u.saveProxySection(step.section)
+		waitJob(t, u)
+		v.flush()
+		p := u.backend.GetState().Config.Settings.Proxy
+		if p.MobileListener != step.listen || p.AllowLAN != step.lan {
+			t.Fatalf("after %s: listener=%t sharing=%t error=%s", step.key, p.MobileListener, p.AllowLAN, u.err)
+		}
+	}
+}

@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 
 	"github.com/zatxm/proxysail-app/internal/appmeta"
+	"github.com/zatxm/proxysail-app/internal/cloudbackup"
 	"github.com/zatxm/proxysail-app/internal/corebackend"
 	"github.com/zatxm/proxysail-app/internal/coreipc"
 	"github.com/zatxm/proxysail-app/internal/desktop"
@@ -95,6 +96,7 @@ func backend() (*desktop.App, *zap.Logger) {
 	logger, logs, closeLogs := desktop.NewLogger(dir)
 	coreipc.SetEmbeddedBackend(localBackend)
 	native.SetMobileHandlers(openExternal, mobileFile)
+	cloudbackup.SetMobileHandlers(mobileSecret, openExternal)
 	native.SetMobileBackground(backgroundHandler)
 	app, err := desktop.New(dir, "", logger, logs)
 	if err != nil {

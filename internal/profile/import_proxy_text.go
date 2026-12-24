@@ -279,13 +279,20 @@ func parseProxyTextNode(line string) (Node, error) {
 		{"disable-session-reuse", "disable_session_reuse", "disablesessionreuse"},
 		{"transport", "network"}, {"flow", "vless-flow"}, {"protocol", "ssr-protocol"},
 		{"protocol-param", "ssr-protocol-param"}, {"public-key", "reality-base64-pubkey"},
-		{"short-id", "reality-hex-shortid"}, {"packet-encoding", "packet_encoding"}, {"client-fingerprint", "fingerprint", "fp"},
+		{"short-id", "reality-hex-shortid"}, {"packet-encoding", "packet_encoding"},
+		{"client-fingerprint", "client_fingerprint", "clientfingerprint", "fingerprint", "fp"},
 	} {
 		for _, k := range keys[1:] {
 			if options[keys[0]] == "" {
 				options[keys[0]] = options[k]
 			}
 			delete(options, k)
+		}
+	}
+	// A named TLS profile can be local to the source app.
+	if name := options["tls-profile"]; name != "" && options["client-fingerprint"] == "" {
+		if _, ok := CoreFingerprint(name); ok {
+			options["client-fingerprint"] = name
 		}
 	}
 	copyOptions := map[string]string{
@@ -362,9 +369,6 @@ func parseProxyTextNode(line string) (Node, error) {
 			raw = raw[1+length:]
 		}
 		n.SetOption("alpn", names)
-	}
-	if name := options["tls-profile"]; name == "chrome" || name == "safari" || name == "firefox" {
-		n.SetOption("client-fingerprint", name)
 	}
 	// Loon's unversioned true uses the original packet format.
 	uot := make(map[string]any)

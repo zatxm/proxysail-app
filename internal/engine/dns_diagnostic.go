@@ -23,7 +23,7 @@ var ErrNoDNSCore = errors.New("未找到DNS内核")
 // Uses native DNS transports and the active proxy bridge, without changing the running configuration.
 func (e *Engine) DNSDiagnostics(ctx context.Context, c profile.Config) (string, error) {
 	e.mu.Lock()
-	connected := e.runtime != nil
+	connected, mobile := e.runtime != nil, e.mobile != nil
 	path, dir := e.path, e.dir
 	ports := append([]int(nil), e.dnsPorts...)
 	servers := e.dnsServers
@@ -33,10 +33,11 @@ func (e *Engine) DNSDiagnostics(ctx context.Context, c profile.Config) (string, 
 		c.Settings.Language = language
 	}
 	e.mu.Unlock()
-	if path == "" {
+	if path == "" && !mobile {
 		return "", ErrNoDNSCore
 	}
-	s := profile.EffectiveDNS(c, c.Settings.Mode == "tun")
+	tunnel := mobile || c.Settings.Mode == "tun"
+	s := profile.EffectiveDNS(c, tunnel)
 	var lines []string
 	if connected {
 		lines = append(lines, "检测当前连接配置；未保存的页面设置不参与检测。")
@@ -123,45 +124,45 @@ func (e *Engine) DNSDiagnostics(ctx context.Context, c profile.Config) (string, 
 		}
 	}
 	lines = append(lines, "\nTUN的DNS劫持与FakeIP")
-	if !connected || c.Settings.Mode != "tun" {
+	if !connected || !tunnel {
 		lines = append(lines, "未检测：TUN未开启")
 	} else {
-		binary, cleanup, probeErr := prepareDNSProbe(path, dir)
-		if probeErr != nil {
+		var probes []dnscheck.Probe
+		if mobile {
+			probes = dnscheck.TUN(ctx)
+		} else if binary, cleanup, probeErr := prepareDNSProbe(path, dir); probeErr != nil {
 			lines = append(lines, "未检测：缺少检测组件")
 		} else {
 			defer cleanup()
-			cmd := childproc.CommandContext(ctx, binary, "--dns-probe")
-			raw, err := cmd.Output()
-			var probes []dnscheck.Probe
+			raw, err := childproc.CommandContext(ctx, binary, "--dns-probe").Output()
 			if err != nil || json.Unmarshal(raw, &probes) != nil || len(probes) != 4 {
 				lines = append(lines, "检测失败：无法运行独立网络探针")
+				probes = nil
+			}
+		}
+		for i, p := range probes {
+			if i < 2 {
+				result := "未确认劫持"
+				if dnscheck.InRange(p, "192.0.2.53/32") {
+					result = "已确认劫持（本地标记响应）"
+				}
+				lines = append(lines, strings.ToUpper(p.Network)+"/53："+result)
 			} else {
-				for i, p := range probes {
-					if i < 2 {
-						result := "未确认劫持"
-						if dnscheck.InRange(p, "192.0.2.53/32") {
-							result = "已确认劫持（本地标记响应）"
-						}
-						lines = append(lines, strings.ToUpper(p.Network)+"/53："+result)
-					} else {
-						prefix := s.FakeIPv4
-						if i == 3 {
-							prefix = s.FakeIPv6
-						}
-						result := "未启用"
-						if s.FakeIP {
-							result = "返回值未落入配置范围"
-							if dnscheck.InRange(p, prefix) {
-								result = "范围验证通过"
-							}
-							if p.Error != "" {
-								result = "查询失败：" + p.Error
-							}
-						}
-						lines = append(lines, "FakeIP "+p.Type+"："+result)
+				prefix := s.FakeIPv4
+				if i == 3 {
+					prefix = s.FakeIPv6
+				}
+				result := "未启用"
+				if s.FakeIP {
+					result = "返回值未落入配置范围"
+					if dnscheck.InRange(p, prefix) {
+						result = "范围验证通过"
+					}
+					if p.Error != "" {
+						result = "查询失败：" + p.Error
 					}
 				}
+				lines = append(lines, "FakeIP "+p.Type+"："+result)
 			}
 		}
 	}

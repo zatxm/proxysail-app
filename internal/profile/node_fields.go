@@ -6,7 +6,6 @@ import (
 )
 
 // Form fields use the same keys as stored nodes and connection adapters.
-var TLSFingerprints = []string{"Default", "none", "Random", "Safari", "Safari15_3", "Safari15_5", "Safari16_0", "Safari26_3", "ios", "Chrome", "Chrome100", "Chrome110", "Chrome120", "Chrome140", "Chrome150", "Chrome155", "Firefox", "Firefox109", "Firefox117", "Firefox120", "Firefox148"}
 var TransportHeaders = []string{"none", "srtp", "utp", "wechat-video", "dtls", "wireguard", "dns"}
 
 func DetailedProtocol(kind string) bool {

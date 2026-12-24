@@ -199,7 +199,7 @@ func normalizeClashOptions(m map[string]any, kind string) error {
 	}
 	alias("tfo", "tcp-fast-open", "tcp_fast_open", "fast-open")
 	alias("skip-cert-verify", "skip_cert_verify", "allow-insecure", "allowInsecure")
-	alias("client-fingerprint", "client_fingerprint", "clientFingerprint")
+	alias("client-fingerprint", "client_fingerprint", "clientFingerprint", "fp")
 	alias("packet-encoding", "packet_encoding", "packetEncoding")
 	alias("congestion-controller", "congestion-control", "congestion_control")
 	alias("udp-relay-mode", "udp_relay_mode")

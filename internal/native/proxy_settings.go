@@ -14,10 +14,13 @@ func (u *UI) openProxy() { u.openDetail("proxy-settings") }
 func (u *UI) editProxy(section string) {
 	s := u.state.Config.Settings
 	p := s.Proxy
+	if u.view != nil && u.view.mobile && !p.MobileListener {
+		p.AllowLAN = false
+	}
 	for key, value := range map[string]string{"port": strconv.Itoa(s.Port), "username": p.Username, "password": p.Password, "upstreamURL": upstreamProxyURL(p.Upstream)} {
 		u.field("proxy." + key).SetText(value)
 	}
-	for key, value := range map[string]bool{"lan": p.AllowLAN, "auth": p.Authentication, "upstream": p.Upstream.Enabled} {
+	for key, value := range map[string]bool{"listen": p.MobileListener, "lan": p.AllowLAN, "auth": p.Authentication, "upstream": p.Upstream.Enabled} {
 		u.field("proxy." + key).SetText(strconv.FormatBool(value))
 	}
 	u.popup = &popup{kind: "proxy-" + section, title: map[string]string{"port": "本地监听", "sharing": "网络共享", "upstream": "前置代理"}[section]}
@@ -30,9 +33,19 @@ func (u *UI) saveProxySection(section string) {
 	s := u.state.Config.Settings
 	if section == "port" {
 		s.Port = number("port")
+		if u.view != nil && u.view.mobile {
+			listen := text("listen") == "true"
+			if !listen || !s.Proxy.MobileListener {
+				s.Proxy.AllowLAN = false
+			}
+			s.Proxy.MobileListener = listen
+		}
 	}
 	if section == "sharing" {
 		s.Proxy.AllowLAN = text("lan") == "true"
+		if u.view != nil && u.view.mobile && s.Proxy.AllowLAN {
+			s.Proxy.MobileListener = true
+		}
 		s.Proxy.Authentication = s.Proxy.AllowLAN && text("auth") == "true"
 		s.Proxy.Username = strings.TrimSpace(text("username"))
 		s.Proxy.Password = text("password")
@@ -114,13 +127,17 @@ func parseUpstreamProxyURL(text string) (profile.UpstreamProxy, error) {
 func (v *nativeView) proxyPage() {
 	u := v.ui
 	s := func() profile.Settings { return u.state.Config.Settings }
-	if !v.mobile {
-		v.settingsSummary("layers", "本地监听", func() { u.editProxy("port") }, v.settingValue("端口", func() string { return strconv.Itoa(s().Port) }), v.label("HTTP与SOCKS5共用此端口。", "help wrap"))
-		auth := v.settingValue("访问认证", func() string { return v.translate(onOff(s().Proxy.Authentication)) })
-		auth.update = func() { auth.setVisible(s().Proxy.AllowLAN) }
-		credentials := func() bool { return s().Proxy.AllowLAN && s().Proxy.Authentication }
-		v.settingsSummary("network-sharing", "网络共享", func() { u.editProxy("sharing") }, v.settingValue("允许局域网设备连接", func() string { return v.translate(onOff(s().Proxy.AllowLAN)) }), auth, v.copySetting("用户", func() string { return s().Proxy.Username }, credentials), v.copySetting("密码", func() string { return s().Proxy.Password }, credentials))
-	}
+	v.settingsSummary("layers", "本地监听", func() { u.editProxy("port") }, v.settingValue("端口", func() string {
+		if v.mobile && !s().Proxy.MobileListener {
+			return v.translate("关闭")
+		}
+		return strconv.Itoa(s().Port)
+	}), v.label("HTTP与SOCKS5共用此端口。", "help wrap"))
+	sharing := func() bool { return s().Proxy.AllowLAN && (!v.mobile || s().Proxy.MobileListener) }
+	auth := v.settingValue("访问认证", func() string { return v.translate(onOff(s().Proxy.Authentication)) })
+	auth.update = func() { auth.setVisible(sharing()) }
+	credentials := func() bool { return sharing() && s().Proxy.Authentication }
+	v.settingsSummary("network-sharing", "网络共享", func() { u.editProxy("sharing") }, v.settingValue("允许局域网设备连接", func() string { return v.translate(onOff(sharing())) }), auth, v.copySetting("用户", func() string { return s().Proxy.Username }, credentials), v.copySetting("密码", func() string { return s().Proxy.Password }, credentials))
 	enabled := func() bool { return s().Proxy.Upstream.Enabled }
 	v.settingsSummary("route", "前置代理", func() { u.editProxy("upstream") },
 		v.settingValue("启用前置代理", func() string { return v.translate(onOff(enabled())) }),
@@ -152,7 +169,11 @@ func (v *nativeView) proxyFields(box *widget, section string) {
 	}
 	switch section {
 	case "port":
-		v.pack(box, field("port", "端口", "1024–65535"), v.label("HTTP与SOCKS5共用此端口。", "help wrap"))
+		port := field("port", "端口", "1024–65535")
+		if v.mobile {
+			v.pack(box, switchRow("本地监听", "listen", port))
+		}
+		v.pack(box, port, v.label("HTTP与SOCKS5共用此端口。", "help wrap"))
 	case "sharing":
 		hint := v.label("仅本机可连接", "help wrap")
 		hint.update = func() {

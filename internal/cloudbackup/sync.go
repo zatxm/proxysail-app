@@ -75,15 +75,37 @@ func (p *Target) Prepare() error {
 	return p.validate()
 }
 
-func StoreSecret(ref, value string) error { return keyring.Set(credentialsService, ref, value) }
+// Mobile has no desktop keyring. Register the platform store before starting sync.
+func SetMobileHandlers(store func(ref string, value *string) (string, error), open func(string) error) {
+	mobileSecret, openAuthorization = store, open
+}
+
+var mobileSecret func(ref string, value *string) (string, error)
+
+func StoreSecret(ref, value string) error {
+	if mobileSecret != nil {
+		_, err := mobileSecret(ref, &value)
+		return err
+	}
+	return keyring.Set(credentialsService, ref, value)
+}
 func ReadSecret(ref string) (string, error) {
 	if ref == "" {
 		return "", nil
 	}
+	if mobileSecret != nil {
+		return mobileSecret(ref, nil)
+	}
 	return keyring.Get(credentialsService, ref)
 }
 func RemoveSecret(ref string) {
-	if ref != "" {
+	if ref == "" {
+		return
+	}
+	if mobileSecret != nil {
+		empty := ""
+		_, _ = mobileSecret(ref, &empty)
+	} else {
 		_ = keyring.Delete(credentialsService, ref)
 	}
 }

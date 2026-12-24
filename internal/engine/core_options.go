@@ -291,10 +291,34 @@ func coreOptions(n profile.Node, out map[string]any) {
 		}
 
 	}
-	if n.Kind() == "shadowtls" && text("client-fingerprint") == "none" {
-		if tls, ok := out["tls"].(map[string]any); ok {
-			delete(tls, "utls")
+	if n.Kind() == "shadowtls" || n.Plugin == "shadow-tls" {
+		if n.Plugin == "shadow-tls" {
+			n = n.Clone()
+			profile.NormalizeSS(&n)
+			opts, _ := n.Option("plugin-opts").(map[string]any)
+			n = profile.Node{Type: "shadowtls", Options: opts, TCP: n.TCP}
+			version := n.EffectiveOption("version", "1")
+			options := "version=" + version
+			esc := strings.NewReplacer(`\`, `\\`, ";", `\;`)
+			for _, key := range []string{"server", "port", "password"} {
+				if s := n.TextOption(key); s != "" && (key != "password" || version != "1") {
+					options += ";" + key + "=" + esc.Replace(s)
+				}
+			}
+			out["plugin_opts"] = options
 		}
+		tls := coreTLS(n)
+		if host := n.TextOption("host"); host != "" {
+			tls["server_name"] = host
+		}
+		if cert := n.TextOption("certificate"); cert != "" {
+			if strings.Contains(cert, "-----BEGIN") {
+				tls["certificate"] = []string{cert}
+			} else {
+				tls["certificate_path"] = cert
+			}
+		}
+		out["tls"] = tls
 	}
 	transportOptions(n, out)
 }

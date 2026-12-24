@@ -95,9 +95,9 @@ func (w *widget) style() {
 	case is("stats-grid"):
 		e.AlignItems(ui.Stretch)
 	case is("sidebar"):
-		e.Width(64).Padding(20, 10).Background(t.Sidebar)
+		e.Width(64).Padding(20, 10).Background(t.Sidebar).Radius(0)
 	case is("bottom-navigation"):
-		e.Height(58).Padding(7, 12).Justify(ui.SpaceBetween).Background(t.Sidebar)
+		e.Height(58).Padding(7, 12).Justify(ui.SpaceBetween).Background(t.Sidebar).Radius(0)
 	case is("main"):
 		// Home places the list scrollbar inside the existing right margin.
 		var gutter float32

@@ -42,9 +42,7 @@ func (v *nativeView) nodeImportFields(box *widget) {
 		address := v.input("nodeImportURL", "https://…", false, false, false)
 		v.pack(box, v.formRow("订阅地址", address), v.subscriptionAgent("nodeImportUA", "nodeImportURL"),
 			v.formSwitch("nodeImportRules", "保留分流规则"))
-		if !v.mobile {
-			v.pack(box, v.formSwitch("nodeImportProxy", "通过当前代理下载订阅"))
-		}
+		v.pack(box, v.formSwitch("nodeImportProxy", "通过当前代理下载订阅"))
 	case "file":
 		if path := u.field("nodeImportPath").Text(); path != "" {
 			v.pack(box, v.dataLabel(path, "help"))
