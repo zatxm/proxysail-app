@@ -217,7 +217,8 @@ func (u *UI) changeSSChoice(key, value string) {
 	} else {
 		u.draft.SetOption(key, value)
 	}
-	if prefix, ok := strings.CutSuffix(key, "fragment-mode"); ok && value == "custom" && u.draft.TextOption(prefix+"record-fragment") != "true" {
+	if prefix, ok := strings.CutSuffix(key, "fragment-mode"); ok && value == "custom" && u.draft.Option(prefix+"fragment") == nil &&
+		u.draft.TextOption(prefix+"record-fragment") != "true" && u.draft.TextOption(prefix+"mixed-sni-case") != "true" && u.draft.TextOption(prefix+"enable-padding") != "true" {
 		u.draft.SetOption(prefix+"fragment", true)
 	}
 	if u.draft.Kind() == "snell" && key == "version" {

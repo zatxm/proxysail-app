@@ -303,6 +303,16 @@ func TestNativeWindowDetailedProtocolForms(t *testing.T) {
 				if (v.inputs["opt.record-fragment"] != nil) == u.draft.UsesQUIC() || (v.inputs["opt.fragment-opts.packets"] != nil) == u.draft.UsesQUIC() {
 					t.Fatal("wrong transport fragment options", kind)
 				}
+				if v.inputs["opt.mixed-sni-case"] == nil || v.inputs["opt.enable-padding"] == nil || v.inputs["opt.padding-size"] != nil {
+					t.Fatal("unexpected TLS controls", kind)
+				}
+				v.inputs["opt.fragment"].click()
+				pump()
+				v.inputs["opt.enable-padding"].click()
+				pump()
+				if v.inputs["opt.padding-size"] == nil || v.inputs["opt.fragment-opts.length-min"] != nil {
+					t.Fatal("padding must work independently", kind)
+				}
 			} else if v.inputs["opt.fragment-mode"] != nil {
 				t.Fatal("unsupported fragment switch", kind)
 			}

@@ -124,7 +124,7 @@ func reconcileSubscription(old, next []profile.Node, preferred map[string]bool) 
 					next[i].SetOption("fragment-mode", mode)
 					if mode == "custom" {
 						previous := old[j].Clone()
-						for _, key := range []string{"fragment", "record-fragment", "fragment-opts", "fragment-fallback-delay"} {
+						for _, key := range []string{"fragment", "record-fragment", "fragment-opts", "fragment-fallback-delay", "mixed-sni-case", "enable-padding", "padding-size"} {
 							delete(next[i].Options, key)
 							if value := previous.Option(key); value != nil {
 								next[i].SetOption(key, value)

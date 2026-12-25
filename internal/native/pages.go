@@ -345,7 +345,7 @@ func (v *nativeView) settingsPage() {
 	udpRow.setClasses(udpRow.classes + " settings-align")
 	routingRow := v.settingsRow("路由规则", "", false, func() { u.openPage("config") })
 	routingRow.setClasses(routingRow.classes + " settings-align")
-	tlsRow := v.boundSetting("TLS 设置", func() string { return v.translate(onOff(u.state.Config.Settings.TLS.Enabled)) }, false, u.editTLS)
+	tlsRow := v.boundSetting("TLS 设置", func() string { return v.translate(onOff(u.state.Config.Settings.TLS.Active())) }, false, u.editTLS)
 	tlsRow.setClasses(tlsRow.classes + " settings-align")
 	v.group("连接", proxyRow, tcpRow, udpRow, tlsRow, routingRow, dnsRow)
 }

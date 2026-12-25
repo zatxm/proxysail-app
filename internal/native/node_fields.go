@@ -17,6 +17,8 @@ func (v *nativeView) nodeRow(title string, control *widget, below ...*widget) *w
 
 func conditionalNodeField(key string) bool {
 	switch key {
+	case "enable-padding", "plugin-opts.enable-padding":
+		return true
 	case "obfs", "obfs-opts.mode", "lua-file", "plugin", "plugin-opts.Transport", "plugin-opts.mode", "network", "transport", "quic", "http2", "xdrive.service", "tls", "fragment-mode", "fragment", "plugin-opts.fragment-mode", "plugin-opts.fragment", "mutual-auth", "trojan-protocol", "private-key-enabled", "version", "http-mask", "http-mask-mode":
 		return true
 	}

@@ -39,7 +39,9 @@ Use **Latency test** to compare nodes. Choose **Auto select** from a node group�
 
 ### Protocol options
 
-Enable fragmentation in **Settings → TLS settings**. It is off by default. Enter a single value or a range for size and delay, such as `10-30` bytes and `2-8` ms. When editing a node, set **Fragmentation** to **Follow system** to use the app settings, **Custom** to set its own values, or **Off** to disable fragmentation for that node. Hysteria2 and TUIC fragment only the ClientHello. Turning off fragmentation leaves TLS encryption and certificate verification unchanged.
+In **Settings → Connect → TLS settings**, you can enable fragmentation, mixed-case SNI and padding independently. All three are off by default. When editing a node, go to **TLS settings → Fragmentation**. Choose **Follow system** to inherit the app settings, **Custom** to configure that node or **Off** to disable all three options for the node. TLS encryption and certificate verification keep their existing settings.
+
+Enter a single value or a range for fragment size and delay, such as `10-30` bytes and `2-8` ms. Mixed-case SNI changes the capitalization of the hostname sent during the handshake. With padding enabled, enter a byte count or range, or leave it blank to pick a random size from 1 to 1500 bytes per handshake. TCP uses the TLS padding extension. Hysteria2 and TUIC use a QUIC transport parameter for padding and fragment only the ClientHello. Padding changes the handshake fingerprint.
 
 - VLESS accepts encryption settings supplied by your provider. For XDRIVE, select the storage service and enter its location and credentials.
 - If your server supports stream PacketAddr, choose `stream` under **UDP encapsulation**.

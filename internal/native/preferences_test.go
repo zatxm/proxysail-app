@@ -265,9 +265,11 @@ func TestTLSFragmentSettings(t *testing.T) {
 		v.refresh()
 		v.tester.Step()
 		v.inputs["tls.enabled"].click()
+		v.inputs["tls.mixedSNI"].click()
+		v.inputs["tls.padding"].click()
 		v.refresh()
 		v.tester.Step()
-		for key, value := range map[string]string{"tls.length": "10-30", "tls.interval": "2-8", "tls.packets": "tlshello", "tls.fallback": "50ms"} {
+		for key, value := range map[string]string{"tls.length": "10-30", "tls.interval": "2-8", "tls.packets": "tlshello", "tls.fallback": "50ms", "tls.paddingSize": "20-100"} {
 			input := v.inputs[key]
 			if input == nil || input.pointer.Bounds().W == 0 {
 				t.Fatal("missing input", key, phone)
@@ -287,6 +289,9 @@ func TestTLSFragmentSettings(t *testing.T) {
 		save.click()
 		waitJob(t, u)
 		s := u.backend.GetState().Config.Settings.TLS
+		if !s.MixedSNICase || !s.Padding || s.PaddingSize != "20-100" {
+			t.Fatal("missing SNI/padding settings", phone, u.err, s)
+		}
 		if u.err != "" || !s.Enabled || s.Length != "10-30" || s.Interval != "2-8" || !s.RecordFragment || s.FallbackDelay != "50ms" || s.Packets != "tlshello" {
 			t.Fatal(phone, u.err, s)
 		}

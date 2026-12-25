@@ -129,10 +129,10 @@ func TestQUICOptionsCannotBeSilentlyIgnored(t *testing.T) {
 		if err := ValidateQUICTLSOptions(n); err != nil {
 			t.Fatal(kind, err)
 		}
-		for key, value := range map[string]string{"fragment": "true", "record-fragment": "true", "reality-opts.public-key": "invalid"} {
+		for key, value := range map[string]string{"fragment": "true", "mixed-sni-case": "true", "enable-padding": "true", "record-fragment": "true", "reality-opts.public-key": "invalid"} {
 			invalid := n.Clone()
 			invalid.SetOption(key, value)
-			if key == "fragment" && (kind == "hysteria2" || kind == "tuic") {
+			if (key == "fragment" || key == "mixed-sni-case" || key == "enable-padding") && (kind == "hysteria2" || kind == "tuic") {
 				if err := ValidateQUICTLSOptions(invalid); err != nil {
 					t.Fatal(kind, err)
 				}
@@ -146,6 +146,10 @@ func TestQUICOptionsCannotBeSilentlyIgnored(t *testing.T) {
 }
 
 func TestTLSFragmentLimits(t *testing.T) {
+	ss := Node{Type: "ss", Options: map[string]any{"obfs": "wss", "enable-padding": true, "padding-size": "1501"}}
+	if ss.validateShadowsocks() == nil {
+		t.Fatal("accepted invalid Shadowsocks TLS padding")
+	}
 	for _, n := range []Node{
 		{Type: "ss", Options: map[string]any{"obfs": "wss"}},
 		{Type: "ss", Options: map[string]any{"obfs": "h2"}},
@@ -161,12 +165,13 @@ func TestTLSFragmentLimits(t *testing.T) {
 	for _, s := range []TLSSettings{
 		{Enabled: true, Length: "0"}, {Enabled: true, Length: "10-9"}, {Enabled: true, Length: "1025"},
 		{Enabled: true, Interval: "-1"}, {Enabled: true, Packets: "1-1001"}, {Enabled: true, FallbackDelay: "0s"},
+		{Padding: true, PaddingSize: "0"}, {Padding: true, PaddingSize: "1-1501"}, {Padding: true, PaddingSize: "50-20"},
 	} {
 		if s.Validate() == nil {
 			t.Fatal("accepted invalid defaults", s)
 		}
 	}
-	for _, query := range []string{"fragment_length=0", "fragment_interval=3-1", "fragment_packets=1-2", "fragment_fallback_delay=1s", "record_fragment=1"} {
+	for _, query := range []string{"fragment_length=0", "fragment_interval=3-1", "fragment_packets=1-2", "fragment_fallback_delay=1s", "record_fragment=1", "padding-size=1501", "mixed-sni-case=invalid"} {
 		if _, err := ParseURI("hy2://test@example.com:443?fragment=true&" + query); err == nil {
 			t.Fatal("accepted", query)
 		}

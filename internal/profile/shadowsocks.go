@@ -102,6 +102,10 @@ func (n Node) validateShadowsocks() error {
 		if err := ValidateShadowTLSOptions(n); err != nil {
 			return err
 		}
+	} else if n.TextOption("obfs") == "wss" || n.TextOption("obfs") == "h2" {
+		if err := validateTLSFragments(n); err != nil {
+			return err
+		}
 	}
 	if n.Plugin != "" && n.Plugin != "obfs-local" && !slices.Contains(SSPlugins, n.Plugin) {
 		return errors.New("无效的 Shadowsocks 插件")

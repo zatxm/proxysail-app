@@ -28,7 +28,7 @@ func ValidateQUICTLSOptions(n Node) error {
 	if !n.UsesQUIC() {
 		return nil
 	}
-	if n.fragmentMode() == "custom" && (n.TextOption("record-fragment") == "true" || n.TextOption("fragment") == "true" && !n.supportsQUICFragments()) {
+	if n.fragmentMode() == "custom" && (n.TextOption("record-fragment") == "true" || !n.supportsQUICFragments() && n.hasHelloOptions()) {
 		return fmt.Errorf("QUIC 使用 UDP，不能应用 TCP TLS 片段")
 	}
 	if n.fragmentMode() == "custom" && n.TextOption("fragment") == "true" && (n.TextOption("fragment-fallback-delay") != "" || !strings.EqualFold(n.EffectiveOption("fragment-opts.packets", "tlshello"), "tlshello")) {

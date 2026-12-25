@@ -22,10 +22,16 @@ func TestRefreshPreservesTLSOverride(t *testing.T) {
 	updated.Password = "rotated"
 	n.SetOption("fragment-mode", "custom")
 	n.SetOption("fragment", true)
+	n.SetOption("mixed-sni-case", true)
+	n.SetOption("enable-padding", true)
+	n.SetOption("padding-size", "1-500")
 	n.SetOption("fragment-opts.length-min", 64)
 	n.SetOption("fragment-opts.length-max", 128)
 	next := []profile.Node{updated}
 	reconcileSubscription([]profile.Node{n}, next, nil)
+	if next[0].TextOption("mixed-sni-case") != "true" || next[0].TextOption("enable-padding") != "true" || next[0].TextOption("padding-size") != "1-500" {
+		t.Fatal("TLS padding or SNI override lost")
+	}
 	if next[0].Password != "rotated" || next[0].TextOption("fragment-opts.length-max") != "128" || next[0].TextOption("fragment") != "true" {
 		t.Fatal("TLS override lost or credential update blocked")
 	}

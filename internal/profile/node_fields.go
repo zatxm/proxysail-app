@@ -204,6 +204,7 @@ func knownNodeFields(n Node) []Field {
 			node := Node{Type: p.ID}
 			node.SetOption("tls", true)
 			node.SetOption("fragment", true)
+			node.SetOption("enable-padding", true)
 			node.SetOption("mutual-auth", true)
 			node.SetOption("trojan-protocol", "shadowsocks")
 			node.SetOption("private-key-enabled", true)
