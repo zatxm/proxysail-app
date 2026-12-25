@@ -57,6 +57,9 @@ func (v *nativeView) nodeField(spec profile.Field) *widget {
 			case "false":
 				label = "关闭"
 			}
+			if strings.HasSuffix(spec.Key, "fragment-mode") {
+				label = map[string]string{"system": "跟随系统", "custom": "独立配置", "off": "关闭"}[value]
+			}
 			if spec.Key == "uot-version" {
 				label = map[string]string{"0": "关闭", "1": "1 (sp.udp-over-tcp.arpa)", "2": "2 (sp.v2.udp-over-tcp.arpa)"}[value]
 			}
@@ -213,6 +216,9 @@ func (u *UI) changeSSChoice(key, value string) {
 		delete(u.draft.Options, "plugin-opts")
 	} else {
 		u.draft.SetOption(key, value)
+	}
+	if prefix, ok := strings.CutSuffix(key, "fragment-mode"); ok && value == "custom" && u.draft.TextOption(prefix+"record-fragment") != "true" {
+		u.draft.SetOption(prefix+"fragment", true)
 	}
 	if u.draft.Kind() == "snell" && key == "version" {
 		if value == "6" {

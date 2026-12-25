@@ -49,6 +49,9 @@ func ShadowsocksFields(n Node) []Field {
 			fields = append(fields, Field{Key: "obfs-path", Title: "路径", Default: "/"})
 		}
 		fields = append(fields, f("obfs-host", "Host", false))
+		if (obfs == "wss" || obfs == "h2") && n.Plugin != "shadow-tls" {
+			fields = append(fields, tlsFragmentFields(n)...)
+		}
 		if obfs == "xhttp" {
 			fields = append(fields, choose("xhttp-mode", "XHTTP 模式", "auto", "auto", "packet-up", "stream-up", "stream-one"))
 			fields = append(fields, xhttpFields()...)
@@ -67,7 +70,7 @@ func ssPluginFields(n Node) []Field {
 		return nil
 	}
 	if n.Plugin == "shadow-tls" {
-		return shadowTLSFields("plugin-opts.")
+		return shadowTLSFields("plugin-opts.", n)
 	}
 	fields := []Field{f(key("server"), "插件地址", false), number(key("port"), "插件端口", "")}
 	text := func(k, title, def string) Field { return Field{Key: key(k), Title: title, Default: def} }

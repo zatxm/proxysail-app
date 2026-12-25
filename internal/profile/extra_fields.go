@@ -15,6 +15,7 @@ func extraNodeFields(n Node) []Field {
 		}
 	case "naive":
 		fields = []Field{f("username", "用户", true), choose("transport", "传输协议", "https", "https", "quic"), {Key: "extra-headers", Title: "附加标头", Kind: "multiline", Secret: true, Placeholder: "每行一个标头，例如 X-Example: value"}, f("sni", "服务器名称", false), {Key: "certificate", Title: "证书（链）", Kind: "multiline", Placeholder: "PEM 证书链或证书文件路径"}, number("insecure-concurrency", "不安全并发", "0"), choose("uot-version", "UDP Over TCP", "0", "0", "1", "2")}
+		fields = append(fields, tlsFragmentFields(n)...)
 	case "tailscale":
 		fields = []Field{secret("auth-key", "密钥", true), f("exit-node", "节点", true), f("control-url", "控制服务 URL", false)}
 	case "snell":
@@ -48,6 +49,9 @@ func extraNodeFields(n Node) []Field {
 		network := n.TextOption("network")
 		if network == "wss" || network == "quic" {
 			fields = append(fields, f("sni", "SNI", false), boolean("skip-cert-verify", "允许不安全", "false"))
+		}
+		if network == "wss" {
+			fields = append(fields, tlsFragmentFields(n)...)
 		}
 		if network == "quic" {
 			fields = append(fields, boolean("udp-over-stream", "UDP Over Stream", "false"))

@@ -11,6 +11,7 @@ import (
 )
 
 func probeConfig(n profile.Node, s profile.Settings) ([]byte, error) {
+	n.TLS = &s.TLS
 	if err := n.Validate(); err != nil {
 		return nil, err
 	}

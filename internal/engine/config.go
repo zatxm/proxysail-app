@@ -17,7 +17,7 @@ func buildConfig(c profile.Config, control, secret string, tunnel bool) map[stri
 	for _, n := range c.Nodes {
 		if n.ID == c.Selected {
 			selected = n.Clone()
-			selected.TCP = &c.Settings.TCP
+			selected.TCP, selected.TLS = &c.Settings.TCP, &c.Settings.TLS
 			break
 		}
 	}
@@ -36,7 +36,7 @@ func buildConfig(c profile.Config, control, secret string, tunnel bool) map[stri
 		for _, n := range c.Nodes {
 			if n.ID == c.Settings.DNS.ProxyNode {
 				n = n.Clone()
-				n.TCP = &c.Settings.TCP
+				n.TCP, n.TLS = &c.Settings.TCP, &c.Settings.TLS
 				out := coreOutbound(n)
 				out["tag"] = "dns-node"
 				outbounds = append(outbounds, out)

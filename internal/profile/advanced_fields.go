@@ -45,6 +45,7 @@ func advancedNodeFields(n Node) []Field {
 		fields = append(fields, placeholder(f("ip", "子网 IP", false), "10.0.2.2"), placeholder(f("dns", "DNS", false), "1.1.1.1"), placeholder(number("mtu", "MTU", ""), "1420"))
 		if n.Kind() == "masque" {
 			fields = append(fields, f("sni", "SNI", false), heartbeat(), boolean("http2", "HTTP2", "false"), congestion())
+			fields = append(fields, tlsFragmentFields(n)...)
 		} else {
 			keepalive := heartbeat()
 			obfs := choose("obfs", "混淆", "none", "none", "xt_wgobfs", "amneziawg")

@@ -2,6 +2,7 @@ package profile
 
 import (
 	"encoding/base64"
+	"fmt"
 	"github.com/goccy/go-json"
 	"net"
 	"net/url"
@@ -16,7 +17,8 @@ var brookSwitches = map[string]string{"udpovertcp": "udp-over-tcp", "udpoverstre
 func ShareURI(n Node) string {
 	n = n.Clone()
 	NormalizeSS(&n)
-	if n.UsesXDrive() || n.UDPOnly {
+	n.TLS = nil
+	if n.UsesXDrive() || n.UDPOnly || n.Plugin == "shadow-tls" && n.Option("plugin-opts.fragment-mode") != nil {
 		return protocolURI(n)
 	}
 	b64 := func(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
@@ -46,6 +48,14 @@ func ShareURI(n Node) string {
 			if value := n.TextOption(src); value != "" {
 				q.Set(key, value)
 			}
+		}
+		fragments := map[string]any{}
+		if mode := n.fragmentMode(); mode != "system" {
+			fragments["fragment_mode"] = mode
+		}
+		n.PutTLSFragments(fragments)
+		for key, value := range fragments {
+			q.Set(key, fmt.Sprint(value))
 		}
 		q.Set(kind, server)
 		return "brook://" + kind + "?" + q.Encode()
@@ -86,6 +96,11 @@ func ShareURI(n Node) string {
 		if n.TextOption("skip-cert-verify") == "true" {
 			m["allowInsecure"] = true
 		}
+		putMode := n.fragmentMode()
+		if putMode != "system" {
+			m["fragment_mode"] = putMode
+		}
+		n.PutTLSFragments(m)
 		raw, _ := json.Marshal(m)
 		return "vmess://" + base64.StdEncoding.EncodeToString(raw)
 	}

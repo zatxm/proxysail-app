@@ -117,6 +117,25 @@ func reconcileSubscription(old, next []profile.Node, preferred map[string]bool) 
 				next[i] = old[j]
 			} else {
 				next[i].ID = old[j].ID
+				// Keep the user's override across a credential or address rotation.
+				if mode := old[j].TextOption("fragment-mode"); mode != "" && next[i].Option("fragment-mode") == nil &&
+					old[j].Kind() == next[i].Kind() && old[j].UsesQUIC() == next[i].UsesQUIC() {
+					next[i] = next[i].Clone()
+					next[i].SetOption("fragment-mode", mode)
+					if mode == "custom" {
+						previous := old[j].Clone()
+						for _, key := range []string{"fragment", "record-fragment", "fragment-opts", "fragment-fallback-delay"} {
+							delete(next[i].Options, key)
+							if value := previous.Option(key); value != nil {
+								next[i].SetOption(key, value)
+							}
+						}
+					}
+					if sameNodeConnection(next[i], old[j]) {
+						next[i] = old[j]
+						continue
+					}
+				}
 				if next[i].Server == old[j].Server && old[j].Flag != "" {
 					next[i].Flag = old[j].Flag
 				}

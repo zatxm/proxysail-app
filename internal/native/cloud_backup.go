@@ -88,7 +88,7 @@ func (v *nativeView) cloudBackupPage() {
 		{cloudbackup.AppCategory, "应用设置", "sliders"},
 		{cloudbackup.NodesCategory, "节点和订阅", "network-sharing"},
 		{cloudbackup.ProxyCategory, "代理", "layers"},
-		{cloudbackup.TransportCategory, "TCP/UDP", "tcp"},
+		{cloudbackup.TransportCategory, "TCP/UDP/TLS", "tcp"},
 		{cloudbackup.RulesCategory, "路由规则", "route"},
 		{cloudbackup.DNSCategory, "DNS设置", "globe"},
 		{cloudbackup.DataCategory, "数据设置", "logs"},

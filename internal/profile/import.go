@@ -101,6 +101,9 @@ func ParseURI(raw string) (Node, error) {
 				n.SetOption("sni", host)
 			}
 		}
+		if err := importTLSFragments(&n, q.Get); err != nil {
+			return Node{}, err
+		}
 		for key, dest := range brookSwitches {
 			if q.Has(key) {
 				b, err := importedBool(q.Get(key))
@@ -211,6 +214,13 @@ func ParseURI(raw string) (Node, error) {
 	}
 	q, err := parseNodeQuery(u.RawQuery)
 	if err != nil {
+		return Node{}, err
+	}
+	if err := importTLSFragments(&n, func(key string) string {
+		value := q.Get(key)
+		q.Del(key)
+		return value
+	}); err != nil {
 		return Node{}, err
 	}
 	if u.Scheme == "naive+quic" {
@@ -399,7 +409,7 @@ func applyDefaults(n *Node) {
 	n.normalizeProtocol()
 	if p, ok := ProtocolByID(n.Kind()); ok {
 		for _, field := range p.Fields {
-			if field.Default != "" && n.Option(field.Key) == nil {
+			if field.Default != "" && field.Key != "fragment-mode" && n.Option(field.Key) == nil {
 				n.SetOption(field.Key, field.Default)
 			}
 		}
@@ -428,6 +438,9 @@ func parseVMess(raw string) (Node, error) {
 	n := Node{ID: ID(), Type: "vmess", Name: get("ps"), Server: get("add"), Port: port, Options: map[string]any{}}
 	if n.Name == "" {
 		n.Name = n.Server
+	}
+	if err := importTLSFragments(&n, get); err != nil {
+		return Node{}, err
 	}
 	put(&n, "client-fingerprint", cmp.Or(get("fp"), get("client-fingerprint"), get("clientFingerprint"), get("client_fingerprint"), get("fingerprint")))
 	for key, dest := range map[string]string{"id": "uuid", "aid": "alterId", "scy": "cipher", "net": "network", "host": "transport-host", "path": "transport-path", "sni": "sni", "alpn": "alpn"} {
@@ -754,6 +767,13 @@ func parseStructured(content string, limit int, rules *[]string) ([]Node, error)
 			kind = "hysteria2"
 		}
 		n = Node{ID: ID(), Type: kind, Options: map[string]any{}}
+		if err := importTLSFragments(&n, func(key string) string {
+			value := mapString(m, key)
+			delete(m, key)
+			return value
+		}); err != nil {
+			return nil, fmt.Errorf("节点 %d：%w", i+1, err)
+		}
 		if err := normalizeClashOptions(m, kind); err != nil {
 			return nil, fmt.Errorf("节点 %d：%w", i+1, err)
 		}
@@ -788,6 +808,17 @@ func parseStructured(content string, limit int, rules *[]string) ([]Node, error)
 				put(&n, "tls-sha256", value)
 			case "sni", "servername", "server-name":
 				put(&n, "sni", firstProxyValue(mapString(m, "sni"), firstProxyValue(mapString(m, "servername"), mapString(m, "server-name"))))
+			case "fragment-opts":
+				opts := mapObject(m, key)
+				if opts == nil {
+					return nil, fmt.Errorf("节点 %d：fragment-opts 格式无效", i+1)
+				}
+				if err := unsupportedKeys(opts, "length-min", "length-max", "interval-min", "interval-max", "packets"); err != nil {
+					return nil, fmt.Errorf("节点 %d：%w", i+1, err)
+				}
+				for k, v := range opts {
+					n.SetOption("fragment-opts."+k, v)
+				}
 			case "mport":
 				if kind != "hysteria2" {
 					return nil, fmt.Errorf("节点 %d：mport 仅适用于 Hysteria2", i+1)

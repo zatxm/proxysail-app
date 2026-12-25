@@ -290,6 +290,22 @@ func TestNativeWindowDetailedProtocolForms(t *testing.T) {
 			if v.inputs["opt.alpn"] == nil {
 				t.Fatal("missing ALPN", kind)
 			}
+			if kind == "hysteria2" || kind == "tuic" || !u.draft.UsesQUIC() {
+				mode := v.inputs["opt.fragment-mode"]
+				if mode == nil || u.field("opt.fragment-mode").Text() != "system" {
+					t.Fatal("missing inherited TLS settings", kind)
+				}
+				mode.edit("custom")
+				pump()
+				if v.inputs["opt.fragment-opts.length-min"] == nil || v.inputs["opt.fragment-opts.interval-max"] == nil {
+					t.Fatal("missing fragment ranges", kind)
+				}
+				if (v.inputs["opt.record-fragment"] != nil) == u.draft.UsesQUIC() || (v.inputs["opt.fragment-opts.packets"] != nil) == u.draft.UsesQUIC() {
+					t.Fatal("wrong transport fragment options", kind)
+				}
+			} else if v.inputs["opt.fragment-mode"] != nil {
+				t.Fatal("unsupported fragment switch", kind)
+			}
 			if kind == "hysteria" || kind == "hysteria2" || kind == "tuic" || kind == "juicity" {
 				if kind == "hysteria" || kind == "hysteria2" {
 					want := "100"
@@ -303,11 +319,6 @@ func TestNativeWindowDetailedProtocolForms(t *testing.T) {
 			} else {
 				if len(v.inputs["opt.client-fingerprint"].options) != len(profile.TLSFingerprints) {
 					t.Fatal("fingerprint list", kind)
-				}
-				v.inputs["opt.fragment"].click()
-				pump()
-				if u.field("opt.fragment-opts.length-min").Text() != "40" || v.inputs["opt.fragment-opts.packets"] == nil {
-					t.Fatal("fragment defaults", kind)
 				}
 				if kind != "http2" && kind != "http3" {
 					v.inputs["opt.alpn"].edit("h2")

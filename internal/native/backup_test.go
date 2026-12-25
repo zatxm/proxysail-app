@@ -54,7 +54,7 @@ func TestNativeWindowBackups(t *testing.T) {
 	card := button("应用设置").parent.parent
 	icons := map[string]bool{}
 	previous := 0
-	for _, name := range []string{"应用设置", "节点和订阅", "代理", "TCP/UDP", "路由规则", "DNS设置", "数据设置"} {
+	for _, name := range []string{"应用设置", "节点和订阅", "代理", "TCP/UDP/TLS", "路由规则", "DNS设置", "数据设置"} {
 		control := button(name)
 		if control.parent.parent != card || control.id <= previous {
 			t.Fatalf("%s is outside the ordered backup categories", name)

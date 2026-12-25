@@ -99,7 +99,7 @@ func (e *Engine) preparePolicies(ctx context.Context, c profile.Config, config m
 		}
 		target = target.Clone()
 		target.DialProxy = &c.Settings.Proxy.Upstream
-		target.TCP = &c.Settings.TCP
+		target.TCP, target.TLS = &c.Settings.TCP, &c.Settings.TLS
 		tag := "policy-node-" + target.ID
 		out := coreOutbound(target)
 		if c.Settings.Proxy.Upstream.Enabled {

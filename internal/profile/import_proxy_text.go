@@ -295,6 +295,9 @@ func parseProxyTextNode(line string) (Node, error) {
 			options["client-fingerprint"] = name
 		}
 	}
+	if err := importTLSFragments(&n, func(key string) string { return options[key] }); err != nil {
+		return Node{}, err
+	}
 	copyOptions := map[string]string{
 		"fast-open": "tfo", "udp": "udp", "packet-encoding": "packet-encoding", "client-fingerprint": "client-fingerprint", "transport": "network",
 		"host": "transport-host", "path": "transport-path", "sni": "sni", "grpc-service-name": "service-name",

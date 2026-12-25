@@ -186,31 +186,8 @@ func validateNodeOptions(n Node) error {
 			return fmt.Errorf("%s需在 %d–%d 之间", key, min, max)
 		}
 	}
-	if NodeTLSEnabled(n) && n.TextOption("fragment") == "true" {
-		for _, stem := range []string{"length", "interval"} {
-			lo, hi := n.TextOption("fragment-opts."+stem+"-min"), n.TextOption("fragment-opts."+stem+"-max")
-			if lo == "" && hi == "" {
-				continue
-			}
-			a, ea := strconv.Atoi(lo)
-			b, eb := strconv.Atoi(hi)
-			min := 0
-			if stem == "length" {
-				min = 1
-			}
-			if ea != nil || eb != nil || a < min || b < a || b > 65535 {
-				return fmt.Errorf("片段 %s 范围无效", stem)
-			}
-		}
-		packet := n.TextOption("fragment-opts.packets")
-		if packet != "" && packet != "tlshello" {
-			a, b, ok := strings.Cut(packet, "-")
-			lo, ea := strconv.Atoi(a)
-			hi, eb := strconv.Atoi(b)
-			if !ok || ea != nil || eb != nil || lo < 1 || hi < lo || hi > 1000 {
-				return fmt.Errorf("片段数据包需为 tlshello 或正整数范围")
-			}
-		}
+	if err := validateTLSFragments(n); err != nil {
+		return err
 	}
 	if NodeTLSEnabled(n) {
 		if key := n.TextOption("reality-opts.public-key"); key != "" {

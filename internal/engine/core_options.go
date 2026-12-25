@@ -278,9 +278,6 @@ func coreOptions(n profile.Node, out map[string]any) {
 				tls[key] = []string{pin}
 			}
 		}
-		if text("fragment") == "true" {
-			tls["fragment"] = true
-		}
 		if key := text("reality-opts.public-key"); key != "" {
 			tls["reality"] = map[string]any{"enabled": true, "public_key": key, "short_id": text("reality-opts.short-id")}
 		}
@@ -296,7 +293,7 @@ func coreOptions(n profile.Node, out map[string]any) {
 			n = n.Clone()
 			profile.NormalizeSS(&n)
 			opts, _ := n.Option("plugin-opts").(map[string]any)
-			n = profile.Node{Type: "shadowtls", Options: opts, TCP: n.TCP}
+			n = profile.Node{Type: "shadowtls", Options: opts, TCP: n.TCP, TLS: n.TLS}
 			version := n.EffectiveOption("version", "1")
 			options := "version=" + version
 			esc := strings.NewReplacer(`\`, `\\`, ";", `\;`)
@@ -321,4 +318,7 @@ func coreOptions(n profile.Node, out map[string]any) {
 		out["tls"] = tls
 	}
 	transportOptions(n, out)
+	if tls, ok := out["tls"].(map[string]any); ok {
+		n.PutTLSFragments(tls)
+	}
 }

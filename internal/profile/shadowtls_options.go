@@ -7,7 +7,7 @@ import (
 )
 
 // The standalone transport and Shadowsocks plugin use the same TLS options.
-func shadowTLSFields(prefix string) []Field {
+func shadowTLSFields(prefix string, n Node) []Field {
 	key := func(s string) string { return prefix + s }
 	var fields []Field
 	if prefix != "" {
@@ -17,6 +17,14 @@ func shadowTLSFields(prefix string) []Field {
 		fields = []Field{placeholder(f(key("server"), "地址", true), "域名或IP"), port, secret(key("password"), "密码", false)}
 	}
 	fields = append(fields, choose(key("version"), "版本", "1", "1", "2", "3"))
+	if prefix != "" {
+		opts, _ := n.Option("plugin-opts").(map[string]any)
+		n = Node{Type: "shadowtls", Options: opts}
+	}
+	for _, field := range tlsFragmentFields(n) {
+		field.Key = key(field.Key)
+		fields = append(fields, field)
+	}
 	fields = append(fields, withGroup("TLS 设置",
 		f(key("host"), "Host", false),
 		placeholder(f(key("alpn"), "应用层协议协商", false), "逗号分隔，如 h2,http/1.1"),
@@ -60,6 +68,10 @@ func ValidateShadowTLSOptions(n Node) error {
 		}
 	}
 	if prefix != "" {
+		opts, _ := n.Option("plugin-opts").(map[string]any)
+		if err := validateTLSFragments(Node{Type: "shadowtls", Options: opts}); err != nil {
+			return err
+		}
 		if !ValidHost(n.TextOption(prefix + "server")) {
 			return fmt.Errorf("ShadowTLS 地址需为域名或 IP")
 		}

@@ -245,3 +245,50 @@ func assertEnglishWidgets(t *testing.T, v *nativeView) {
 		}
 	}
 }
+
+func TestTLSFragmentSettings(t *testing.T) {
+	for _, phone := range []bool{false, true} {
+		u := testUI(t)
+		u.navigate("settings")
+		v := &nativeView{ui: u, widgets: map[int]*widget{}, nav: map[string]*widget{}, mobile: phone, compact: phone}
+		u.view = v
+		v.buildRoot()
+		width := 1050
+		if phone {
+			width = 360
+		}
+		v.tester = ui.NewDocumentTester(v.doc, width, 680)
+		defer v.dispose()
+		v.render()
+		v.tester.Step()
+		u.editTLS()
+		v.refresh()
+		v.tester.Step()
+		v.inputs["tls.enabled"].click()
+		v.refresh()
+		v.tester.Step()
+		for key, value := range map[string]string{"tls.length": "10-30", "tls.interval": "2-8", "tls.packets": "tlshello", "tls.fallback": "50ms"} {
+			input := v.inputs[key]
+			if input == nil || input.pointer.Bounds().W == 0 {
+				t.Fatal("missing input", key, phone)
+			}
+			input.edit(value)
+		}
+		v.inputs["tls.record"].click()
+		var save *widget
+		for _, c := range v.controls {
+			if c.widget.text == "确定" {
+				save = c.widget
+			}
+		}
+		if save == nil {
+			t.Fatal("missing confirmation")
+		}
+		save.click()
+		waitJob(t, u)
+		s := u.backend.GetState().Config.Settings.TLS
+		if u.err != "" || !s.Enabled || s.Length != "10-30" || s.Interval != "2-8" || !s.RecordFragment || s.FallbackDelay != "50ms" || s.Packets != "tlshello" {
+			t.Fatal(phone, u.err, s)
+		}
+	}
+}

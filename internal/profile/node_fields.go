@@ -75,12 +75,10 @@ func tlsNodeFields(n Node, forced, simple, hideHTTP2, mutual bool) []Field {
 		if !hideHTTP2 {
 			extra = append(extra, boolean("http2", "HTTP2", "false"))
 		}
-		extra = append(extra, f("reality-opts.public-key", "公钥", false), f("reality-opts.short-id", "短 ID", false), choose("client-fingerprint", "指纹", "Default", TLSFingerprints...), boolean("fragment", "片段", "false"))
+		extra = append(extra, f("reality-opts.public-key", "公钥", false), f("reality-opts.short-id", "短 ID", false), choose("client-fingerprint", "指纹", "Default", TLSFingerprints...))
 	}
 	fields = append(fields, withGroup("TLS 设置", extra...)...)
-	if !simple && n.TextOption("fragment") == "true" {
-		fields = append(fields, withGroup("TLS 设置/片段设置", number("fragment-opts.length-min", "Length 最小值", "40"), number("fragment-opts.length-max", "Length 最大值", "60"), number("fragment-opts.interval-min", "间隔最小值", "30"), number("fragment-opts.interval-max", "间隔最大值", "50"), textDefault("fragment-opts.packets", "数据包", "tlshello"))...)
-	}
+	fields = append(fields, tlsFragmentFields(n)...)
 	fields = append(fields, withGroup("TLS 设置", f("tls-sha256", "SHA256", false), f("tls-pubkey-sha256", "TLS 公钥 SHA256", false))...)
 	if mutual {
 		fields = append(fields, withGroup("TLS 设置", boolean("mutual-auth", "相互认证", "false"))...)
@@ -94,7 +92,7 @@ func detailedNodeFields(n Node) []Field {
 	var fields []Field
 	switch n.Kind() {
 	case "shadowtls":
-		return shadowTLSFields("")
+		return shadowTLSFields("", n)
 	case "vmess", "vless":
 		fields = []Field{secret("uuid", "UUID", true)}
 		if n.Kind() == "vmess" {
@@ -212,6 +210,9 @@ func knownNodeFields(n Node) []Field {
 			node.SetOption("http-mask", true)
 			if p.ID == "hysteria2" {
 				node.SetOption("obfs", "gecko")
+			}
+			if p.ID == "masque" {
+				node.SetOption("http2", true)
 			}
 			fields := combine(p.Fields, detailedNodeFields(node), tlsNodeFields(node, true, false, false, true), []Field{f("xhttp-extra", "XHTTP Extra JSON", false)})
 			for _, obfs := range []string{"xt_wgobfs", "amneziawg"} {

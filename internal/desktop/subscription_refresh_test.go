@@ -16,6 +16,25 @@ import (
 	"github.com/zatxm/proxysail-app/internal/profile"
 )
 
+func TestRefreshPreservesTLSOverride(t *testing.T) {
+	n := profile.Node{ID: "keep", Type: "hysteria2", Name: "node", Server: "example.com", Port: 443, Password: "before"}
+	updated := n.Clone()
+	updated.Password = "rotated"
+	n.SetOption("fragment-mode", "custom")
+	n.SetOption("fragment", true)
+	n.SetOption("fragment-opts.length-min", 64)
+	n.SetOption("fragment-opts.length-max", 128)
+	next := []profile.Node{updated}
+	reconcileSubscription([]profile.Node{n}, next, nil)
+	if next[0].Password != "rotated" || next[0].TextOption("fragment-opts.length-max") != "128" || next[0].TextOption("fragment") != "true" {
+		t.Fatal("TLS override lost or credential update blocked")
+	}
+	n.SetOption("fragment-opts.length-max", 256)
+	if next[0].TextOption("fragment-opts.length-max") != "128" {
+		t.Fatal("shared option map")
+	}
+}
+
 func TestRefreshDuplicateAndReferencedNodes(t *testing.T) {
 	sub := profile.Subscription{ID: "sub", Name: "fixture", URL: "https://fixture.invalid"}
 	makeNode := func(id, name, pass string) profile.Node {

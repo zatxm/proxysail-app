@@ -475,7 +475,7 @@ func parseSingOutbound(o map[string]any, name string) (Node, error) {
 		n.SetOption("tls", false)
 	}
 	if tls := mapObject(o, "tls"); tls != nil {
-		if err := unsupportedKeys(tls, "enabled", "server_name", "insecure", "alpn", "utls", "reality", "ech", "certificate_sha256", "certificate_public_key_sha256"); err != nil {
+		if err := unsupportedKeys(tls, "enabled", "server_name", "insecure", "alpn", "utls", "reality", "ech", "certificate_sha256", "certificate_public_key_sha256", "fragment", "record_fragment", "fragment_fallback_delay", "fragment_length", "fragment_interval", "fragment_packets"); err != nil {
 			return Node{}, err
 		}
 		if tls["certificate"] != nil || tls["certificate_path"] != nil || tls["client_certificate"] != nil || tls["client_certificate_path"] != nil {
@@ -496,6 +496,9 @@ func parseSingOutbound(o map[string]any, name string) (Node, error) {
 				}
 				n.SetOption(field, pin)
 			}
+		}
+		if err := importTLSFragments(&n, func(key string) string { return mapString(tls, key) }); err != nil {
+			return Node{}, err
 		}
 		put(&n, "tls", tls["enabled"])
 		put(&n, "sni", tls["server_name"])

@@ -55,7 +55,7 @@ func combine(groups ...[]Field) []Field {
 var Protocols = []Protocol{
 	{"ss", "Shadowsocks", "proxysail-core", nil},
 	{"ssr", "ShadowsocksR", "proxysail-core", []Field{choose("cipher", "加密方式", "aes-256-cfb", Methods...), choose("protocol", "协议", "origin", SSRProtocols...), secret("protocol-param", "协议参数", false), choose("obfs", "混淆", "plain", SSRObfuscations...), f("obfs-param", "混淆参数", false)}},
-	{"shadowtls", "ShadowTLS", "proxysail-core", shadowTLSFields("")},
+	{"shadowtls", "ShadowTLS", "proxysail-core", shadowTLSFields("", Node{Type: "shadowtls"})},
 	{"vmess", "VMess", "proxysail-core", combine([]Field{secret("uuid", "UUID", true), choose("cipher", "加密方式", "auto", "auto", "aes-128-gcm", "chacha20-poly1305", "none"), number("alterId", "Alter ID", "0"), choose("tls", "TLS", "false", "false", "true")}, transportFields, tlsFields)},
 	{"vless", "VLESS", "proxysail-core", combine([]Field{secret("uuid", "UUID", true), choose("flow", "Flow", "", "", "xtls-rprx-vision"), choose("tls", "TLS", "true", "false", "true"), f("reality-opts.public-key", "REALITY 公钥", false), f("reality-opts.short-id", "REALITY Short ID", false)}, transportFields, tlsFields)},
 	{"trojan", "Trojan", "proxysail-core", combine(transportFields, tlsFields)},
@@ -199,7 +199,7 @@ func SecretOption(key string) bool {
 }
 func (n Node) Masked() Node {
 	n.DialProxy = nil
-	n.TCP = nil
+	n.TCP, n.TLS = nil, nil
 	original := n
 	n.Options = nil
 	n.Password = ""

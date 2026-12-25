@@ -36,3 +36,15 @@ func TestSplitLegacySettings(t *testing.T) {
 		})
 	}
 }
+
+func TestTLSSettingsBackup(t *testing.T) {
+	s := profile.Settings{TLS: profile.TLSSettings{Enabled: true, Length: "10-30", Interval: "2-8", Packets: "tlshello", RecordFragment: true}}
+	records, err := SettingsRecords(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got profile.Settings
+	if err := ApplySettingsRecords(Records{transportRecord: records[transportRecord]}, &got); err != nil || got.TLS != s.TLS {
+		t.Fatal(err, got.TLS)
+	}
+}

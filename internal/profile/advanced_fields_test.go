@@ -129,12 +129,46 @@ func TestQUICOptionsCannotBeSilentlyIgnored(t *testing.T) {
 		if err := ValidateQUICTLSOptions(n); err != nil {
 			t.Fatal(kind, err)
 		}
-		for key, value := range map[string]string{"fragment": "true", "reality-opts.public-key": "invalid"} {
+		for key, value := range map[string]string{"fragment": "true", "record-fragment": "true", "reality-opts.public-key": "invalid"} {
 			invalid := n.Clone()
 			invalid.SetOption(key, value)
+			if key == "fragment" && (kind == "hysteria2" || kind == "tuic") {
+				if err := ValidateQUICTLSOptions(invalid); err != nil {
+					t.Fatal(kind, err)
+				}
+				continue
+			}
 			if ValidateQUICTLSOptions(invalid) == nil {
 				t.Fatal("QUIC ignored option", kind, key)
 			}
+		}
+	}
+}
+
+func TestTLSFragmentLimits(t *testing.T) {
+	for _, n := range []Node{
+		{Type: "ss", Options: map[string]any{"obfs": "wss"}},
+		{Type: "ss", Options: map[string]any{"obfs": "h2"}},
+		{Type: "masque", Options: map[string]any{"http2": true}},
+	} {
+		n.SetOption("fragment-mode", "custom")
+		n.SetOption("fragment", true)
+		n.SetOption("fragment-opts.length-min", 24)
+		if n.Masked().TextOption("fragment-opts.length-min") != "24" {
+			t.Fatal("fragment settings missing when editing", n.Kind())
+		}
+	}
+	for _, s := range []TLSSettings{
+		{Enabled: true, Length: "0"}, {Enabled: true, Length: "10-9"}, {Enabled: true, Length: "1025"},
+		{Enabled: true, Interval: "-1"}, {Enabled: true, Packets: "1-1001"}, {Enabled: true, FallbackDelay: "0s"},
+	} {
+		if s.Validate() == nil {
+			t.Fatal("accepted invalid defaults", s)
+		}
+	}
+	for _, query := range []string{"fragment_length=0", "fragment_interval=3-1", "fragment_packets=1-2", "fragment_fallback_delay=1s", "record_fragment=1"} {
+		if _, err := ParseURI("hy2://test@example.com:443?fragment=true&" + query); err == nil {
+			t.Fatal("accepted", query)
 		}
 	}
 }

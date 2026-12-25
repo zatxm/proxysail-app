@@ -240,6 +240,9 @@ func (v *nativeView) syncPopup() {
 			} else if p.kind == "custom-rule-editor" {
 				width, height = 560, 0
 				v.customRuleEditor(box)
+			} else if p.kind == "tls-settings" {
+				width, height = 620, 0
+				v.tlsEditor(box)
 			} else if p.kind == "tcp-settings" {
 				width, height = 620, 0
 				v.tcpEditor(box)

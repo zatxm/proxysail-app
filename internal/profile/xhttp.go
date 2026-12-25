@@ -94,7 +94,7 @@ func (n Node) XHTTPExtraSettings() (XHTTPExtra, error) {
 	}
 	if padding != "" {
 		var err error
-		extra.PaddingMin, extra.PaddingMax, err = xhttpRange(padding, 1, 8192)
+		extra.PaddingMin, extra.PaddingMax, err = integerRange(padding, 1, 8192)
 		if err != nil {
 			return extra, fmt.Errorf("XPaddingBytes: %w", err)
 		}
@@ -128,7 +128,7 @@ func (n Node) XHTTPExtraSettings() (XHTTPExtra, error) {
 		{"HKeepAlivePeriod", extra.HKeepAlivePeriod, 100000000}, {"DownloadTargetPort", extra.DownloadTargetPort, 65535},
 	} {
 		if item.value != "" {
-			if _, _, err := xhttpRange(item.value, 0, item.max); err != nil {
+			if _, _, err := integerRange(item.value, 0, item.max); err != nil {
 				return extra, fmt.Errorf("%s: %w", item.name, err)
 			}
 		}
@@ -139,8 +139,8 @@ func (n Node) XHTTPExtraSettings() (XHTTPExtra, error) {
 		}
 	}
 	if extra.MaxConcurrency != "" && extra.MaxConnections != "" {
-		_, concurrency, _ := xhttpRange(extra.MaxConcurrency, 0, 1000000)
-		_, connections, _ := xhttpRange(extra.MaxConnections, 0, 1000000)
+		_, concurrency, _ := integerRange(extra.MaxConcurrency, 0, 1000000)
+		_, connections, _ := integerRange(extra.MaxConnections, 0, 1000000)
 		if concurrency > 0 && connections > 0 {
 			return extra, fmt.Errorf("MaxConcurrency 和 MaxConnections 不能同时启用")
 		}
@@ -158,7 +158,7 @@ func (n Node) XHTTPExtraSettings() (XHTTPExtra, error) {
 	}
 	return extra, nil
 }
-func xhttpRange(value string, min, max int) (int, int, error) {
+func integerRange(value string, min, max int) (int, int, error) {
 	first, last, ok := strings.Cut(value, "-")
 	if !ok {
 		last = first

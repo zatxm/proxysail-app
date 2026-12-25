@@ -41,7 +41,7 @@ func SettingsRecords(s profile.Settings) (Records, error) {
 			Display: s.Display, AutoCheckUpdates: s.AutoCheckUpdates, UpdateViaProxy: s.UpdateViaProxy,
 		},
 		proxyRecord:     profile.Settings{Port: s.Port, Proxy: s.Proxy, Mode: s.Mode},
-		transportRecord: profile.Settings{TCP: s.TCP, UDP: s.UDP},
+		transportRecord: profile.Settings{TCP: s.TCP, UDP: s.UDP, TLS: s.TLS},
 		routingRecord:   profile.Settings{RuleAutoUpdate: s.RuleAutoUpdate, RuleUpdateDays: s.RuleUpdateDays, RuleRegion: s.RuleRegion},
 		dnsRecord:       profile.Settings{DNS: s.DNS},
 		dataRecord:      dataSettings{s.ProxyLog, s.DNSLog, s.LogRetention},
@@ -78,7 +78,7 @@ func ApplySettingsRecords(records Records, s *profile.Settings) error {
 		case proxyRecord:
 			s.Port, s.Proxy, s.Mode = saved.Port, saved.Proxy, saved.Mode
 		case transportRecord:
-			s.TCP, s.UDP = saved.TCP, saved.UDP
+			s.TCP, s.UDP, s.TLS = saved.TCP, saved.UDP, saved.TLS
 		case routingRecord:
 			s.RuleAutoUpdate, s.RuleUpdateDays, s.RuleRegion = saved.RuleAutoUpdate, saved.RuleUpdateDays, saved.RuleRegion
 		case dnsRecord:

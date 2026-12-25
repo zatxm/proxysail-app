@@ -33,6 +33,7 @@ var Methods = []string{"none", "table", "rc4", "rc4-md5", "rc4-md5-6", "salsa20"
 type Node struct {
 	DialProxy  *UpstreamProxy `json:"-"`
 	TCP        *TCPSettings   `json:"-"`
+	TLS        *TLSSettings   `json:"-"`
 	Type       string         `json:"type,omitempty"`
 	UDPOnly    bool           `json:"udpOnly,omitempty"`
 	Options    map[string]any `json:"options,omitempty"`
@@ -76,6 +77,7 @@ type Subscription struct {
 type Settings struct {
 	UDP              UDPSettings   `json:"udp,omitzero"`
 	TCP              TCPSettings   `json:"tcp,omitzero"`
+	TLS              TLSSettings   `json:"tls,omitzero"`
 	Proxy            ProxySettings `json:"proxy,omitzero"`
 	DNS              *DNSSettings  `json:"dns,omitempty"`
 	Language         string        `json:"language,omitempty"`
@@ -242,6 +244,9 @@ func (s Settings) Validate() error {
 		return errors.New("规则更新间隔或国家和地区无效")
 	}
 	if err := s.UDP.Validate(); err != nil {
+		return err
+	}
+	if err := s.TLS.Validate(); err != nil {
 		return err
 	}
 	if err := s.TCP.Validate(); err != nil {

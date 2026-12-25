@@ -39,6 +39,8 @@ Use **Latency test** to compare nodes. Choose **Auto select** from a node group�
 
 ### Protocol options
 
+Enable fragmentation in **Settings → TLS settings**. It is off by default. Enter a single value or a range for size and delay, such as `10-30` bytes and `2-8` ms. When editing a node, set **Fragmentation** to **Follow system** to use the app settings, **Custom** to set its own values, or **Off** to disable fragmentation for that node. Hysteria2 and TUIC fragment only the ClientHello. Turning off fragmentation leaves TLS encryption and certificate verification unchanged.
+
 - VLESS accepts encryption settings supplied by your provider. For XDRIVE, select the storage service and enter its location and credentials.
 - If your server supports stream PacketAddr, choose `stream` under **UDP encapsulation**.
 - TrustTunnel accepts your provider's TLS handshake authentication key. AnyTLS lets you disable session reuse per node.
@@ -60,7 +62,7 @@ Use **App updates** to see your current version or check for updates. Automatic 
 
 Open **Settings → Backup and sync**. Choose **Export encrypted backup** to create a `.psbak` file or **Restore backup** to open one. Enter the password you set when exporting. Existing backup files can also be restored from the `backups` folder in your data directory.
 
-Choose which data to back up or sync. **App settings** includes all General and Connectivity test settings. **Proxy** covers the local listener, network sharing, and upstream proxy. You can select **TCP/UDP** and **DNS settings** separately. **Data settings** includes the proxy and DNS logging switches and the log retention period. Log history, caches, and live connections stay on the device. Copy any external certificate files referenced by nodes separately.
+Choose which data to back up or sync. **App settings** includes all General and Connectivity test settings. **Proxy** covers the local listener, network sharing, and upstream proxy. You can select **TCP/UDP/TLS** and **DNS settings** separately. **Data settings** includes the proxy and DNS logging switches and the log retention period. Log history, caches, and live connections stay on the device. Copy any external certificate files referenced by nodes separately.
 
 Add a sync service, then select **Sync now**. Services include WebDAV, S3, GitHub Gist, Gitee, Gitea, GitLab, Google Drive, OneDrive, Baidu Netdisk, SSH, SFTP, and FTP. File-server paths are relative to the login directory. SSH and SFTP verify the server using a host fingerprint or local `known_hosts`, and support password authentication or a private key. FTP sends login credentials in plaintext. Backup files are encrypted locally. Use the same remote file and backup password on both devices. If both devices change the same category, ProxySail reports a conflict. Review the changes, then choose **Restore from cloud** or **Overwrite cloud backup**. You can save credentials in secure device storage and sync automatically while the app is running. The service's **Proxy** switch uses your active ProxySail connection. Local backups include the downloaded rule database.
 
