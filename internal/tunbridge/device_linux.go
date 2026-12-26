@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"strconv"
@@ -18,6 +19,13 @@ import (
 const interfaceName = tunmode.Interface
 
 func openHostTUN(ctx context.Context) (Info, *hostLease, error) {
+	opts := tunmode.FromContext(ctx)
+	if err := opts.Validate(); err != nil {
+		return Info{}, nil, err
+	}
+	if opts.MTU == 0 {
+		opts.MTU = 1500
+	}
 	path := "/usr/sbin/ip"
 	if _, err := os.Stat(path); err != nil {
 		path = "/usr/bin/ip"
@@ -82,11 +90,14 @@ func openHostTUN(ctx context.Context) (Info, *hostLease, error) {
 		return Info{}, nil, err
 	}
 	commands := [][]string{
-		{"link", "set", "dev", interfaceName, "mtu", "1500", "up"},
+		{"link", "set", "dev", interfaceName, "mtu", strconv.Itoa(opts.MTU), "up"},
 		{"-4", "address", "add", "172.29.45.1/30", "dev", interfaceName},
 		{"-6", "address", "add", "fdfe:29:45::1/126", "dev", interfaceName, "nodad"},
 		{"-4", "route", "add", "default", "dev", interfaceName, "table", "20245"},
 		{"-6", "route", "add", "default", "dev", interfaceName, "table", "20245"},
+	}
+	if opts.Manual {
+		commands = commands[:3]
 	}
 	for _, cmd := range commands {
 		if _, err = ip(ctx, cmd...); err != nil {
@@ -99,11 +110,26 @@ func openHostTUN(ctx context.Context) (Info, *hostLease, error) {
 	}
 	mark := uint32(0x4c420000) | uint32(iface.Index&65535)
 	for _, family := range []string{"-4", "-6"} {
+		if opts.Manual {
+			break
+		}
 		policy := [][]string{
 			{"priority", "9045", "fwmark", fmt.Sprintf("0x%x", mark), "goto", "9050"},
 			{"priority", "9047", "iif", interfaceName, "goto", "9050"},
 			{"priority", "9049", "lookup", "20245"},
 			{"priority", "9050", "lookup", "main"},
+		}
+		if opts.Relaxed {
+			policy = append(policy, []string{"priority", "9048", "lookup", "main", "suppress_prefixlength", "0"})
+		}
+		for _, subnet := range strings.Fields(opts.Exclude) {
+			prefix, err := netip.ParsePrefix(subnet)
+			if err != nil {
+				return Info{}, nil, err
+			}
+			if (family == "-4") == prefix.Addr().Is4() {
+				policy = append(policy, []string{"priority", "9048", "to", prefix.String(), "lookup", "main"})
+			}
 		}
 		if family == "-6" {
 			policy = append(policy, []string{"priority", "9046", "ipproto", "58", "lookup", "main", "suppress_prefixlength", "0"})
@@ -117,7 +143,7 @@ func openHostTUN(ctx context.Context) (Info, *hostLease, error) {
 	}
 	if own, _ := os.Readlink("/proc/self/ns/net"); own != "" {
 		initial, _ := os.Readlink("/proc/1/ns/net")
-		if own == initial {
+		if own == initial && !opts.Manual && !opts.SystemDNS {
 			revertDNS = configureLinuxDNS(ctx)
 		}
 	}

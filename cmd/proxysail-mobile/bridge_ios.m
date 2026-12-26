@@ -198,14 +198,52 @@ int lbIOSOpen(const char *url) {
 }
 
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <PhotosUI/PhotosUI.h>
+#import <ImageIO/ImageIO.h>
 
 extern void ProxySailFileResult(char *);
 
-@interface ProxySailFiles : NSObject<UIDocumentPickerDelegate>
+@interface ProxySailFiles : NSObject<UIDocumentPickerDelegate, PHPickerViewControllerDelegate>
 @property(nonatomic, assign) BOOL exporting;
 @end
 
 @implementation ProxySailFiles
+- (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
+    [picker dismissViewControllerAnimated:YES completion:nil];
+    NSItemProvider *provider = results.firstObject.itemProvider;
+    if (!provider) {
+        ProxySailFileResult("");
+        return;
+    }
+    // Load a bounded thumbnail, including for HEIC photos. The provider owns
+    // the source URL and only guarantees its lifetime during this callback.
+    [provider loadFileRepresentationForTypeIdentifier:UTTypeImage.identifier completionHandler:^(NSURL *source, NSError *error) {
+        CGImageSourceRef src = source ? CGImageSourceCreateWithURL((__bridge CFURLRef)source, NULL) : NULL;
+        if (!src) { ProxySailFileResult("-"); return; }
+        NSDictionary *options = @{
+            (__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+            (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform: @YES,
+            (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize: @2048
+        };
+        CGImageRef thumb = CGImageSourceCreateThumbnailAtIndex(src, 0, (__bridge CFDictionaryRef)options);
+        CFRelease(src);
+        if (!thumb) { ProxySailFileResult("-"); return; }
+        NSData *png = UIImagePNGRepresentation([UIImage imageWithCGImage:thumb]);
+        CGImageRelease(thumb);
+        NSString *dir = [NSTemporaryDirectory() stringByAppendingPathComponent:
+            [@"proxysail-import-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+        NSString *path = [dir stringByAppendingPathComponent:@"qr.png"];
+        NSFileManager *files = NSFileManager.defaultManager;
+        if (![files createDirectoryAtPath:dir withIntermediateDirectories:NO attributes:nil error:NULL] ||
+            ![png writeToFile:path atomically:YES]) {
+            [files removeItemAtPath:dir error:NULL];
+            ProxySailFileResult("-");
+            return;
+        }
+        ProxySailFileResult((char *)path.UTF8String);
+    }];
+}
+
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
     ProxySailFileResult("");
 }
@@ -241,7 +279,7 @@ extern void ProxySailFileResult(char *);
 
 static ProxySailFiles *filesDelegate;
 
-static int chooseDocument(NSURL *target) {
+static int chooseDocument(NSURL *target, BOOL photo) {
     dispatch_async(dispatch_get_main_queue(), ^{
         UIWindow *window = nil;
         for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
@@ -257,10 +295,19 @@ static int chooseDocument(NSURL *target) {
             ProxySailFileResult("-");
             return;
         }
+        filesDelegate = [ProxySailFiles new];
+        if (photo) {
+            PHPickerConfiguration *config = [[PHPickerConfiguration alloc] init];
+            config.filter = PHPickerFilter.imagesFilter;
+            config.selectionLimit = 1;
+            PHPickerViewController *picker = [[PHPickerViewController alloc] initWithConfiguration:config];
+            picker.delegate = filesDelegate;
+            [presenter presentViewController:picker animated:YES completion:nil];
+            return;
+        }
         UIDocumentPickerViewController *picker = target
             ? [[UIDocumentPickerViewController alloc] initForExportingURLs:@[target] asCopy:YES]
             : [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData] asCopy:YES];
-        filesDelegate = [ProxySailFiles new];
         filesDelegate.exporting = target != nil;
         picker.delegate = filesDelegate;
         [presenter presentViewController:picker animated:YES completion:nil];
@@ -268,10 +315,10 @@ static int chooseDocument(NSURL *target) {
     return 1;
 }
 
-int lbPickFile(void) { return chooseDocument(nil); }
+int lbPickFile(int photo) { return chooseDocument(nil, photo != 0); }
 
 int lbSaveFile(const char *path) {
     @autoreleasepool {
-        return chooseDocument([NSURL fileURLWithPath:[NSString stringWithUTF8String:path]]);
+        return chooseDocument([NSURL fileURLWithPath:[NSString stringWithUTF8String:path]], NO);
     }
 }

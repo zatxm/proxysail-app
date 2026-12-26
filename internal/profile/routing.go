@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-var RuleTypeNames = map[string]string{"domain": "DOMAIN", "domain_suffix": "DOMAIN-SUFFIX", "domain_keyword": "DOMAIN-KEYWORD", "domain_regex": "DOMAIN-REGEX", "ip_cidr": "IP-CIDR", "ip_cidr6": "IP-CIDR6", "dst_port": "DST-PORT", "network": "NETWORK", "rule_set": "RULE-SET", "domain_set": "DOMAIN-SET", "geoip": "GEOIP", "ip_asn": "IP-ASN", "user_agent": "USER-AGENT"}
+var RuleTypeNames = map[string]string{"domain": "DOMAIN", "domain_suffix": "DOMAIN-SUFFIX", "domain_keyword": "DOMAIN-KEYWORD", "domain_regex": "DOMAIN-REGEX", "ip_cidr": "IP-CIDR", "ip_cidr6": "IP-CIDR6", "dst_port": "DST-PORT", "network": "NETWORK", "rule_set": "RULE-SET", "domain_set": "DOMAIN-SET", "geoip": "GEOIP", "ip_asn": "IP-ASN", "user_agent": "USER-AGENT", "process_name": "PROCESS-NAME", "process_path": "PROCESS-PATH", "process_path_regex": "PROCESS-PATH-REGEX", "package_name": "PACKAGE-NAME", "network_type": "NETWORK-TYPE", "wifi_ssid": "WIFI-SSID"}
 
 func (r Rule) Text() string {
 	kind := RuleTypeNames[r.Type]

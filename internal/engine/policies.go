@@ -5,26 +5,15 @@ import (
 	"fmt"
 	"github.com/zatxm/proxysail-app/internal/profile"
 	"github.com/zatxm/proxysail-app/internal/routing"
-	"net"
+
 	"strings"
 )
 
-func (e *Engine) closePolicies() {
-	for _, l := range e.fallbackReservations {
-		l.Close()
-	}
-	e.fallbackReservations = nil
-	e.fallbackGroups = nil
-}
-func (e *Engine) preparePolicies(ctx context.Context, c profile.Config, config map[string]any) (err error) {
+func (e *Engine) preparePolicies(ctx context.Context, c profile.Config, config map[string]any) error {
+	var err error
 	if c.Settings.Mode != "rule" || c.Routing == nil {
 		return nil
 	}
-	defer func() {
-		if err != nil {
-			e.closePolicies()
-		}
-	}()
 	groups := map[string]routing.Group{}
 	for _, g := range c.Routing.Groups {
 		groups[g.Name] = g
@@ -66,11 +55,9 @@ func (e *Engine) preparePolicies(ctx context.Context, c profile.Config, config m
 			if g.Type == "url-test" {
 				out = map[string]any{"type": "urltest", "tag": tag, "outbounds": members, "url": g.URL, "interval": fmt.Sprintf("%ds", g.Interval), "tolerance": g.Tolerance}
 			}
-			if g.Type == "fallback" {
-				group := fallbackGroup{tag: tag, url: g.URL, interval: g.Interval}
-				for _, member := range members {
-					group.members = append(group.members, fallbackMember{tag: member})
-				}
+			if g.Type == "fallback" || g.Type == "rotate" {
+				group := fallbackGroup{rotate: g.Type == "rotate", tag: tag, url: g.URL, interval: g.Interval}
+				group.members = members
 				e.fallbackGroups = append(e.fallbackGroups, group)
 			}
 			outbounds = append(outbounds, out)
@@ -151,28 +138,6 @@ func (e *Engine) preparePolicies(ctx context.Context, c profile.Config, config m
 	}
 	if err = rewrite(config["dns"], []string{"detour"}); err != nil {
 		return err
-	}
-	ports := map[string]int{}
-	for i := range e.fallbackGroups {
-		for j := range e.fallbackGroups[i].members {
-			member := &e.fallbackGroups[i].members[j]
-			port := ports[member.tag]
-			if port == 0 {
-				var listener net.Listener
-				listener, err = net.Listen("tcp", "127.0.0.1:0")
-				if err != nil {
-					return err
-				}
-				e.fallbackReservations = append(e.fallbackReservations, listener)
-				port = listener.Addr().(*net.TCPAddr).Port
-				ports[member.tag] = port
-				tag := fmt.Sprintf("fallback-probe-%d", port)
-				config["inbounds"] = append(config["inbounds"].([]any), map[string]any{"type": "mixed", "tag": tag, "listen": "127.0.0.1", "listen_port": port})
-				route := config["route"].(map[string]any)
-				route["rules"] = append([]any{map[string]any{"inbound": []string{tag}, "action": "route", "outbound": member.tag}}, route["rules"].([]any)...)
-			}
-			member.port = port
-		}
 	}
 	config["outbounds"] = outbounds
 	return ctx.Err()

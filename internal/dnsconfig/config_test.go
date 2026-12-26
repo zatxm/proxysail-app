@@ -95,50 +95,7 @@ func TestDNSNativePolicyBootstrapCacheAndFakeIP(t *testing.T) {
 	c.Settings.Mode = "rule"
 	c.Settings.DNS = &s
 	c.Routing = &routing.Parsed{Rules: []routing.Rule{{Type: "DOMAIN", Value: "priority.fixture", Action: "direct"}, {Type: "DOMAIN", Value: "route.fixture", Action: "direct"}, {Type: "DOMAIN-REGEX", Value: "^route[0-9]+\\.fixture$", Action: "direct"}, {Type: "RULE-SET", Action: "direct", SetRules: []map[string]any{{"domain": []string{"set.fixture"}}, {"ip_cidr": []string{"198.18.0.0/15"}}}}}}
-	listener, _ := net.ListenPacket("udp", "127.0.0.1:0")
-	port := listener.LocalAddr().(*net.UDPAddr).Port
-	listener.Close()
-	config := map[string]any{"log": map[string]any{"level": "error"}, "dns": Build(c, true, "1.1.1.1", []string{"node.fixture"}), "inbounds": []any{map[string]any{"type": "direct", "tag": "tun-in", "listen": "127.0.0.1", "listen_port": port, "network": "udp"}}, "outbounds": []any{map[string]any{"type": "direct", "tag": "direct"}}, "route": map[string]any{"default_domain_resolver": "bootstrap", "rules": []any{map[string]any{"inbound": []string{"tun-in"}, "action": "hijack-dns"}}}}
-	raw, _ := json.Marshal(config)
-	dir := t.TempDir()
-	file := filepath.Join(dir, "dns.json")
-	os.WriteFile(file, raw, 0600)
-	logfile, _ := os.Create(filepath.Join(dir, "core.log"))
-	defer logfile.Close()
-	ctx, cancel := context.WithCancel(context.Background())
-	cmd := exec.CommandContext(ctx, core, "run", "-c", file)
-	cmd.Stdout = logfile
-	cmd.Stderr = logfile
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { cancel(); cmd.Wait() })
-	client := &dns.Client{Net: "udp", Timeout: time.Second}
-	target := fmt.Sprintf("127.0.0.1:%d", port)
-	query := func(name string) *dns.Msg {
-		t.Helper()
-		q := new(dns.Msg)
-		q.SetQuestion(name+".", dns.TypeA)
-		r, _, err := client.Exchange(q, target)
-		if err != nil {
-			b, _ := os.ReadFile(logfile.Name())
-			t.Fatalf("%s: %v %s", name, err, b)
-		}
-		return r
-	}
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		q := new(dns.Msg)
-		q.SetQuestion("ready.fixture.", dns.TypeA)
-		if _, _, err := client.Exchange(q, target); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			b, _ := os.ReadFile(logfile.Name())
-			t.Fatalf("DNS startup: %s", b)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	query, client, target := runResolver(t, core, c)
 	ip := func(name string) string {
 		r := query(name)
 		if len(r.Answer) != 1 {
@@ -212,5 +169,93 @@ func TestDNSAutoAndHighPriorityExclusions(t *testing.T) {
 	got = Build(c, false, "192.0.2.53", nil)
 	if got["final"] != "dns-direct" || got["servers"].([]any)[2].(map[string]any)["type"] != "local" {
 		t.Fatal("disconnected auto resolver", got)
+	}
+}
+
+func runResolver(t *testing.T, core string, c profile.Config) (func(string) *dns.Msg, *dns.Client, string) {
+	t.Helper()
+	listener, _ := net.ListenPacket("udp", "127.0.0.1:0")
+	port := listener.LocalAddr().(*net.UDPAddr).Port
+	listener.Close()
+	config := map[string]any{"log": map[string]any{"level": "error"}, "dns": Build(c, true, "1.1.1.1", []string{"node.fixture"}), "inbounds": []any{map[string]any{"type": "direct", "tag": "tun-in", "listen": "127.0.0.1", "listen_port": port, "network": "udp"}}, "outbounds": []any{map[string]any{"type": "direct", "tag": "direct"}}, "route": map[string]any{"default_domain_resolver": "bootstrap", "rules": []any{map[string]any{"inbound": []string{"tun-in"}, "action": "hijack-dns"}}}}
+	raw, _ := json.Marshal(config)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "dns.json")
+	os.WriteFile(file, raw, 0600)
+	logfile, _ := os.Create(filepath.Join(dir, "core.log"))
+	defer logfile.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := exec.CommandContext(ctx, core, "run", "-c", file)
+	cmd.Stdout = logfile
+	cmd.Stderr = logfile
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cancel(); cmd.Wait() })
+	client := &dns.Client{Net: "udp", Timeout: time.Second}
+	target := fmt.Sprintf("127.0.0.1:%d", port)
+	query := func(name string) *dns.Msg {
+		t.Helper()
+		q := new(dns.Msg)
+		q.SetQuestion(name+".", dns.TypeA)
+		r, _, err := client.Exchange(q, target)
+		if err != nil {
+			b, _ := os.ReadFile(logfile.Name())
+			t.Fatalf("%s: %v %s", name, err, b)
+		}
+		return r
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		q := new(dns.Msg)
+		q.SetQuestion("ready.fixture.", dns.TypeA)
+		if _, _, err := client.Exchange(q, target); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			b, _ := os.ReadFile(logfile.Name())
+			t.Fatalf("DNS startup: %s", b)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return query, client, target
+}
+
+func TestResolverPools(t *testing.T) {
+	core := os.Getenv("PROXYSAIL_TEST_CORE")
+	if core == "" {
+		t.Skip("native core required")
+	}
+	for _, parallel := range []bool{false, true} {
+		t.Run(fmt.Sprint(parallel), func(t *testing.T) {
+			primary, _ := dnsPeer(t, "192.0.2.15")
+			backup, hits := dnsPeer(t, "198.51.100.25")
+			remote, remoteHits := dnsPeer(t, "203.0.113.15")
+			s := profile.DefaultDNS()
+			s.Direct, s.DirectBackup, s.Proxy, s.ProxyRoute, s.Final = primary, backup, remote, "direct", "direct"
+			s.Hosts = "custom.test 192.0.2.3"
+			s.Policy = "DOMAIN,other.test,proxy"
+			s.Parallel, s.BlockedCIDRs, s.ClientSubnet, s.TTL = parallel, "192.0.2.0/24", "192.0.2.0/24", 17
+			if err := s.Validate(); err != nil {
+				t.Fatal(err)
+			}
+			c := profile.Default()
+			c.Settings.DNS = &s
+			query, _, _ := runResolver(t, core, c)
+			check := func(name, want string) *dns.Msg {
+				t.Helper()
+				r := query(name)
+				if len(r.Answer) != 1 || r.Answer[0].(*dns.A).A.String() != want {
+					t.Fatalf("%s got %v", name, r)
+				}
+				return r
+			}
+			r := check("pool.test", "198.51.100.25")
+			if hits.Load() == 0 || remoteHits.Load() != 0 || r.Answer[0].Header().Ttl != 17 {
+				t.Fatal("fallback, route or TTL", r)
+			}
+			check("custom.test", "192.0.2.3")
+			check("other.test", "203.0.113.15")
+		})
 	}
 }

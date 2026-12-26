@@ -8,7 +8,9 @@ import (
 	"github.com/zatxm/fego/v26/ui"
 	"github.com/zatxm/proxysail-app/internal/appmeta"
 	"github.com/zatxm/proxysail-app/internal/desktop"
+	"github.com/zatxm/proxysail-app/internal/profile"
 	"github.com/zatxm/proxysail-app/internal/routing"
+	"github.com/zatxm/proxysail-app/internal/ruledata"
 	"github.com/zatxm/proxysail-app/internal/traffic"
 )
 
@@ -135,6 +137,7 @@ func (v *nativeView) syncPopup() {
 					controls = append(controls, c)
 				}
 			}
+			clear(v.controls[len(controls):])
 			v.controls = controls
 			v.popupRoot = nil
 			v.popupError = nil
@@ -240,6 +243,11 @@ func (v *nativeView) syncPopup() {
 			} else if p.kind == "custom-rule-editor" {
 				width, height = 560, 0
 				v.customRuleEditor(box)
+			} else if p.kind == "node-batch" {
+				v.batchNodes(box)
+			} else if p.kind == "network-settings" {
+				width, height = 620, 0
+				v.networkEditor(box)
 			} else if p.kind == "tls-settings" {
 				width, height = 620, 0
 				v.tlsEditor(box)
@@ -270,7 +278,12 @@ func (v *nativeView) syncPopup() {
 				v.pack(box, v.popupError)
 			} else {
 				width, height = 500, 0
-				v.pack(box, v.dataLabel(p.title, "node-name node-title"))
+				name, code := profile.SplitNodeFlag(p.title)
+				label := v.dataLabel(name, "node-name node-title wrap")
+				if code != "" && ruledata.ValidRegion(code) {
+					label = v.box("", true, 8, false, v.countryIcon(code), label)
+				}
+				v.pack(box, label)
 				if p.bitmap != "" {
 					qr := v.create("qr", props{})
 					qr.raw = true

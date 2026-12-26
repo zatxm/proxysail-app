@@ -26,7 +26,7 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
 public final class ProxySailBridge {
-    private static final int VPN_PERMISSION = 118, PICK_FILE = 119, SAVE_FILE = 120;
+    private static final int VPN_PERMISSION = 118, PICK_FILE = 119, SAVE_FILE = 120, PICK_PHOTO = 121;
     private static volatile WeakReference<Activity> activity = new WeakReference<>(null);
     private static volatile Context context;
     private static volatile long requested;
@@ -40,6 +40,7 @@ public final class ProxySailBridge {
     }
 
     private static native void init(String home);
+    static native String options(long request);
     static native boolean attached(long request, int fd);
     static native void revoked(long request);
     static native void networkChanged(long request);
@@ -67,14 +68,14 @@ public final class ProxySailBridge {
     }
 
     public static void activityResult(int code, int result, Intent data) {
-        if (code == PICK_FILE || code == SAVE_FILE) {
+        if (code == PICK_FILE || code == SAVE_FILE || code == PICK_PHOTO) {
             String source = exportPath;
             exportPath = null;
             if (result != Activity.RESULT_OK || data == null || data.getData() == null) {
                 fileResult("");
             } else {
                 Uri uri = data.getData();
-                new Thread(() -> transferFile(uri, code == SAVE_FILE ? source : null), "ProxySail file transfer").start();
+                new Thread(() -> transferFile(uri, code == SAVE_FILE ? source : null, code == PICK_PHOTO), "ProxySail file transfer").start();
             }
             return;
         }
@@ -140,11 +141,27 @@ public final class ProxySailBridge {
         return prefs.edit().putString(ref, sealed).commit() ? "" : null;
     }
 
-    public static boolean chooseFile(String path) {
+    public static boolean chooseFile(String path, boolean photo) {
         Activity host = activity.get();
         if (host == null || host.isFinishing()) return false;
         host.runOnUiThread(() -> {
             exportPath = path;
+            if (photo) {
+                Intent pick = new Intent(Build.VERSION.SDK_INT >= 33
+                        ? android.provider.MediaStore.ACTION_PICK_IMAGES : Intent.ACTION_GET_CONTENT);
+                pick.setType("image/*");
+                try {
+                    host.startActivityForResult(pick, PICK_PHOTO);
+                } catch (RuntimeException unavailable) {
+                    try {
+                        host.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                                .addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), PICK_PHOTO);
+                    } catch (RuntimeException error) {
+                        fileResult("-");
+                    }
+                }
+                return;
+            }
             Intent intent = new Intent(path == null ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_CREATE_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
             intent.setType(path == null ? "*/*" : path.endsWith(".apk")
@@ -159,7 +176,7 @@ public final class ProxySailBridge {
         return true;
     }
 
-    private static void transferFile(Uri uri, String export) {
+    private static void transferFile(Uri uri, String export, boolean photo) {
         File imported = null;
         try {
             if (export != null) {
@@ -183,7 +200,7 @@ public final class ProxySailBridge {
             imported = new File(dir, name);
             try (InputStream in = context.getContentResolver().openInputStream(uri);
                  OutputStream out = new FileOutputStream(imported)) {
-                transfer(in, out, 512L << 20);
+                transfer(in, out, (photo ? 32L : 512L) << 20);
             }
             fileResult(imported.getAbsolutePath());
         } catch (IOException | RuntimeException error) {

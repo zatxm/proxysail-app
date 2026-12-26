@@ -17,6 +17,10 @@ import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.util.Log;
 import java.io.IOException;
+import org.json.JSONObject;
+import org.json.JSONException;
+import android.content.pm.PackageManager;
+import android.net.IpPrefix;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -40,11 +44,25 @@ public final class ProxySailVpnService extends VpnService {
         active = this;
         try {
             startForeground(NOTIFICATION, notification());
-            ParcelFileDescriptor tunnel = new Builder().setSession("ProxySail").setMtu(1500)
+            String raw = ProxySailBridge.options(id);
+            if (raw == null) throw new IllegalStateException("VPN request expired");
+            JSONObject opts = new JSONObject(raw);
+            Builder builder = new Builder().setSession("ProxySail").setMtu(opts.optInt("mtu", 1500))
                     .addAddress("172.29.45.1", 30).addAddress("fdfe:29:45::1", 126)
-                    .addRoute("0.0.0.0", 0).addRoute("::", 0)
-                    .addDnsServer("172.29.45.2").addDnsServer("fdfe:29:45::2")
-                    .setBlocking(false).establish();
+                    .addRoute("0.0.0.0", 0).addRoute("::", 0);
+            if (!opts.optBoolean("systemDNS")) builder.addDnsServer("172.29.45.2").addDnsServer("fdfe:29:45::2");
+            for (String subnet : opts.optString("exclude").trim().split("\\s+")) {
+                if (subnet.isEmpty()) continue;
+                if (Build.VERSION.SDK_INT < 33) throw new IllegalArgumentException("Excluded routes require Android 13");
+                String[] parts = subnet.split("/");
+                builder.excludeRoute(new IpPrefix(java.net.InetAddress.getByName(parts[0]), Integer.parseInt(parts[1])));
+            }
+            for (String name : opts.optString("apps").trim().split("\\s+")) {
+                if (name.isEmpty()) continue;
+                if (opts.optBoolean("allowOnly")) builder.addAllowedApplication(name);
+                else builder.addDisallowedApplication(name);
+            }
+            ParcelFileDescriptor tunnel = builder.setBlocking(false).establish();
             if (tunnel == null) throw new IllegalStateException("VPN permission revoked");
             int fd = tunnel.detachFd();
             if (!ProxySailBridge.attached(id, fd)) {
@@ -53,7 +71,7 @@ public final class ProxySailVpnService extends VpnService {
             } else {
                 watchNetwork(id);
             }
-        } catch (RuntimeException | IOException error) {
+        } catch (RuntimeException | IOException | JSONException | PackageManager.NameNotFoundException error) {
             ProxySailBridge.attached(id, -1);
             stopSelf();
         }

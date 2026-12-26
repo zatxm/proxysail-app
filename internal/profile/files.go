@@ -103,8 +103,8 @@ func EffectiveRouting(c Config) (routing.Parsed, error) {
 	if err := applyNodeRuleOverlay(&p, c); err != nil {
 		return p, err
 	}
-	c.appendUsedPolicyGroups(&p)
-	return p, nil
+	err = c.appendUsedPolicyGroups(&p)
+	return p, err
 }
 
 func ValidFileName(name string) bool {

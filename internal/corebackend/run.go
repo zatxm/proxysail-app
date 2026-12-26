@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/zatxm/proxysail-app/internal/tunmode"
 	"io"
 	"net"
 	"net/http"
@@ -106,7 +107,10 @@ func RunAttached(ctx context.Context, input io.Reader, output io.Writer, open Op
 		if err := proxysail.Check(ctx, init.Config); err != nil {
 			return fail(err)
 		}
-		device, err := open(ctx)
+		if err := init.Tunnel.Validate(); err != nil {
+			return fail(err)
+		}
+		device, err := open(tunmode.WithOptions(ctx, init.Tunnel))
 		if err != nil {
 			return fail(err)
 		}

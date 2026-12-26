@@ -39,7 +39,7 @@ func TestHomeNodeExportAndCopy(t *testing.T) {
 		})
 	}, nil)
 	finish()
-	if strings.Join(more.menuLabels(), ",") != "测速,延迟测试,导出节点,导入" || homeMore(t, v) != more {
+	if strings.Join(more.menuLabels(), ",") != "测速,延迟测试,排序与批量操作,导出节点,导入" || homeMore(t, v) != more {
 		t.Fatalf("adding the first node did not offer export in place: %v", more.menuLabels())
 	}
 	v.inputs["search"].edit("not found")
@@ -65,7 +65,7 @@ func TestHomeNodeExportAndCopy(t *testing.T) {
 	selected := u.state.Config.Selected
 	for _, name := range []string{"Local-1", "Local-2"} {
 		actions, menu := rowActions("Local")
-		if menu == nil || strings.Join(actions, ",") != "分享,更多" || strings.Join(menu.menuLabels(), ",") != "修改,复制,删除" {
+		if menu == nil || strings.Join(actions, ",") != "分享,更多" || strings.Join(menu.menuLabels(), ",") != "修改,复制,收藏,删除" {
 			t.Fatalf("local node actions are out of order: %v", actions)
 		}
 		menu.choose(t, "复制")
@@ -84,7 +84,7 @@ func TestHomeNodeExportAndCopy(t *testing.T) {
 	u.nodesDirty = true
 	pump()
 	actions, menu := rowActions("Local")
-	if menu == nil || strings.Join(actions, ",") != "更多" || strings.Join(menu.menuLabels(), ",") != "修改,分享,删除" ||
+	if menu == nil || strings.Join(actions, ",") != "更多" || strings.Join(menu.menuLabels(), ",") != "修改,分享,收藏,删除" ||
 		!slices.Contains(more.menuLabels(), "导出节点") {
 		t.Fatalf("subscription nodes must support export without a copy action: %v", actions)
 	}

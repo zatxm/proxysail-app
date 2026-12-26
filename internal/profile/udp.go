@@ -7,10 +7,12 @@ import (
 )
 
 type UDPSettings struct {
-	Relay     *bool  `json:"relay,omitempty"`
-	BlockSTUN bool   `json:"blockSTUN,omitempty"`
-	Ports     string `json:"ports,omitempty"`
-	Timeout   int    `json:"timeout,omitempty"`
+	Relay         *bool  `json:"relay,omitempty"`
+	BlockQUIC     bool   `json:"blockQUIC,omitempty"`
+	BlockNetworks string `json:"blockNetworks,omitempty"`
+	BlockSTUN     bool   `json:"blockSTUN,omitempty"`
+	Ports         string `json:"ports,omitempty"`
+	Timeout       int    `json:"timeout,omitempty"`
 }
 
 func (s UDPSettings) RelayEnabled() bool { return s.Relay == nil || *s.Relay }
@@ -44,6 +46,16 @@ func (s UDPSettings) PortRanges() ([]string, error) {
 func (s UDPSettings) Validate() error {
 	if s.Timeout < 0 || s.Timeout > 3600 {
 		return fmt.Errorf("UDP超时需在1–3600秒之间")
+	}
+	if len(s.BlockNetworks) > 80 {
+		return fmt.Errorf("网络类型无效")
+	}
+	for _, network := range strings.Fields(s.BlockNetworks) {
+		switch network {
+		case "wifi", "cellular", "ethernet", "other":
+		default:
+			return fmt.Errorf("网络类型无效")
+		}
 	}
 	_, err := s.PortRanges()
 	return err

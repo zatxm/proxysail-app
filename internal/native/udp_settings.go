@@ -8,7 +8,7 @@ import (
 func (u *UI) openUDP() { u.openDetail("udp-settings") }
 func (u *UI) editUDP() {
 	s := u.state.Config.Settings.UDP
-	for k, v := range map[string]string{"relay": strconv.FormatBool(s.RelayEnabled()), "stun": strconv.FormatBool(s.BlockSTUN), "ports": s.Ports, "timeout": strconv.Itoa(s.Seconds())} {
+	for k, v := range map[string]string{"relay": strconv.FormatBool(s.RelayEnabled()), "networks": s.BlockNetworks, "quic": strconv.FormatBool(s.BlockQUIC), "stun": strconv.FormatBool(s.BlockSTUN), "ports": s.Ports, "timeout": strconv.Itoa(s.Seconds())} {
 		u.field("udp." + k).SetText(v)
 	}
 	u.popup = &popup{kind: "udp-settings", title: "UDP"}
@@ -23,7 +23,7 @@ func (u *UI) saveUDP() {
 	}
 	relay := u.field("udp.relay").Text() == "true"
 	s := u.state.Config.Settings
-	s.UDP = profile.UDPSettings{Relay: &relay, BlockSTUN: u.field("udp.stun").Text() == "true", Ports: u.field("udp.ports").Text(), Timeout: seconds}
+	s.UDP = profile.UDPSettings{Relay: &relay, BlockNetworks: u.field("udp.networks").Text(), BlockQUIC: u.field("udp.quic").Text() == "true", BlockSTUN: u.field("udp.stun").Text() == "true", Ports: u.field("udp.ports").Text(), Timeout: seconds}
 	if err := s.Validate(); err != nil {
 		u.err = err.Error()
 		u.notify()
@@ -35,7 +35,12 @@ func (u *UI) saveUDP() {
 func (v *nativeView) udpPage() {
 	u := v.ui
 	s := func() profile.UDPSettings { return u.state.Config.Settings.UDP }
-	v.settingsSummary("udp", "UDP", u.editUDP, v.alignedSettingValue("启用转发", func() string { return v.translate(onOff(s().RelayEnabled())) }), v.alignedSettingValue("禁用STUN", func() string { return v.translate(onOff(s().BlockSTUN)) }), v.alignedSettingValue("运行端口", func() string {
+	v.settingsSummary("udp", "UDP", u.editUDP, v.alignedSettingValue("启用转发", func() string { return v.translate(onOff(s().RelayEnabled())) }), v.alignedSettingValue("禁用STUN", func() string { return v.translate(onOff(s().BlockSTUN)) }), v.alignedSettingValue("禁止 UDP 443", func() string { return v.translate(onOff(s().BlockQUIC)) }), v.alignedSettingValue("禁用 UDP 的网络", func() string {
+		if s().BlockNetworks == "" {
+			return v.translate("无")
+		}
+		return s().BlockNetworks
+	}), v.alignedSettingValue("运行端口", func() string {
 		if s().Ports == "" {
 			return v.translate("全部")
 		}
@@ -60,6 +65,8 @@ func (v *nativeView) udpEditor(box *widget) {
 	v.pack(box,
 		toggle("relay", "启用转发", "如果开启中继则使用规则配置转发UDP流量，否则全部直连转发UDP流量"),
 		toggle("stun", "禁用STUN", "开启此选项可以防止WebRTC泄漏真实IP"),
+		toggle("quic", "禁止 UDP 443", "阻止使用 UDP 443 的流量，包括常见的 HTTP/3 请求。"),
+		v.field("udp.networks", "禁用 UDP 的网络", "wifi cellular ethernet other", false),
 		v.formRow("运行端口", v.input("udp.ports", "", false, false, false)),
 		v.label("留空则允许所有端口，0则禁止所有端口", "help wrap"),
 		v.formRow("超时（秒）", v.input("udp.timeout", "30", false, false, false)))

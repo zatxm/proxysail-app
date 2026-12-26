@@ -10,7 +10,7 @@ import (
 	"github.com/zatxm/proxysail-app/internal/routing"
 )
 
-var routingTypes = []option{{"DOMAIN-SUFFIX", "域名后缀"}, {"DOMAIN", "完整域名"}, {"DOMAIN-KEYWORD", "域名关键词"}, {"DOMAIN-REGEX", "域名正则"}, {"IP-CIDR", "IPv4网段"}, {"IP-CIDR6", "IPv6网段"}, {"GEOIP", "国家地区"}, {"IP-ASN", "ASN"}, {"DST-PORT", "目标端口"}, {"NETWORK", "网络协议"}, {"RULE-SET", "规则集"}, {"DOMAIN-SET", "域名集"}, {"USER-AGENT", "User-Agent"}}
+var routingTypes = []option{{"DOMAIN-SUFFIX", "域名后缀"}, {"DOMAIN", "完整域名"}, {"DOMAIN-KEYWORD", "域名关键词"}, {"DOMAIN-REGEX", "域名正则"}, {"IP-CIDR", "IPv4网段"}, {"IP-CIDR6", "IPv6网段"}, {"GEOIP", "国家地区"}, {"IP-ASN", "ASN"}, {"DST-PORT", "目标端口"}, {"NETWORK", "网络协议"}, {"RULE-SET", "规则集"}, {"DOMAIN-SET", "域名集"}, {"USER-AGENT", "User-Agent"}, {"PROCESS-NAME", "进程名称"}, {"PROCESS-PATH", "进程路径"}, {"PROCESS-PATH-REGEX", "进程路径正则"}, {"PACKAGE-NAME", "应用包名"}, {"NETWORK-TYPE", "网络类型"}, {"WIFI-SSID", "Wi-Fi 名称"}}
 
 func (u *UI) routingFile() (profile.ConfigFile, bool) {
 	id := u.fileID
@@ -351,7 +351,7 @@ func (v *nativeView) routingTestPage() {
 			u.notify()
 			return
 		}
-		req := routing.Request{Host: strings.TrimSpace(u.field("matchHost").Text()), IP: ip, Port: port, Network: u.field("matchNetwork").Text(), Agent: u.field("matchAgent").Text()}
+		req := routing.Request{Host: strings.TrimSpace(u.field("matchHost").Text()), IP: ip, Port: port, Network: u.field("matchNetwork").Text(), Agent: u.field("matchAgent").Text(), Process: u.field("matchProcess").Text(), Path: u.field("matchPath").Text(), Package: u.field("matchPackage").Text(), NetworkType: u.field("matchType").Text(), SSID: u.field("matchSSID").Text()}
 		var output string
 		u.submit(func() error { var err error; output, err = u.backend.TestRuleRequest(req); return err }, func() { u.result = output })
 	}
@@ -370,6 +370,7 @@ func (v *nativeView) routingTestPage() {
 		field("matchPort", "目标端口", "443"),
 		v.formRow("网络协议", network),
 		field("matchAgent", "User-Agent（可选）", ""),
+		field("matchProcess", "进程名称", ""), field("matchPath", "进程路径", ""), field("matchPackage", "应用包名", ""), field("matchType", "网络类型", "wifi / cellular / ethernet / other"), field("matchSSID", "Wi-Fi 名称", ""),
 		v.box("", true, 8, false, v.spacer(), v.button("测试", "primary icon-test", false, false, test))))
 	card := v.box("panel", false, 12, false, v.box("", true, 8, false, v.icon("route"), v.label("匹配结果", "field-label")), result)
 	card.setVisible(u.result != "")
@@ -380,7 +381,7 @@ func ruleHint(kind string) string {
 	if raw := profile.RuleTypeNames[kind]; raw != "" {
 		kind = raw
 	}
-	hints := map[string]string{"DOMAIN-REGEX": `^example\.com$`, "IP-CIDR": "192.168.0.0/16", "IP-CIDR6": "2001:db8::/32", "GEOIP": "CN", "IP-ASN": "132203", "DST-PORT": "443", "NETWORK": "tcp / udp", "RULE-SET": "proxysail://geosite/cn 或 HTTPS URL", "DOMAIN-SET": "https://example.com/domains.list", "USER-AGENT": "ExampleApp*"}
+	hints := map[string]string{"DOMAIN-REGEX": `^example\.com$`, "IP-CIDR": "192.168.0.0/16", "IP-CIDR6": "2001:db8::/32", "GEOIP": "CN", "IP-ASN": "132203", "DST-PORT": "443", "NETWORK": "tcp / udp", "RULE-SET": "proxysail://geosite/cn 或 HTTPS URL", "DOMAIN-SET": "https://example.com/domains.list", "USER-AGENT": "ExampleApp*", "PROCESS-NAME": "firefox", "PROCESS-PATH": "/usr/bin/firefox", "PROCESS-PATH-REGEX": "^/usr/bin/", "PACKAGE-NAME": "org.mozilla.firefox", "NETWORK-TYPE": "wifi / cellular / ethernet", "WIFI-SSID": "Home"}
 	if hint := hints[kind]; hint != "" {
 		return hint
 	}

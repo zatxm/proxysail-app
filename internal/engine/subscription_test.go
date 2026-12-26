@@ -75,9 +75,10 @@ func TestPacketRoutesUseSelectedNode(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, mode := range []string{"global", "tun"} {
+		for _, tun := range []bool{false, true} {
+			mode := "global"
 			c := profile.Default()
-			c.Nodes, c.Selected, c.Settings.Mode = []profile.Node{n}, n.ID, mode
+			c.Nodes, c.Selected, c.Settings.Mode, c.Settings.TUN = []profile.Node{n}, n.ID, mode, tun
 			config := BuildConfig(c, "127.0.0.1:0", "test")
 			raw, err := json.Marshal(config)
 			if err != nil {

@@ -58,7 +58,7 @@ func (v *nativeView) generalPage() {
 			})
 		rows := []*widget{
 			v.generalRow("window", "启动后窗口", startup),
-			v.generalRow("window", "分辨率", resolution,
+			v.generalRow("monitor", "分辨率", resolution,
 				v.button("管理分辨率", "link icon-only icon-settings", false, false, u.editWindowPresets)),
 		}
 		if runtime.GOOS == "linux" {
@@ -69,11 +69,26 @@ func (v *nativeView) generalPage() {
 						u.notice = "窗口系统将在重启后生效。"
 					})
 				})
-			rows = append(rows, v.generalRow("window", "窗口系统", display))
+			rows = append(rows, v.generalRow("layers", "窗口系统", display))
 		}
+		login := startsOnLogin()
+		rows = append(rows, v.generalRow("login", "登录时启动", v.settingToggle("登录时启动", func() bool { return login }, func(on bool) {
+			u.savingSettings = true
+			u.submit(func() error { return setStartsOnLogin(on) }, func() { login = on })
+		})))
+		rows = append(rows, v.generalRow("tray", "启动后隐藏到托盘", v.settingToggle("启动后隐藏到托盘", func() bool { return u.state.Config.Settings.StartHidden }, func(on bool) { u.saveGeneral(func(s *profile.Settings) { s.StartHidden = on }, nil) })))
 		v.group("窗口", rows...)
 	}
 
+	intervals := []option{{"0", "关闭"}, {"1", "1 h"}, {"3", "3 h"}, {"6", "6 h"}, {"12", "12 h"}, {"24", "24 h"}, {"72", "72 h"}, {"168", "168 h"}}
+	v.group("连接",
+		v.generalRow("power", "启动时连接", v.settingToggle("启动时连接", func() bool { return u.state.Config.Settings.AutoConnect }, func(on bool) { u.saveGeneral(func(s *profile.Settings) { s.AutoConnect = on }, nil) })),
+		v.generalRow("refresh", "断开后自动重连", v.settingToggle("断开后自动重连", func() bool { return u.state.Config.Settings.Reconnect }, func(on bool) { u.saveGeneral(func(s *profile.Settings) { s.Reconnect = on }, nil) })))
+	v.group("订阅",
+		v.generalRow("rss", "启动时更新订阅", v.settingToggle("启动时更新订阅", func() bool { return u.state.Config.Settings.UpdateOnStart }, func(on bool) { u.saveGeneral(func(s *profile.Settings) { s.UpdateOnStart = on }, nil) })),
+		v.generalRow("clock", "自动更新间隔", v.generalSelect(strconv.Itoa(u.state.Config.Settings.SubscriptionHours), intervals, func(value string) {
+			u.saveGeneral(func(s *profile.Settings) { s.SubscriptionHours, _ = strconv.Atoi(value) }, nil)
+		})))
 	v.appUpdateSection()
 }
 

@@ -41,13 +41,13 @@ type Engine struct {
 	proxy   *url.URL
 	cancel  context.CancelFunc
 
-	traffic                    *traffic.Store
-	trafficQueue               *trafficQueue
-	dnsPorts                   []int
-	dnsServers                 []any
-	dnsConfig                  profile.Config
-	fallbackGroups             []fallbackGroup
-	fallbackReservations       []net.Listener
+	traffic        *traffic.Store
+	trafficQueue   *trafficQueue
+	dnsPorts       []int
+	dnsServers     []any
+	dnsConfig      profile.Config
+	fallbackGroups []fallbackGroup
+
 	front                      *proxyFront
 	path, dir, control, secret string
 	done                       chan struct{}
@@ -87,7 +87,20 @@ func (e *Engine) StartContext(ctx context.Context, c profile.Config) error {
 	node := selectedNode(c)
 	mobile := e.mobile != nil
 	ios := mobile && runtime.GOOS == "ios"
-	useTunnel := mobile || c.Settings.Mode == "tun"
+	useTunnel := mobile || c.Settings.TUN
+	opts := c.Settings.Tunnel
+	if runtime.GOOS != "linux" {
+		opts.Manual, opts.Relaxed = false, false
+	}
+	if !mobile && runtime.GOOS != "linux" {
+		opts.MTU, opts.Exclude, opts.SystemDNS = 0, "", false
+	}
+	if runtime.GOOS != "android" {
+		opts.Apps, opts.AllowOnly = "", false
+	}
+	if err := opts.Validate(); err != nil {
+		return err
+	}
 	if c.Settings.Mode != "direct" && node.ID == "" {
 		return errors.New("请先选择一个节点")
 	}
@@ -188,6 +201,9 @@ func (e *Engine) StartContext(ctx context.Context, c profile.Config) error {
 	if controlErr != nil {
 		return controlErr
 	}
+	if mobile {
+		c.Settings.Interface = ""
+	}
 	config := buildConfig(c, net.JoinHostPort("127.0.0.1", fmt.Sprint(controlPort)), e.secret, useTunnel)
 	if c.Settings.DNS != nil && (c.Settings.DNS.Persist || c.Settings.DNS.FakeIP) {
 		config["experimental"].(map[string]any)["cache_file"] = map[string]any{"enabled": true, "path": filepath.Join(e.dir, "dns-cache"), "cache_id": "proxysail", "store_dns": c.Settings.DNS.Persist, "store_fakeip": c.Settings.DNS.FakeIP}
@@ -213,9 +229,23 @@ func (e *Engine) StartContext(ctx context.Context, c profile.Config) error {
 				}
 			}
 		}
+		if opts.MTU != 0 {
+			in["mtu"] = opts.MTU
+		}
+		if opts.SystemDNS {
+			in["dns_mode"] = "disabled"
+		}
+		if opts.Manual {
+			in["auto_route"] = false
+		}
+		if opts.Manual || opts.Relaxed {
+			in["strict_route"] = false
+		}
 		config["inbounds"] = append(inbounds, in)
-		route["rules"] = append([]any{map[string]any{"inbound": []string{"tun-in"}, "port": []int{53}, "action": "hijack-dns"}}, route["rules"].([]any)...)
-		if !mobile {
+		if !opts.SystemDNS {
+			route["rules"] = append([]any{map[string]any{"inbound": []string{"tun-in"}, "port": []int{53}, "action": "hijack-dns"}}, route["rules"].([]any)...)
+		}
+		if !mobile && c.Settings.Interface == "" {
 			route["auto_detect_interface"] = true
 		}
 	}
@@ -237,13 +267,19 @@ func (e *Engine) StartContext(ctx context.Context, c profile.Config) error {
 	var record func(traffic.Entry)
 	if e.traffic != nil {
 		e.trafficQueue = newTrafficQueue(e.traffic, e.log)
-		record = e.trafficQueue.push
+		push, selected := e.trafficQueue.push, c.Selected
+		record = func(entry traffic.Entry) {
+			if entry.Kind == "proxy" && (entry.Outbound == "proxy" || entry.Outbound == "" && entry.Policy == "proxy") {
+				entry.Node = selected
+			}
+			push(entry)
+		}
 	}
 	release()
 	releaseReservations()
 	startup, cancelStartup := context.WithTimeout(runCtx, 100*time.Second)
 	defer cancelStartup()
-	request := coreipc.Request{Op: "start", Config: raw, TUN: useTunnel, Logging: e.logging(c.Settings.ProxyLog)}
+	request := coreipc.Request{Op: "start", Config: raw, TUN: useTunnel, Tunnel: opts, Logging: e.logging(c.Settings.ProxyLog)}
 	var session coreipc.Session
 	if mobile {
 		session, err = e.mobile(startup, request, record)
@@ -267,8 +303,13 @@ func (e *Engine) StartContext(ctx context.Context, c profile.Config) error {
 		go monitorFallback(e.control, e.secret, e.done, group)
 	}
 	e.dnsPorts = ports
-	e.dnsServers = config["dns"].(map[string]any)["servers"].([]any)
-	e.dnsConfig = c
+	e.dnsServers = probeServers(config["dns"].(map[string]any))
+	e.dnsConfig = profile.Config{Selected: c.Selected, Settings: profile.Settings{Mode: c.Settings.Mode, TUN: c.Settings.TUN, DNS: c.Settings.DNS}}
+	for _, n := range c.Nodes {
+		if n.ID == c.Selected || c.Settings.DNS != nil && n.ID == c.Settings.DNS.ProxyNode {
+			e.dnsConfig.Nodes = append(e.dnsConfig.Nodes, profile.Node{ID: n.ID, Name: n.Name})
+		}
+	}
 	if useFront {
 		e.front, err = newProxyFront(publicPort, c.Settings.Port, c.ForceProxyPort, c.ForceDirectPort, *c.Routing, c.Settings.Proxy, c.PolicyPorts, e.path)
 		if err != nil {
@@ -295,7 +336,7 @@ func (e *Engine) cleanup() {
 		close(e.done)
 		e.done = nil
 	}
-	e.closePolicies()
+	e.fallbackGroups = nil
 	if e.front != nil {
 		e.front.Close()
 		e.front = nil

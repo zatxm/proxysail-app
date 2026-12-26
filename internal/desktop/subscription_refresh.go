@@ -21,7 +21,7 @@ func (a *App) refresh(sub profile.Subscription, expected *profile.Subscription) 
 			a.log.Warn("subscription update failed", zap.String("stage", stage))
 		}
 	}()
-	nodes, rules, err := a.subscriptionNodes(sub)
+	nodes, rules, err := a.subscriptionNodes(&sub)
 	if err != nil {
 		return 0, err
 	}
@@ -117,6 +117,7 @@ func reconcileSubscription(old, next []profile.Node, preferred map[string]bool) 
 				next[i] = old[j]
 			} else {
 				next[i].ID = old[j].ID
+				next[i].Favorite = old[j].Favorite
 				// Keep the user's override across a credential or address rotation.
 				if mode := old[j].TextOption("fragment-mode"); mode != "" && next[i].Option("fragment-mode") == nil &&
 					old[j].Kind() == next[i].Kind() && old[j].UsesQUIC() == next[i].UsesQUIC() {

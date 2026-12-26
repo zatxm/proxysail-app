@@ -15,6 +15,9 @@ func (a *App) SavePolicyGroup(group profile.PolicyGroup) error {
 	defer a.mu.Unlock()
 
 	c := a.config
+	if _, err := group.Resolve(c.Nodes); err != nil {
+		return err
+	}
 	c.PolicyGroups = slices.Clone(c.PolicyGroups)
 	if group.ID == "" {
 		group.ID = profile.ID()

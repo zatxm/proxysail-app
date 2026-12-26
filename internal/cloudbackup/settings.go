@@ -27,6 +27,7 @@ var Categories = []string{AppCategory, NodesCategory, ProxyCategory, TransportCa
 
 type dataSettings struct {
 	ProxyLog, DNSLog bool
+	RedactLogs       bool
 	LogRetention     int
 }
 
@@ -34,17 +35,17 @@ func SettingsRecords(s profile.Settings) (Records, error) {
 	values := map[string]any{
 		settingsRecord: profile.Settings{
 			Language: s.Language, Appearance: s.Appearance, SpeedURL: s.SpeedURL, TestURL: s.TestURL,
-			TestTimeout: s.TestTimeout, TestConcurrency: s.TestConcurrency, UpdateOnStart: s.UpdateOnStart,
+			TestTimeout: s.TestTimeout, TestConcurrency: s.TestConcurrency, UpdateOnStart: s.UpdateOnStart, SubscriptionHours: s.SubscriptionHours, AutoConnect: s.AutoConnect, Reconnect: s.Reconnect,
 		},
 		deviceRecord: profile.Settings{
-			StartupWindow: s.StartupWindow, WindowSizes: s.WindowSizes, WindowPreset: s.WindowPreset,
+			StartHidden: s.StartHidden, StartupWindow: s.StartupWindow, WindowSizes: s.WindowSizes, WindowPreset: s.WindowPreset,
 			Display: s.Display, AutoCheckUpdates: s.AutoCheckUpdates, UpdateViaProxy: s.UpdateViaProxy,
 		},
-		proxyRecord:     profile.Settings{Port: s.Port, Proxy: s.Proxy, Mode: s.Mode},
+		proxyRecord:     profile.Settings{Tunnel: s.Tunnel, Sniff: s.Sniff, SniffExclude: s.SniffExclude, BypassLAN: s.BypassLAN, Interface: s.Interface, Port: s.Port, Proxy: s.Proxy, Mode: s.Mode, SystemProxy: s.SystemProxy, TUN: s.TUN},
 		transportRecord: profile.Settings{TCP: s.TCP, UDP: s.UDP, TLS: s.TLS},
 		routingRecord:   profile.Settings{RuleAutoUpdate: s.RuleAutoUpdate, RuleUpdateDays: s.RuleUpdateDays, RuleRegion: s.RuleRegion},
 		dnsRecord:       profile.Settings{DNS: s.DNS},
-		dataRecord:      dataSettings{s.ProxyLog, s.DNSLog, s.LogRetention},
+		dataRecord:      dataSettings{s.ProxyLog, s.DNSLog, s.RedactLogs, s.LogRetention},
 	}
 	result := make(Records, len(values))
 	for key, value := range values {
@@ -69,14 +70,18 @@ func ApplySettingsRecords(records Records, s *profile.Settings) error {
 		}
 		switch key {
 		case settingsRecord:
+			s.SubscriptionHours, s.AutoConnect, s.Reconnect = saved.SubscriptionHours, saved.AutoConnect, saved.Reconnect
 			s.Language, s.Appearance, s.UpdateOnStart = saved.Language, saved.Appearance, saved.UpdateOnStart
 			s.SpeedURL, s.TestURL = saved.SpeedURL, saved.TestURL
 			s.TestTimeout, s.TestConcurrency = saved.TestTimeout, saved.TestConcurrency
 		case deviceRecord:
+			s.StartHidden = saved.StartHidden
 			s.StartupWindow, s.WindowSizes, s.WindowPreset, s.Display = saved.StartupWindow, saved.WindowSizes, saved.WindowPreset, saved.Display
 			s.AutoCheckUpdates, s.UpdateViaProxy = saved.AutoCheckUpdates, saved.UpdateViaProxy
 		case proxyRecord:
+			s.Tunnel, s.Sniff, s.SniffExclude, s.BypassLAN, s.Interface = saved.Tunnel, saved.Sniff, saved.SniffExclude, saved.BypassLAN, saved.Interface
 			s.Port, s.Proxy, s.Mode = saved.Port, saved.Proxy, saved.Mode
+			s.SystemProxy, s.TUN = saved.SystemProxy, saved.TUN
 		case transportRecord:
 			s.TCP, s.UDP, s.TLS = saved.TCP, saved.UDP, saved.TLS
 		case routingRecord:
@@ -90,6 +95,7 @@ func ApplySettingsRecords(records Records, s *profile.Settings) error {
 		if err := json.Unmarshal(raw, &saved); err != nil {
 			return err
 		}
+		s.RedactLogs = saved.RedactLogs
 		s.ProxyLog, s.DNSLog, s.LogRetention = saved.ProxyLog, saved.DNSLog, saved.LogRetention
 	}
 	return nil

@@ -436,6 +436,21 @@ func (w *widget) paintLineIcon(p *ui.Painter, icon string) {
 			ring(0, 1.5, 2.6)
 			line(1.9, 3.4, 4, 5.4)
 		}
+	case "login":
+		path(pair(1, -7), pair(7, -7), pair(7, 7), pair(1, 7))
+		line(-8, 0, 2, 0)
+		path(pair(-2, -4), pair(2, 0), pair(-2, 4))
+	case "tray":
+		path(pair(-7, 2), pair(-7, 6), pair(7, 6), pair(7, 2))
+		line(0, -7, 0, 2)
+		path(pair(-4, -2), pair(0, 2), pair(4, -2))
+	case "power":
+		arc(0, 0.5, 6.5, -math.Pi/3, 4*math.Pi/3)
+		line(0, -8, 0, 0)
+	case "rss":
+		p.Circle(x-5.5, y+5.5, 1.5, c)
+		arc(-7, 7, 8, -math.Pi/2, 0)
+		arc(-7, 7, 14, -math.Pi/2, 0)
 	case "sun", "settings":
 		if icon == "sun" {
 			ring(0, 0, 3.6)
@@ -537,6 +552,13 @@ func (w *widget) paintLineIcon(p *ui.Painter, icon string) {
 		path(pair(4, -5), pair(4, -7), pair(-7, -7), pair(-7, 4), pair(-5, 4))
 	case "folder":
 		path(pair(-7, -6), pair(-1, -6), pair(1, -3), pair(8, -3), pair(6, 7), pair(-7, 7), pair(-7, -6))
+	case "scan":
+		for _, i := range []float32{-1, 1} {
+			for _, j := range []float32{-1, 1} {
+				path(pair(4*i, 8*j), pair(8*i, 8*j), pair(8*i, 4*j))
+			}
+		}
+		line(-6, 0, 6, 0)
 	case "monitor":
 		path(pair(-8, -6), pair(8, -6), pair(8, 4), pair(-8, 4), pair(-8, -6))
 		line(0, 4, 0, 7)

@@ -258,7 +258,7 @@ func TestFullSettingsTransfer(t *testing.T) {
 	c.Rules = []profile.Rule{{ID: "custom", Type: "domain", Value: "direct.example", Action: "direct"}}
 	off, read := false, 8192
 	s := &c.Settings
-	s.Port, s.Mode, s.Language, s.Appearance = 32108, "tun", "en", "dark"
+	s.Port, s.Mode, s.Language, s.Appearance, s.TUN = 32108, "global", "en", "dark", true
 	s.AutoSelectGroups = []string{"", "subscription"}
 	s.UpdateOnStart, s.ProxyLog, s.DNSLog, s.LogRetention = true, true, true, 17
 	s.RuleAutoUpdate, s.RuleUpdateDays, s.RuleRegion = &off, 6, "us"

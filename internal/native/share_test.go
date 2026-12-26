@@ -8,6 +8,14 @@ import (
 	"github.com/zatxm/proxysail-app/internal/profile"
 )
 
+func TestPlainNodeName(t *testing.T) {
+	for name, want := range map[string]string{"东京": "东京", "🇯🇵 东京": "[JP] 东京", "🇯🇵": "JP"} {
+		if got := plainNodeName(name); got != want {
+			t.Errorf("plainNodeName(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
+
 func TestNativeWindowSharingPortAndNotifications(t *testing.T) {
 	u := testUI(t)
 	u.notify = requestIdle
@@ -35,10 +43,18 @@ func TestNativeWindowSharingPortAndNotifications(t *testing.T) {
 			t.Fatal("job failed", u.err)
 		}
 	}
-	u.share("node", u.state.Config.Nodes[0].ID, "分享测试")
+	u.share("node", u.state.Config.Nodes[0].ID, "🇯🇵 分享测试")
 	wait()
 	if u.popup == nil || v.popupRoot == nil || !strings.HasPrefix(u.popup.link, "ss://") || u.popup.bitmap == "" {
 		t.Fatal("share modal or QR missing")
+	}
+	var title, flag bool
+	for _, w := range v.widgets {
+		title = title || w.kind == "label" && w.text == "分享测试"
+		flag = flag || hasClass(w.classes, "country-flag") && w.tooltip == "JP"
+	}
+	if !title || !flag {
+		t.Fatal("share title should render the flag separately from the name")
 	}
 	hasCopy := false
 	for _, c := range v.controls {

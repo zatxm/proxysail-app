@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/zatxm/fego/v26/ui"
+	"github.com/zatxm/proxysail-app/internal/profile"
 )
 
 //go:embed flags.png
@@ -20,6 +21,15 @@ var flagAtlas = sync.OnceValue(func() image.Image {
 	}
 	return img
 })
+
+// Keep names distinguishable in text-only controls without requiring an emoji font.
+func plainNodeName(name string) string {
+	label, code := profile.SplitNodeFlag(name)
+	if code == "" || label == strings.ToUpper(code) {
+		return label
+	}
+	return "[" + strings.ToUpper(code) + "] " + label
+}
 
 func (v *nativeView) countryIcon(code string) *widget {
 	w := v.box("country-flag", false, 0, false)

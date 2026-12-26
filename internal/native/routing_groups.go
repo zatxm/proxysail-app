@@ -16,11 +16,16 @@ func (u *UI) editRoutingGroup(group *profile.PolicyGroup) {
 	g := routing.Group{Type: "select", Selected: "proxy", Members: []string{"proxy"}, URL: profile.TestURLs[0], Interval: 600}
 	if group != nil {
 		title, id, g = "修改", group.ID, group.Group
-		if g.Selected == "" {
+		if g.Selected == "" && len(g.Members) > 0 {
 			g.Selected = g.Members[0]
 		}
 	}
+	pattern, region := "", ""
+	if group != nil {
+		pattern, region = group.MatchName, group.Region
+	}
 	for key, value := range map[string]string{
+		"pattern": pattern, "region": region,
 		"id": id, "name": g.Name, "type": g.Type, "members": strings.Join(g.Members, "\n"), "selected": g.Selected,
 		"interval": strconv.Itoa(g.Interval), "tolerance": strconv.Itoa(g.Tolerance),
 	} {
@@ -62,8 +67,10 @@ func (u *UI) saveRoutingGroup() {
 		g.Interval, intervalErr = strconv.Atoi(u.field("group.interval").Text())
 		g.Tolerance, toleranceErr = strconv.Atoi(u.field("group.tolerance").Text())
 		g.Members = groupMembers(u.field("group.members").Text())
+		g.MatchName = strings.TrimSpace(u.field("group.pattern").Text())
+		g.Region = strings.ToLower(strings.TrimSpace(u.field("group.region").Text()))
 		g.URL = u.connectivityTarget("group.test")
-		if len(g.Members) == 0 || len(g.Members) > 200 {
+		if len(g.Members) == 0 && g.MatchName == "" && g.Region == "" || len(g.Members) > 200 {
 			u.err = "请选择1–200个测速节点"
 			u.notify()
 			return
@@ -92,10 +99,7 @@ func groupMembers(text string) []string {
 func (v *nativeView) routingGroupFields(box *widget) {
 	u := v.ui
 	kind := u.field("group.type").Text()
-	types := []option{{"select", "手动选择"}, {"url-test", "自动测速"}}
-	if kind == "fallback" {
-		types = append(types, option{"fallback", "故障转移"})
-	}
+	types := []option{{"select", "手动选择"}, {"url-test", "自动测速"}, {"fallback", "故障转移"}, {"rotate", "定时轮换"}}
 	name := v.input("group.name", "", false, false, false)
 	name.setExpand(true)
 	mode := v.selectWidget(kind, types, false, func(value string) {
@@ -119,13 +123,17 @@ func (v *nativeView) routingGroupFields(box *widget) {
 		v.inputs["group.selected"] = choice
 		v.pack(box, v.formRow("默认策略", choice))
 	} else {
-		v.pack(box, v.groupTestMembers(), v.urlFields("group.test", profile.TestURLs))
+		v.pack(box, v.groupTestMembers(), v.field("group.pattern", "自动加入名称匹配的节点（正则）", "", false), v.field("group.region", "国家/地区代码（可选）", "JP", false),
+			v.label("设置任一条件后，匹配的节点会和勾选的节点一起参与测速。", "help wrap"), v.urlFields("group.test", profile.TestURLs))
 		numeric := func(key, title, unit string) *widget {
 			input := v.input(key, "", false, false, false)
 			input.setExpand(true)
 			return v.formRow(title, input, v.label(unit, "help"))
 		}
-		v.pack(box, numeric("group.interval", "测速间隔", "秒"), numeric("group.tolerance", "切换公差", "毫秒"))
+		v.pack(box, numeric("group.interval", "测速间隔", "秒"))
+		if kind == "url-test" {
+			v.pack(box, numeric("group.tolerance", "切换公差", "毫秒"))
+		}
 	}
 	v.dialogActions(box, u.saveRoutingGroup)
 }
@@ -176,7 +184,15 @@ func (v *nativeView) routingGroupsPage() {
 			if g.Type == "fallback" {
 				method = "故障转移"
 			}
-			info = v.translate(method) + " · " + fmt.Sprintf(v.translate("%d项"), len(g.Members))
+			if g.Type == "rotate" {
+				method = "定时轮换"
+			}
+			resolved, err := g.Resolve(u.state.Config.Nodes)
+			if err != nil {
+				info = err.Error()
+			} else {
+				info = v.translate(method) + " · " + fmt.Sprintf(v.translate("%d项"), len(resolved.Members))
+			}
 		} else if info == "" {
 			info = u.policyText(g.Members[0])
 		}

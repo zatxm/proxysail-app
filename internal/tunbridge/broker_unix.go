@@ -6,11 +6,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/goccy/go-json"
+	"github.com/zatxm/proxysail-app/internal/tunmode"
 	"io"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync"
 	"time"
@@ -91,6 +94,15 @@ func Open(ctx context.Context, executable string) (*Device, error) {
 	c.SetDeadline(deadline)
 	stopConnection := context.AfterFunc(ctx, func() { c.Close() })
 	defer stopConnection()
+	if runtime.GOOS == "linux" {
+		data, err := json.Marshal(tunmode.FromContext(ctx))
+		if err != nil {
+			return nil, err
+		}
+		if err = writeFrame(c, data); err != nil {
+			return nil, err
+		}
+	}
 	info, err := receiveInfo(c)
 	if err != nil {
 		return nil, err
@@ -134,6 +146,23 @@ func Run(ctx context.Context, args []string) error {
 		return errors.New("TUN broker caller UID mismatch")
 	}
 	c.SetWriteDeadline(time.Now().Add(15 * time.Second))
+	if runtime.GOOS == "linux" {
+		c.SetReadDeadline(time.Now().Add(5 * time.Second))
+		var buf [8192]byte
+		n, err := readFrame(c, buf[:])
+		if err != nil {
+			return err
+		}
+		var opts tunmode.Options
+		if err = json.Unmarshal(buf[:n], &opts); err != nil {
+			return err
+		}
+		if err = opts.Validate(); err != nil {
+			return err
+		}
+		ctx = tunmode.WithOptions(ctx, opts)
+		c.SetReadDeadline(time.Time{})
+	}
 	info, lease, err := openHostTUN(ctx)
 	if err != nil {
 		_ = sendInfo(c, info, err)

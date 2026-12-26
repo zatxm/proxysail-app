@@ -67,6 +67,7 @@ type control struct {
 }
 
 type nativeView struct {
+	flowList                                            *widget
 	lastWindow                                          windowState
 	tray                                                *fego.Tray
 	logger                                              *zap.Logger
@@ -250,6 +251,10 @@ func Run(backend *desktop.App, logger *zap.Logger) error {
 					v.window.SetSize(initial.Width, initial.Height)
 				}
 			}
+			if !mobile && v.tray != nil && u.state.Config.Settings.StartHidden {
+				v.window.Hide()
+			}
+			u.startAutomation()
 			u.checkAppUpdate(true)
 			releaseMemory()
 		})

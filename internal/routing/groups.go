@@ -22,8 +22,8 @@ func parseGroup(text string) (Group, error) {
 	}
 	fields := strings.Split(rest, ",")
 	g.Type = strings.TrimSpace(fields[0])
-	if g.Type != "select" && g.Type != "url-test" && g.Type != "fallback" {
-		return g, fmt.Errorf("策略组类型支持select、url-test、fallback")
+	if g.Type != "select" && g.Type != "url-test" && g.Type != "fallback" && g.Type != "rotate" {
+		return g, fmt.Errorf("策略组类型支持select、url-test、fallback、rotate")
 	}
 	for _, raw := range fields[1:] {
 		raw = strings.TrimSpace(raw)
@@ -79,7 +79,7 @@ func (g Group) Text() string {
 	if g.Selected != "" && g.Type == "select" {
 		text += ",policy-select-name=" + g.Selected
 	}
-	if g.Type == "url-test" || g.Type == "fallback" {
+	if g.Type == "url-test" || g.Type == "fallback" || g.Type == "rotate" {
 		text += fmt.Sprintf(",url=%s,interval=%d,tolerance=%d", g.URL, g.Interval, g.Tolerance)
 	}
 	return text

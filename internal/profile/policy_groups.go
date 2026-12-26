@@ -2,6 +2,7 @@ package profile
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -9,6 +10,8 @@ import (
 )
 
 type PolicyGroup struct {
+	MatchName  string `json:"matchName,omitempty"`
+	Region     string `json:"region,omitempty"`
 	ID         string `json:"id"`
 	Source     string `json:"source,omitempty"`
 	SourceName string `json:"sourceName,omitempty"`
@@ -158,7 +161,16 @@ func (c Config) ValidatePolicyGroups() error {
 		if strings.ContainsAny(g.URL, ",\r\n\x00") {
 			return fmt.Errorf("策略组成员或测试URL无效")
 		}
-		if _, err := routing.Parse("[Proxy Group]\n" + g.Text()); err != nil {
+		pattern, err := g.filter()
+		if err != nil {
+			return err
+		}
+		// An empty feed must not prevent loading the user's settings.
+		def := g.Group
+		if pattern != nil && len(def.Members) == 0 {
+			def.Members = []string{"proxy"}
+		}
+		if _, err := routing.Parse("[Proxy Group]\n" + def.Text()); err != nil {
 			return err
 		}
 		groups[g.Ref()], names[g.Name] = g, true
@@ -286,7 +298,10 @@ func (c Config) ExportRoutingConfig(content string) (string, error) {
 	content = routing.RewritePolicies(content, p, resolve)
 	definitions := make([]string, 0, len(groups))
 	for _, shared := range groups {
-		g := shared.Group
+		g, err := shared.Resolve(c.Nodes)
+		if err != nil {
+			return "", err
+		}
 		g.Name = names[shared.Ref()]
 		g.Members = slices.Clone(g.Members)
 		for i := range g.Members {
@@ -299,9 +314,10 @@ func (c Config) ExportRoutingConfig(content string) (string, error) {
 }
 
 // appendUsedPolicyGroups keeps an unrelated group edit from restarting a connection.
-func (c Config) appendUsedPolicyGroups(p *routing.Parsed) {
+func (c Config) appendUsedPolicyGroups(p *routing.Parsed) error {
+	var first error
 	if len(c.PolicyGroups) == 0 {
-		return
+		return nil
 	}
 	byRef := make(map[string]PolicyGroup, len(c.PolicyGroups))
 	for _, g := range c.PolicyGroups {
@@ -314,7 +330,13 @@ func (c Config) appendUsedPolicyGroups(p *routing.Parsed) {
 			return
 		}
 		delete(byRef, ref)
-		def := g.Group
+		def, err := g.Resolve(c.Nodes)
+		if err != nil {
+			if first == nil {
+				first = err
+			}
+			return
+		}
 		def.Name, def.Line = ref, 0
 		p.Groups = append(p.Groups, def)
 		for _, child := range def.Members {
@@ -337,4 +359,45 @@ func (c Config) appendUsedPolicyGroups(p *routing.Parsed) {
 			}
 		}
 	}
+	return first
+}
+
+func (g PolicyGroup) filter() (*regexp.Regexp, error) {
+	if g.MatchName == "" && g.Region == "" {
+		return nil, nil
+	}
+	if g.Type == "select" || len(g.MatchName) > 256 || g.Region != "" && CountryFlag(g.Region) == "" {
+		return nil, fmt.Errorf("策略组筛选条件无效")
+	}
+	pattern, err := regexp.Compile(g.MatchName)
+	if err != nil {
+		return nil, fmt.Errorf("节点名称正则无效")
+	}
+	return pattern, nil
+}
+
+// Resolve uses the current subscription members whenever the route table is built.
+func (g PolicyGroup) Resolve(nodes []Node) (routing.Group, error) {
+	def := g.Group
+	pattern, err := g.filter()
+	if err != nil || pattern == nil {
+		return def, err
+	}
+	def.Members = slices.Clone(def.Members)
+	for _, n := range nodes {
+		if g.Region != "" && NodeFlagCountry(n.Flag) != g.Region || !pattern.MatchString(n.Name) {
+			continue
+		}
+		ref := "node:" + n.ID
+		if !slices.Contains(def.Members, ref) {
+			def.Members = append(def.Members, ref)
+		}
+		if len(def.Members) > 200 {
+			return def, fmt.Errorf("请选择1–200个测速节点")
+		}
+	}
+	if len(def.Members) == 0 {
+		return def, fmt.Errorf("策略组没有匹配的节点：%s", g.Name)
+	}
+	return def, nil
 }

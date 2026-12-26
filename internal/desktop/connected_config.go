@@ -52,18 +52,28 @@ func (a *App) checkActiveNode(c profile.Config) error {
 
 func sameNodeConnection(a, b profile.Node) bool {
 	a.Flag, b.Flag = "", ""
+	a.Favorite, b.Favorite = false, false
 	return reflect.DeepEqual(a, b)
 }
 
 // A feed may change order or replace unrelated nodes on every refresh.
 // Restart only if a node actually used by the current routing table changed.
 func policyNodesChanged(previous, next profile.Config) bool {
-	if next.Settings.Mode != "rule" || slices.EqualFunc(previous.Nodes, next.Nodes, sameNodeConnection) {
+	if next.Settings.Mode != "rule" || slices.EqualFunc(previous.Nodes, next.Nodes, func(a, b profile.Node) bool { return a.Flag == b.Flag && sameNodeConnection(a, b) }) {
 		return false
 	}
 	p, err := profile.EffectiveRouting(previous)
 	if err != nil {
 		return true
+	}
+	for _, group := range previous.PolicyGroups {
+		if group.MatchName != "" || group.Region != "" {
+			current, err := profile.EffectiveRouting(next)
+			if err != nil || !reflect.DeepEqual(p.Groups, current.Groups) {
+				return true
+			}
+			break
+		}
 	}
 	targets := map[string]bool{}
 	add := func(ref string) {
@@ -95,6 +105,7 @@ func policyNodesChanged(previous, next profile.Config) bool {
 		for _, n := range nodes {
 			if targets["node:"+n.ID] || targets[n.Name] {
 				n.Flag = ""
+				n.Favorite = false
 				found[n.ID] = n
 			}
 		}
@@ -115,7 +126,15 @@ func (a *App) applyConnectedConfig(c profile.Config, force bool, restoreData fun
 	}
 	previous := a.config
 	nodeTargetsChanged := a.checkActiveNode(c) != nil || policyNodesChanged(previous, c)
-	restart := force && c.Settings.Mode == "rule" || nodeTargetsChanged || !reflect.DeepEqual(c.Settings.UDP, previous.Settings.UDP) || c.Settings.TLS != previous.Settings.TLS || !reflect.DeepEqual(c.Settings.TCP, previous.Settings.TCP) || !reflect.DeepEqual(c.Settings.DNS, previous.Settings.DNS) || c.Selected != previous.Selected || c.Settings.Port != previous.Settings.Port || c.Settings.Mode != previous.Settings.Mode || c.Settings.Proxy != previous.Settings.Proxy
+	oldSettings, nextSettings := previous.Settings, c.Settings
+	restart := force && nextSettings.Mode == "rule" || nodeTargetsChanged || c.Selected != previous.Selected ||
+		nextSettings.Tunnel != oldSettings.Tunnel || nextSettings.TUN != oldSettings.TUN ||
+		nextSettings.Sniff != oldSettings.Sniff || nextSettings.SniffExclude != oldSettings.SniffExclude ||
+		nextSettings.BypassLAN != oldSettings.BypassLAN || nextSettings.Interface != oldSettings.Interface ||
+		nextSettings.Port != oldSettings.Port || nextSettings.Mode != oldSettings.Mode ||
+		nextSettings.Proxy != oldSettings.Proxy || nextSettings.TLS != oldSettings.TLS ||
+		!reflect.DeepEqual(nextSettings.UDP, oldSettings.UDP) || !reflect.DeepEqual(nextSettings.TCP, oldSettings.TCP) ||
+		!reflect.DeepEqual(nextSettings.DNS, oldSettings.DNS)
 	if !restart && c.Settings.Mode == "rule" && (c.ActiveFile != previous.ActiveFile || !reflect.DeepEqual(c.Files, previous.Files) || !reflect.DeepEqual(c.Rules, previous.Rules) || !reflect.DeepEqual(c.RuleOverlays, previous.RuleOverlays) || !reflect.DeepEqual(c.PolicyGroups, previous.PolicyGroups) || c.Settings.RuleRegion != previous.Settings.RuleRegion) {
 		old, err := profile.EffectiveRouting(previous)
 		if err != nil {
@@ -127,7 +146,7 @@ func (a *App) applyConnectedConfig(c profile.Config, force bool, restoreData fun
 		}
 		restart = !reflect.DeepEqual(old, next)
 	}
-	proxyChanged := c.Settings.SystemProxy != previous.Settings.SystemProxy || c.Settings.Port != previous.Settings.Port || c.Settings.Mode != previous.Settings.Mode
+	proxyChanged := c.Settings.SystemProxy != previous.Settings.SystemProxy || c.Settings.SystemProxy && c.Settings.Port != previous.Settings.Port
 	if !restart && !proxyChanged {
 		return noop, nil
 	}
@@ -147,7 +166,7 @@ func (a *App) applyConnectedConfig(c profile.Config, force bool, restoreData fun
 			if err := a.proxy.Restore(); err != nil {
 				return err
 			}
-			if config.Settings.SystemProxy && config.Settings.Mode != "tun" {
+			if config.Settings.SystemProxy {
 				return a.proxy.Enable(config.Settings.Port)
 			}
 		}

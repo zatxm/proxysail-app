@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/goccy/go-json"
 	"github.com/miekg/dns"
@@ -36,7 +38,7 @@ func (e *Engine) DNSDiagnostics(ctx context.Context, c profile.Config) (string, 
 	if path == "" && !mobile {
 		return "", ErrNoDNSCore
 	}
-	tunnel := mobile || c.Settings.Mode == "tun"
+	tunnel := mobile || c.Settings.TUN
 	s := profile.EffectiveDNS(c, tunnel)
 	var lines []string
 	if connected {
@@ -69,19 +71,57 @@ func (e *Engine) DNSDiagnostics(ctx context.Context, c profile.Config) (string, 
 		}
 		defer backend.Close()
 
-		servers = d["servers"].([]any)
+		servers = probeServers(d)
 	}
-	if len(ports) != 3 || len(servers) < 3 {
+	if len(ports) < 3 || len(servers) != len(ports) {
 		return "", fmt.Errorf("DNS检测服务不可用")
 	}
-	for i, label := range []string{"引导DNS", "直连DNS", "代理DNS"} {
+	type result struct {
+		probe   dnscheck.Probe
+		elapsed time.Duration
+		ok      int
+	}
+	results := make([]result, len(ports))
+	var wg sync.WaitGroup
+	for i, port := range ports {
+		if !connected && strings.HasPrefix(servers[i].(map[string]any)["tag"].(string), "dns-proxy") {
+			continue
+		}
+		wg.Go(func() {
+			r := &results[i]
+			for range 3 {
+				started := time.Now()
+				probe := dnscheck.Query(ctx, "tcp", fmt.Sprintf("127.0.0.1:%d", port), "example.com", dns.TypeA)
+				if probe.Error == "" {
+					r.elapsed += time.Since(started)
+					r.ok++
+				}
+				if probe.Error == "" || r.ok == 0 {
+					r.probe = probe
+				}
+			}
+		})
+	}
+	wg.Wait()
+	for i := range ports {
+		tag := servers[i].(map[string]any)["tag"].(string)
+		label := "引导DNS"
+		viaProxy := strings.HasPrefix(tag, "dns-proxy")
+		if viaProxy {
+			label = "代理DNS"
+		} else if i != 0 {
+			label = "直连DNS"
+		}
+		if _, suffix, ok := strings.Cut(tag, "-alt-"); ok {
+			label += " #" + suffix
+		}
 		server := servers[i].(map[string]any)
 		address := fmt.Sprint(server["server"])
 		if server["type"] == "local" {
 			address = i18n.Text(c.Settings.Language, "system（由系统解析器选择）")
 		}
 		route := "DIRECT"
-		if i == 2 {
+		if viaProxy {
 			route = s.ProxyRoute
 			if route == "node" {
 				route = i18n.Text(c.Settings.Language, "指定节点")
@@ -104,11 +144,17 @@ func (e *Engine) DNSDiagnostics(ctx context.Context, c profile.Config) (string, 
 			}
 		}
 		lines = append(lines, fmt.Sprintf("\n%s\n%s · %s\n配置出口：%s", label, server["type"], address, route))
-		if i == 2 && !connected {
+		if viaProxy && !connected {
 			lines = append(lines, "未检测：请先连接")
 			continue
 		}
-		probe := dnscheck.Query(ctx, "tcp", fmt.Sprintf("127.0.0.1:%d", ports[i]), "example.com", dns.TypeA)
+		r := results[i]
+		probe := r.probe
+		if r.ok == 0 {
+			lines = append(lines, "0/3")
+		} else {
+			lines = append(lines, fmt.Sprintf("%d/3 · %d ms", r.ok, (r.elapsed/time.Duration(r.ok)).Milliseconds()))
+		}
 		if probe.Error != "" {
 			lines = append(lines, "查询失败："+probe.Error)
 		} else {
@@ -192,8 +238,30 @@ func (e *Engine) DNSDiagnostics(ctx context.Context, c profile.Config) (string, 
 	return report.String(), nil
 }
 
+func probeServers(d map[string]any) []any {
+	var out []any
+	for _, server := range d["servers"].([]any) {
+		tag := server.(map[string]any)["tag"].(string)
+		if tag == "bootstrap" || tag == "dns-direct" || tag == "dns-proxy" || strings.HasPrefix(tag, "dns-direct-alt-") || strings.HasPrefix(tag, "dns-proxy-alt-") {
+			out = append(out, server)
+		}
+	}
+	return out
+}
+
 // Private loopback listeners isolate resolver probes from normal DNS policy and cache.
 func configureDNSChecks(config map[string]any) ([]int, func(), error) {
+	d := config["dns"].(map[string]any)
+	dnsRules, _ := d["rules"].([]any)
+	evaluations := 0
+	for _, item := range dnsRules {
+		if item.(map[string]any)["action"] == "evaluate" {
+			evaluations++
+		}
+	}
+	if evaluations > 64 {
+		return nil, nil, errors.New("DNS查询规则超过64条，请减少备用解析器或合并相邻的同类域名策略")
+	}
 	var listeners []net.Listener
 	release := func() {
 		for _, l := range listeners {
@@ -203,7 +271,8 @@ func configureDNSChecks(config map[string]any) ([]int, func(), error) {
 	var ports []int
 	var rules []any
 	var tags []string
-	for _, tag := range []string{"bootstrap", "dns-direct", "dns-proxy"} {
+	for _, server := range probeServers(d) {
+		tag := server.(map[string]any)["tag"].(string)
 		listener, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			release()
@@ -216,8 +285,7 @@ func configureDNSChecks(config map[string]any) ([]int, func(), error) {
 		config["inbounds"] = append(config["inbounds"].([]any), map[string]any{"type": "direct", "tag": inbound, "listen": "127.0.0.1", "listen_port": ports[len(ports)-1], "network": "tcp"})
 		rules = append(rules, map[string]any{"inbound": []string{inbound}, "action": "route", "server": tag, "disable_cache": true})
 	}
-	d := config["dns"].(map[string]any)
-	d["rules"] = append(rules, d["rules"].([]any)...)
+	d["rules"] = append(rules, dnsRules...)
 	route := config["route"].(map[string]any)
 	route["rules"] = append([]any{map[string]any{"inbound": tags, "action": "hijack-dns"}}, route["rules"].([]any)...)
 	return ports, release, nil

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/zatxm/proxysail-app/internal/tunmode"
 	"io"
 	"os"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 type Logging struct{ Proxy, Request, DNS bool }
 
 type Request struct {
+	Tunnel   tunmode.Options `json:"tunnel,omitzero"`
 	ID       uint64
 	Target   string
 	Deadline int64

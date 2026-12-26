@@ -114,7 +114,7 @@ ios)
     frameworks=(-framework Foundation -framework NetworkExtension -framework Security -framework CoreFoundation -lresolv)
     common=(-isysroot "$sysroot" -target "$target_triple" -fobjc-arc)
     "$clang" "${common[@]}" mobile/ios/App.m -I"$fegodir/mobile/ios" "$tmp/ProxySail.a" \
-        "${frameworks[@]}" -framework UIKit -framework UniformTypeIdentifiers -framework QuartzCore -framework CoreGraphics -framework CoreText -o "$app/ProxySail"
+        "${frameworks[@]}" -framework UIKit -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework PhotosUI -framework ImageIO -framework UniformTypeIdentifiers -framework QuartzCore -framework CoreGraphics -framework CoreText -o "$app/ProxySail"
     "$clang" "${common[@]}" -fapplication-extension -Wl,-e,_NSExtensionMain mobile/ios/PacketTunnel.m \
         "$tmp/PacketTunnel.a" "${frameworks[@]}" -o "$tunnel/PacketTunnel"
 
@@ -128,6 +128,7 @@ with open(template, 'rb') as f:
     config = plistlib.load(f)
 config.update(CFBundleIdentifier=identifier, CFBundleExecutable='ProxySail', CFBundleName='ProxySail',
               CFBundleVersion=build, CFBundleShortVersionString=version, MinimumOSVersion=minimum,
+              NSCameraUsageDescription='Scan a QR code to import a proxy node or subscription.',
               CFBundleSupportedPlatforms=platforms)
 for key, icons in (
     ('CFBundleIcons', [('ProxySailIcon@2x.png', 120), ('ProxySailIcon@3x.png', 180)]),

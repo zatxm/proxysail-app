@@ -84,7 +84,7 @@ func New(dir, core string, log *zap.Logger, logs *Logs) (*App, error) {
 		return nil, err
 	}
 	initialize := c.Settings.Language == ""
-	if c.Settings.SystemProxy {
+	if c.Settings.SystemProxy && !ProxySupported() {
 		c.Settings.SystemProxy = false
 		initialize = true
 	}
@@ -114,6 +114,7 @@ func New(dir, core string, log *zap.Logger, logs *Logs) (*App, error) {
 			return nil
 		}}}
 	a.networkLogs = traffic.New(filepath.Join(dir, "logs"))
+	a.networkLogs.SetRedaction(c.Settings.RedactLogs)
 	a.networkLogs.SetEnabled(c.Settings.ProxyLog, c.Settings.DNSLog)
 	a.engine.SetRequestLogging(c.Settings.ProxyLog)
 	a.engine.SetTrafficStore(a.networkLogs)
@@ -136,17 +137,18 @@ func New(dir, core string, log *zap.Logger, logs *Logs) (*App, error) {
 func (a *App) UseMobileLauncher(launch coreipc.Launcher) {
 	a.mobile = true
 	a.engine.SetMobileLauncher(launch)
-	a.normalizeMobileSettings(&a.config.Settings)
+	a.normalizeSettings(&a.config.Settings)
 }
 
-func (a *App) normalizeMobileSettings(settings *profile.Settings) {
+func (a *App) normalizeSettings(settings *profile.Settings) {
+	if settings.Mode == "tun" {
+		settings.Mode, settings.TUN = "global", true
+	}
 	if !a.mobile {
 		return
 	}
-	settings.SystemProxy = false
-	if settings.Mode == "tun" {
-		settings.Mode = "global"
-	} else if settings.Mode == "direct" {
+	settings.SystemProxy, settings.TUN = false, false
+	if settings.Mode == "direct" {
 		settings.Mode = "rule"
 	}
 }
@@ -184,11 +186,12 @@ func (a *App) GetState() State {
 		dns := *c.Settings.DNS
 		c.Settings.DNS = &dns
 	}
-	return State{Config: c, Backups: a.Backups(), NodeDelays: delays, Methods: profile.Methods, SystemProxySupported: ProxySupported(), DataDir: filepath.Dir(a.path)}
+	return State{Config: c, Backups: a.Backups(), NodeDelays: delays, Methods: profile.Methods, SystemProxySupported: !a.mobile && ProxySupported(), DataDir: filepath.Dir(a.path)}
 }
 
-func (a *App) GetStatus() Status           { return a.status(true) }
-func (a *App) GetConnectionStatus() Status { return a.status(false) }
+func (a *App) Connections(id string) ([]engine.Flow, error) { return a.engine.Connections(id) }
+func (a *App) GetStatus() Status                            { return a.status(true) }
+func (a *App) GetConnectionStatus() Status                  { return a.status(false) }
 func (a *App) status(traffic bool) Status {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -242,7 +245,7 @@ func (a *App) commitWithRuleData(c profile.Config, force bool, restoreData func(
 // Subscription refresh also uses this transaction after reconciling all live
 // node references. Manual edits still have to pass checkActiveNode.
 func (a *App) commitConfig(c profile.Config, force bool, restoreData func() error) error {
-	a.normalizeMobileSettings(&c.Settings)
+	a.normalizeSettings(&c.Settings)
 	overlaysChanged := !reflect.DeepEqual(a.config.RuleOverlays, c.RuleOverlays)
 	if overlaysChanged {
 		if err := profile.ValidateRuleOverlays(c.RuleOverlays); err != nil {
@@ -275,6 +278,7 @@ func (a *App) commitConfig(c profile.Config, force bool, restoreData func() erro
 	}
 	oldFiles := a.config.Files
 	a.config = c
+	a.networkLogs.SetRedaction(c.Settings.RedactLogs)
 	a.networkLogs.SetEnabled(c.Settings.ProxyLog, c.Settings.DNSLog)
 	a.engine.SetRequestLogging(c.Settings.ProxyLog)
 	if !filesChanged {
@@ -314,6 +318,7 @@ func (a *App) SaveNode(n profile.Node) error {
 				}
 				index = i
 				n.Source = old.Source
+				n.Favorite = old.Favorite
 				addressChanged = n.Server != old.Server
 				if addressChanged {
 					n.Flag = ""
@@ -380,91 +385,87 @@ func (a *App) SaveNode(n profile.Node) error {
 	return nil
 }
 
-func (a *App) CopyNode(id string) error {
-	a.connectionMu.Lock()
-	defer a.connectionMu.Unlock()
-	a.mu.Lock()
-	defer a.mu.Unlock()
+func (a *App) CopyNode(id string) error   { return a.ChangeNodes([]string{id}, "copy") }
+func (a *App) DeleteNode(id string) error { return a.ChangeNodes([]string{id}, "delete") }
+func (a *App) DeleteLocalNodes() error    { return a.ChangeNodes(nil, "delete-local") }
 
-	c := a.config
-	index := slices.IndexFunc(c.Nodes, func(n profile.Node) bool { return n.ID == id })
-	if index < 0 {
-		return errors.New("节点不存在")
-	}
-	if len(c.Nodes) >= profile.MaxNodes {
-		return errors.New("最多保存 100000 个节点")
-	}
-	names := make(map[string]bool, len(c.Nodes))
-	for _, n := range c.Nodes {
-		names[n.Name] = true
-	}
-	node := c.Nodes[index].Clone()
-	base := node.Name
-	for i := 1; ; i++ {
-		suffix := "-" + strconv.Itoa(i)
-		end := min(len(base), profile.MaxNodeNameBytes-len(suffix))
-		for end < len(base) && !utf8.RuneStart(base[end]) {
-			end--
-		}
-		node.Name = base[:end] + suffix
-		if !names[node.Name] {
-			break
-		}
-	}
-	node.ID, node.Source = profile.ID(), ""
-	c.Nodes = slices.Concat(c.Nodes, []profile.Node{node})
-	return a.commit(c)
-}
-
-func (a *App) DeleteNode(id string) error {
+// ChangeNodes validates the full selection and commits once, including during a feed refresh.
+func (a *App) ChangeNodes(ids []string, action string) error {
 	a.connectionMu.Lock()
 	defer a.connectionMu.Unlock()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	c := a.config
-	c.Nodes = []profile.Node{}
-	for _, n := range a.config.Nodes {
-		if n.ID != id {
-			c.Nodes = append(c.Nodes, n)
+	selected := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		selected[id] = true
+	}
+	if action == "delete-local" {
+		for _, n := range c.Nodes {
+			if c.NodeGroup(n) == "" {
+				selected[n.ID] = true
+			}
 		}
 	}
-	removeOverlayNodes(&c, map[string]bool{id: true})
-	if c.Selected == id {
-		c.Selected = ""
-		if len(c.Nodes) > 0 {
-			c.Selected = c.Nodes[0].ID
-		}
-	}
-	return a.commit(c)
-}
-
-func (a *App) DeleteLocalNodes() error {
-	a.connectionMu.Lock()
-	defer a.connectionMu.Unlock()
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
-	c := a.config
-	c.Nodes = []profile.Node{}
-	deleted := map[string]bool{}
-	for _, n := range a.config.Nodes {
-		if c.NodeGroup(n) == "" {
-			deleted[n.ID] = true
-		} else {
-			c.Nodes = append(c.Nodes, n)
-		}
-	}
-	if len(deleted) == 0 {
+	if len(selected) == 0 {
 		return nil
 	}
-	if dns := c.Settings.DNS; dns != nil && dns.ProxyRoute == "node" && deleted[dns.ProxyNode] {
-		return errors.New("正在使用的DNS出站节点不能修改或删除")
+	if action == "copy" && len(c.Nodes)+len(selected) > profile.MaxNodes {
+		return errors.New("最多保存 100000 个节点")
 	}
-	removeOverlayNodes(&c, deleted)
-	if deleted[c.Selected] {
-		c.Selected = ""
-		if len(c.Nodes) > 0 {
-			c.Selected = c.Nodes[0].ID
+	c.Nodes = make([]profile.Node, 0, len(a.config.Nodes))
+	names := map[string]bool{}
+	if action == "copy" {
+		for _, n := range a.config.Nodes {
+			names[n.Name] = true
+		}
+	}
+	var copies []profile.Node
+	found := 0
+	for _, n := range a.config.Nodes {
+		if selected[n.ID] {
+			found++
+			switch action {
+			case "favorite", "unfavorite":
+				n.Favorite = action == "favorite"
+			case "delete", "delete-local":
+				continue
+			case "copy":
+				node := n.Clone()
+				for i := 1; ; i++ {
+					suffix := "-" + strconv.Itoa(i)
+					end := min(len(n.Name), profile.MaxNodeNameBytes-len(suffix))
+					for end < len(n.Name) && !utf8.RuneStart(n.Name[end]) {
+						end--
+					}
+					node.Name = n.Name[:end] + suffix
+					if !names[node.Name] {
+						names[node.Name] = true
+						break
+					}
+				}
+				node.ID, node.Source = profile.ID(), ""
+				copies = append(copies, node)
+			default:
+				return errors.New("无效的节点操作")
+			}
+		}
+		c.Nodes = append(c.Nodes, n)
+	}
+	if found != len(selected) {
+		return errors.New("节点不存在")
+	}
+	c.Nodes = append(c.Nodes, copies...)
+	if action == "delete" || action == "delete-local" {
+		if dns := c.Settings.DNS; dns != nil && dns.ProxyRoute == "node" && selected[dns.ProxyNode] {
+			return errors.New("正在使用的DNS出站节点不能修改或删除")
+		}
+		removeOverlayNodes(&c, selected)
+		if selected[c.Selected] {
+			c.Selected = ""
+			if len(c.Nodes) > 0 {
+				c.Selected = c.Nodes[0].ID
+			}
 		}
 	}
 	return a.commit(c)
@@ -589,6 +590,9 @@ func (a *App) RefreshSubscription(id string) (int, error) {
 }
 
 func (a *App) downloadSubscription(sub profile.Subscription, customHeaders ...map[string][]string) (string, error) {
+	return a.fetchSubscription(&sub, customHeaders...)
+}
+func (a *App) fetchSubscription(sub *profile.Subscription, customHeaders ...map[string][]string) (string, error) {
 	req, err := http.NewRequest(http.MethodGet, sub.URL, nil)
 	if err != nil {
 		return "", errors.New("订阅地址必须是有效的 HTTP 或 HTTPS URL")
@@ -664,6 +668,7 @@ func (a *App) downloadSubscription(sub profile.Subscription, customHeaders ...ma
 	if len(b) > profile.MaxSubscription {
 		return "", errors.New("订阅内容不能超过 32 MiB")
 	}
+	subscriptionUsage(sub, resp.Header.Get("Subscription-Userinfo"))
 	content := string(b)
 	if strings.EqualFold(strings.TrimSpace(resp.Header.Get("subscription-encryption")), "true") {
 		content, err = profile.DecryptSubscription(content, sub.Password)
@@ -733,7 +738,7 @@ func (a *App) SaveSettings(settings profile.Settings) error {
 	current := a.config.Settings
 	settings.AutoSelectGroups = current.AutoSelectGroups
 	settings.LegacyAutoSelect = false
-	settings.SystemProxy = false
+	a.normalizeSettings(&settings)
 	settings.TestMethod = ""
 	settings.SpeedURLs = nil
 	settings.TestURLs = nil
@@ -753,7 +758,7 @@ func (a *App) SaveSettings(settings profile.Settings) error {
 		return err
 	}
 	if settings.SystemProxy && !ProxySupported() {
-		return errors.New("当前桌面不支持 GNOME 自动系统代理")
+		return errors.New("当前桌面不支持自动设置系统代理")
 	}
 	c := a.config
 	c.Settings = settings
@@ -810,7 +815,7 @@ func (a *App) Connect() error {
 	if err == nil {
 		err = ctx.Err()
 	}
-	if err == nil && c.Settings.SystemProxy && c.Settings.Mode != "tun" {
+	if err == nil && c.Settings.SystemProxy {
 		a.mu.Lock()
 		err = a.proxy.Enable(c.Settings.Port)
 		a.mu.Unlock()
@@ -835,7 +840,7 @@ func (a *App) Connect() error {
 		}
 		return err
 	}
-	fields := []zap.Field{zap.String("mode", c.Settings.Mode), zap.Bool("systemProxy", c.Settings.SystemProxy && c.Settings.Mode != "tun")}
+	fields := []zap.Field{zap.String("mode", c.Settings.Mode), zap.Bool("systemProxy", c.Settings.SystemProxy), zap.Bool("tun", c.Settings.TUN || a.mobile)}
 	if c.Settings.Mode != "direct" {
 		fields = append(fields, zap.String("node", nodeName(c, c.Selected)))
 	}

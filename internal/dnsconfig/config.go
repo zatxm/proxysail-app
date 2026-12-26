@@ -116,10 +116,18 @@ func Build(c profile.Config, tun bool, bootstrap string, domains []string) map[s
 	if len(domains) > 0 {
 		rules = append(rules, map[string]any{"domain": domains, "action": "route", "server": "bootstrap"})
 	}
-	if c.Routing != nil && len(c.Routing.Hosts) > 0 {
-		servers = append(servers, map[string]any{"type": "hosts", "tag": "hosts", "predefined": c.Routing.Hosts})
-		hosts := make([]string, 0, len(c.Routing.Hosts))
-		for h := range c.Routing.Hosts {
+	localHosts, _ := s.HostMap()
+	if c.Routing != nil && localHosts != nil {
+		for name, ips := range c.Routing.Hosts {
+			if _, exists := localHosts[name]; !exists {
+				localHosts[name] = ips
+			}
+		}
+	}
+	if len(localHosts) > 0 {
+		servers = append(servers, map[string]any{"type": "hosts", "tag": "hosts", "predefined": localHosts})
+		hosts := make([]string, 0, len(localHosts))
+		for h := range localHosts {
 			hosts = append(hosts, h)
 		}
 		sort.Strings(hosts)
@@ -179,6 +187,7 @@ func Build(c profile.Config, tun bool, bootstrap string, domains []string) map[s
 			rules = append(rules, map[string]any{"inbound": []string{"tun-in"}, "query_type": []string{"A", "AAAA"}, "action": "route", "server": "dns-fakeip"})
 		}
 	}
+	servers, rules = resolverRules(s, servers, rules, tags[s.Final])
 	out := map[string]any{"servers": servers, "rules": rules, "final": tags[s.Final], "timeout": duration(s.Timeout), "disable_cache": !s.Cache, "cache_capacity": s.Capacity, "optimistic": map[string]any{"enabled": s.Cache && s.Optimistic, "timeout": duration(s.StaleTTL)}, "reverse_mapping": true}
 	if s.Strategy != "" {
 		out["strategy"] = s.Strategy

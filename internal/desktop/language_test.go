@@ -93,11 +93,14 @@ func TestPreferencesWhileConnectedKeepCoreAndConfigMirrors(t *testing.T) {
 	if err != nil || !info.ModTime().Equal(timestamp) {
 		t.Fatal("preference rewrote unchanged config mirrors")
 	}
-	settings.Port++
+	// The adjacent port may already belong to another listener.
+	settings.Port = autoSelectPort(t)
 	if err := a.SaveSettings(settings); err != nil {
 		t.Fatal("connected port change failed", err)
 	}
-	settings.Port--
+	if a.GetState().Config.Settings.Port != settings.Port || !a.GetConnectionStatus().Connected {
+		t.Fatal("new port was not applied while connected")
+	}
 	settings.Language = "invalid"
 	if err := a.SaveSettings(settings); err == nil {
 		t.Fatal("invalid language was saved")

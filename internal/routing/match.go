@@ -8,10 +8,11 @@ import (
 )
 
 type Request struct {
-	Host           string
-	IP             netip.Addr
-	Port           int
-	Network, Agent string
+	Host                                      string
+	IP                                        netip.Addr
+	Port                                      int
+	Network, Agent                            string
+	Process, Path, Package, NetworkType, SSID string
 }
 
 func MatchRule(r Rule, req Request) bool {
@@ -34,6 +35,19 @@ func MatchRule(r Rule, req Request) bool {
 		return strconv.Itoa(req.Port) == r.Value
 	case "NETWORK":
 		return strings.EqualFold(req.Network, r.Value)
+	case "PROCESS-NAME":
+		return req.Process == r.Value
+	case "PROCESS-PATH":
+		return req.Path == r.Value
+	case "PACKAGE-NAME":
+		return req.Package == r.Value
+	case "NETWORK-TYPE":
+		return req.NetworkType == r.Value
+	case "WIFI-SSID":
+		return req.SSID == r.Value
+	case "PROCESS-PATH-REGEX":
+		match, err := regexp.MatchString(r.Value, req.Path)
+		return req.Path != "" && err == nil && match
 	case "USER-AGENT":
 		return matchUserAgent(r.Value, req.Agent)
 	case "RULE-SET", "DOMAIN-SET", "IP-SET", "MRS-DOMAIN", "MRS-IP", "SRS-SET":

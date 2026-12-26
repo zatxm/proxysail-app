@@ -17,6 +17,7 @@ cat >"$app/Contents/Info.plist" <<PLIST
 <key>CFBundleName</key><string>ProxySail</string>
 <key>CFBundleIconFile</key><string>ProxySail.icns</string>
 <key>CFBundleExecutable</key><string>ProxySail</string>
+<key>NSCameraUsageDescription</key><string>Scan a QR code to import a proxy node or subscription.</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>$PROXYSAIL_VERSION</string>
 <key>CFBundleShortVersionString</key><string>$PROXYSAIL_VERSION</string>

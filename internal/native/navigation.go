@@ -6,7 +6,7 @@ import (
 
 func iconName(text string) string {
 	for _, r := range []struct{ match, name string }{
-		{"代理泄漏检测", "shield"}, {"路由", "route"}, {"代理", "layers"},
+		{"流量统计", "data"}, {"活动连接", "monitor"}, {"网络与 TUN", "layers"}, {"代理泄漏检测", "shield"}, {"路由", "route"}, {"代理", "layers"},
 		{"TLS 设置", "shield"}, {"TCP", "tcp"}, {"UDP", "udp"}, {"DNS设置", "server"},
 		{"测试", "test"}, {"关于", "info"}, {"通用", "settings"}, {"备份", "folder"},
 		{"返回", "back"}, {"取消", "close"}, {"添加", "add"},

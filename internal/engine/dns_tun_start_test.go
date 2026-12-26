@@ -3,8 +3,8 @@ package engine
 import (
 	"context"
 	"github.com/goccy/go-json"
-	"github.com/zatxm/proxysail-core/v26"
 	"github.com/zatxm/proxysail-app/internal/profile"
+	"github.com/zatxm/proxysail-core/v26"
 	"testing"
 )
 
@@ -12,7 +12,7 @@ func TestTUNMainCoreDNSProbeInboundsStart(t *testing.T) {
 	c := profile.Default()
 	c.Selected = "ss"
 	c.Nodes = []profile.Node{{ID: "ss", Type: "ss", Name: "fixture", Server: "127.0.0.1", Port: 9, Method: "aes-256-gcm", Password: "fixture"}}
-	c.Settings.Mode = "tun"
+	c.Settings.Mode, c.Settings.TUN = "global", true
 	c.Settings.Port = freePort(t)
 	d := profile.DefaultDNS()
 	d.Bootstrap = "tcp://1.1.1.1"

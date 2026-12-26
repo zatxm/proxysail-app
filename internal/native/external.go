@@ -9,9 +9,9 @@ import (
 )
 
 var mobileOpen func(string) error
-var mobileFile func(string) (string, error)
+var mobileFile func(string, bool) (string, error)
 
-func SetMobileHandlers(open func(string) error, files func(string) (string, error)) {
+func SetMobileHandlers(open func(string) error, files func(string, bool) (string, error)) {
 	mobileOpen, mobileFile = open, files
 }
 
@@ -34,7 +34,7 @@ func (u *UI) pathDialog(title, pattern string, directory bool, selected func(str
 		var path string
 		var err error
 		if mobileFile != nil {
-			path, err = mobileFile("")
+			path, err = mobileFile("", false)
 		} else {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -83,7 +83,7 @@ func (u *UI) saveFile(export func(string) (string, error)) {
 		if err != nil {
 			return err
 		}
-		_, err = mobileFile(saved)
+		_, err = mobileFile(saved, false)
 		return err
 	}, nil)
 }

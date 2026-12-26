@@ -3,6 +3,15 @@
 #include <jni.h>
 #include <stdint.h>
 #include <string.h>
+#include <stdlib.h>
+extern char *ProxySailAndroidOptions(int64_t);
+JNIEXPORT jstring JNICALL Java_org_proxysail_mobile_ProxySailBridge_options(JNIEnv *env, jclass cls, jlong id) {
+    char *options = ProxySailAndroidOptions((int64_t)id);
+    if (!options) return NULL;
+    jstring result = (*env)->NewStringUTF(env, options);
+    free(options);
+    return result;
+}
 
 static JavaVM *vm;
 static jclass bridge;
@@ -129,16 +138,16 @@ JNIEXPORT void JNICALL Java_org_proxysail_mobile_ProxySailBridge_fileResult(JNIE
     }
 }
 
-static int chooseFile(const char *path) {
+static int chooseFile(const char *path, int photo) {
     int attached = 0;
     JNIEnv *env = getEnv(&attached);
     if (env == NULL) return 0;
-    jmethodID method = (*env)->GetStaticMethodID(env, bridge, "chooseFile", "(Ljava/lang/String;)Z");
+    jmethodID method = (*env)->GetStaticMethodID(env, bridge, "chooseFile", "(Ljava/lang/String;Z)Z");
     jstring value = method && path ? (*env)->NewStringUTF(env, path) : NULL;
-    jboolean ok = method && (!path || value) ? (*env)->CallStaticBooleanMethod(env, bridge, method, value) : JNI_FALSE;
+    jboolean ok = method && (!path || value) ? (*env)->CallStaticBooleanMethod(env, bridge, method, value, (jboolean)photo) : JNI_FALSE;
     if (value) (*env)->DeleteLocalRef(env, value);
     return finish(env, attached, ok);
 }
 
-int lbPickFile(void) { return chooseFile(NULL); }
-int lbSaveFile(const char *path) { return chooseFile(path); }
+int lbPickFile(int photo) { return chooseFile(NULL, photo); }
+int lbSaveFile(const char *path) { return chooseFile(path, 0); }

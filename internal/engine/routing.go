@@ -4,6 +4,7 @@ import (
 	"github.com/zatxm/proxysail-app/internal/profile"
 	"github.com/zatxm/proxysail-app/internal/routing"
 	"strconv"
+	"strings"
 )
 
 func coreProfileRules(p *routing.Parsed) ([]any, []any) {
@@ -52,6 +53,8 @@ func coreProfileRules(p *routing.Parsed) ([]any, []any) {
 			rule["domain_keyword"] = []string{r.Value}
 		case "IP-CIDR", "IP-CIDR6":
 			rule["ip_cidr"] = []string{r.Value}
+		case "PROCESS-NAME", "PROCESS-PATH", "PROCESS-PATH-REGEX", "PACKAGE-NAME", "NETWORK-TYPE", "WIFI-SSID":
+			rule[strings.ToLower(strings.ReplaceAll(r.Type, "-", "_"))] = []string{r.Value}
 		case "DST-PORT":
 			port, _ := strconv.Atoi(r.Value)
 			rule["port"] = []int{port}
@@ -70,6 +73,12 @@ func applyCoreRouting(config map[string]any, c profile.Config) {
 	route := config["route"].(map[string]any)
 	if c.Settings.Mode == "rule" {
 		rules, sets := coreProfileRules(p)
+		for _, rule := range p.Rules {
+			if strings.HasPrefix(rule.Type, "PROCESS-") || rule.Type == "PACKAGE-NAME" {
+				route["find_process"] = true
+				break
+			}
+		}
 		existing := route["rules"].([]any)
 		if len(existing) > 0 {
 			existing = existing[:len(existing)-1]

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/goccy/go-json"
+	"github.com/zatxm/proxysail-app/internal/tunmode"
 	"net"
 	"net/netip"
 	"net/url"
@@ -39,6 +40,7 @@ type Node struct {
 	Options    map[string]any `json:"options,omitempty"`
 	ID         string         `json:"id"`
 	Name       string         `json:"name"`
+	Favorite   bool           `json:"favorite,omitempty"`
 	Flag       string         `json:"flag,omitempty"`
 	Server     string         `json:"server"`
 	Port       int            `json:"port"`
@@ -59,6 +61,9 @@ type Rule struct {
 }
 
 type Subscription struct {
+	UsedBytes   int64  `json:"usedBytes,omitempty"`
+	TotalBytes  int64  `json:"totalBytes,omitempty"`
+	Expires     int64  `json:"expires,omitempty"`
 	ID          string `json:"id"`
 	Name        string `json:"name"`
 	URL         string `json:"url"`
@@ -75,20 +80,29 @@ type Subscription struct {
 }
 
 type Settings struct {
-	UDP              UDPSettings   `json:"udp,omitzero"`
-	TCP              TCPSettings   `json:"tcp,omitzero"`
-	TLS              TLSSettings   `json:"tls,omitzero"`
-	Proxy            ProxySettings `json:"proxy,omitzero"`
-	DNS              *DNSSettings  `json:"dns,omitempty"`
-	Language         string        `json:"language,omitempty"`
-	AutoSelectGroups []string      `json:"autoSelectGroups,omitempty"`
-	Appearance       string        `json:"appearance,omitempty"`
-	StartupWindow    string        `json:"startupWindow,omitempty"`
-	WindowSizes      []WindowSize  `json:"windowSizes,omitzero"`
-	WindowPreset     WindowSize    `json:"windowPreset,omitzero"`
-	Display          string        `json:"display,omitempty"`
-	AutoCheckUpdates bool          `json:"autoCheckUpdates,omitempty"`
-	UpdateViaProxy   bool          `json:"updateViaProxy,omitempty"`
+	Tunnel            tunmode.Options `json:"tunnel,omitzero"`
+	Sniff             bool            `json:"sniff,omitempty"`
+	SniffExclude      string          `json:"sniffExclude,omitempty"`
+	BypassLAN         bool            `json:"bypassLAN,omitempty"`
+	Interface         string          `json:"interface,omitempty"`
+	AutoConnect       bool            `json:"autoConnect,omitempty"`
+	Reconnect         bool            `json:"reconnect,omitempty"`
+	StartHidden       bool            `json:"startHidden,omitempty"`
+	SubscriptionHours int             `json:"subscriptionHours,omitempty"`
+	UDP               UDPSettings     `json:"udp,omitzero"`
+	TCP               TCPSettings     `json:"tcp,omitzero"`
+	TLS               TLSSettings     `json:"tls,omitzero"`
+	Proxy             ProxySettings   `json:"proxy,omitzero"`
+	DNS               *DNSSettings    `json:"dns,omitempty"`
+	Language          string          `json:"language,omitempty"`
+	AutoSelectGroups  []string        `json:"autoSelectGroups,omitempty"`
+	Appearance        string          `json:"appearance,omitempty"`
+	StartupWindow     string          `json:"startupWindow,omitempty"`
+	WindowSizes       []WindowSize    `json:"windowSizes,omitzero"`
+	WindowPreset      WindowSize      `json:"windowPreset,omitzero"`
+	Display           string          `json:"display,omitempty"`
+	AutoCheckUpdates  bool            `json:"autoCheckUpdates,omitempty"`
+	UpdateViaProxy    bool            `json:"updateViaProxy,omitempty"`
 	// Legacy controls are decoded for migration, then discarded.
 	LegacyAutoSelect bool     `json:"autoSelect,omitempty"`
 	TestMethod       string   `json:"testMethod,omitempty"`
@@ -98,6 +112,7 @@ type Settings struct {
 	SpeedURL         string   `json:"speedURL,omitempty"`
 	SpeedURLs        []string `json:"speedURLs,omitempty"`
 	TestURLs         []string `json:"testURLs,omitempty"`
+	RedactLogs       bool     `json:"redactLogs,omitempty"`
 	ProxyLog         bool     `json:"proxyLog,omitempty"`
 	DNSLog           bool     `json:"dnsLog,omitempty"`
 	LogRetention     int      `json:"logRetention,omitempty"`
@@ -107,6 +122,7 @@ type Settings struct {
 	UpdateOnStart    bool     `json:"updateOnStart,omitempty"`
 	Port             int      `json:"port"`
 	Mode             string   `json:"mode"`
+	TUN              bool     `json:"tun,omitempty"`
 	SystemProxy      bool     `json:"systemProxy"`
 }
 
@@ -237,6 +253,20 @@ func (s Settings) RulesUpdateDays() int {
 }
 
 func (s Settings) Validate() error {
+	if err := s.Tunnel.Validate(); err != nil {
+		return err
+	}
+	if len(s.Interface) > 128 || strings.ContainsAny(s.Interface, "\r\n\x00") || len(s.SniffExclude) > 8192 {
+		return errors.New("网络设置无效")
+	}
+	for _, name := range strings.Fields(s.SniffExclude) {
+		if !ValidHost(name) {
+			return fmt.Errorf("无效的域名：%s", name)
+		}
+	}
+	if s.SubscriptionHours < 0 || s.SubscriptionHours > 720 {
+		return fmt.Errorf("订阅更新间隔必须为 0–720 小时")
+	}
 	if err := s.validateWindow(); err != nil {
 		return err
 	}
@@ -283,6 +313,9 @@ func (s Settings) Validate() error {
 	}
 	if s.Port < 1024 || s.Port > 65535 {
 		return errors.New("本地端口必须为 1024–65535")
+	}
+	if s.SystemProxy && s.Proxy.Authentication {
+		return errors.New("使用系统代理前请关闭本地代理的访问认证")
 	}
 	if err := s.Proxy.Validate(s.Port); err != nil {
 		return err
@@ -451,6 +484,9 @@ func Load(path string) (Config, error) {
 	return c, err
 }
 func (c *Config) ValidateSnapshot() error {
+	if c.Settings.Mode == "tun" {
+		c.Settings.Mode, c.Settings.TUN = "global", true
+	}
 	if c.Settings.Mode == "direct" {
 		c.Settings.Mode = "rule"
 	}

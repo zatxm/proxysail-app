@@ -12,7 +12,7 @@ import (
 )
 
 var pages = []option{{"home", "首页"}, {"data", "数据"}, {"settings", "设置"}}
-var modes = []option{{"rule", "规则"}, {"global", "全局"}, {"tun", "全局+TUN"}}
+var modes = []option{{"rule", "规则"}, {"global", "全局"}}
 
 var ruleTypes = func() []option {
 	opts := make([]option, 0, len(routingTypes))
@@ -65,7 +65,11 @@ func (v *nativeView) filePickerButton(label string, action func()) *widget {
 // moreButton opens a text dropdown. Entries are built on demand, so labels and
 // visibility follow the current state.
 func (v *nativeView) moreButton(entries func() []menuEntry) *widget {
-	w := v.button("更多", "link icon-only icon-more", false, false, nil)
+	return v.menuButton("更多", "more", entries)
+}
+
+func (v *nativeView) menuButton(title, icon string, entries func() []menuEntry) *widget {
+	w := v.button(title, "link icon-only icon-"+icon, false, false, nil)
 	w.menu = entries
 	w.event = func(event, value string) {
 		if !v.ui.busy {
@@ -247,7 +251,7 @@ func (u *UI) chooseProtocol(kind string) {
 }
 func (v *nativeView) render() {
 	u := v.ui
-	u.traffic.Store(u.page == "data" && u.detail == "" && u.editor == "")
+	u.traffic.Store(u.page == "data" && (u.detail == "" || u.detail == "connections") && u.editor == "")
 	query := u.networkQuery.Load().(logQuery)
 	showLogs := u.detail == "network-logs" && u.editor == ""
 	u.appLogPolling.Store(showLogs && query.Kind == "app")
@@ -294,6 +298,11 @@ func (v *nativeView) render() {
 	v.nodeViewport, v.mobileNodes, v.mobileRows = nil, nil, nil
 	v.nodeScroll = nil
 	v.logContainer = nil
+	v.flowList = nil
+	if u.detail != "connections" {
+		u.flows = nil
+		u.flowPage = 0
+	}
 	v.logSignature = ""
 	v.syncControl = nil
 	v.updateCheck = nil
@@ -306,7 +315,7 @@ func (v *nativeView) render() {
 		title = "添加节点"
 	}
 	if u.detail != "" && u.editor == "" {
-		if t, ok := map[string]string{"general": "通用", "rule-test": "测试规则", "routing-control": "分流控制", "routing-groups": "策略组", "dns": "DNS 诊断", "proxy": "代理日志", "backups": "备份和同步", "test-settings": "连通性测试", "tcp-settings": "TCP", "udp-settings": "UDP", "proxy-settings": "代理", "dns-query": "查询诊断", "network-logs": "查看日志", "about": "关于"}[u.detail]; ok {
+		if t, ok := map[string]string{"connections": "活动连接", "general": "通用", "rule-test": "测试规则", "routing-control": "分流控制", "routing-groups": "策略组", "dns": "DNS 诊断", "proxy": "代理日志", "backups": "备份和同步", "test-settings": "连通性测试", "tcp-settings": "TCP", "udp-settings": "UDP", "proxy-settings": "代理", "dns-query": "查询诊断", "network-logs": "查看日志", "about": "关于"}[u.detail]; ok {
 			title = t
 		}
 	}
@@ -404,7 +413,7 @@ func (v *nativeView) refresh() {
 		}
 	}
 	if v.routing != nil && !u.busy {
-		v.routing.setOptions(v.routingModes(), u.state.Config.Settings.Mode)
+		v.routing.setOptions(modes, u.state.Config.Settings.Mode)
 	}
 	for _, c := range v.controls {
 		disabled := c.disabled
@@ -451,15 +460,12 @@ func (v *nativeView) refresh() {
 
 	}
 
+	if v.flowList != nil && u.flowChanged {
+		v.refreshFlows()
+	}
 	if v.logContainer != nil {
 		v.refreshNetworkLogs()
 	}
-}
-func (v *nativeView) routingModes() []option {
-	if v.mobile {
-		return modes[:2]
-	}
-	return modes
 }
 
 func (v *nativeView) searchBox(key, label string, submit func()) *widget {
@@ -495,14 +501,24 @@ func (v *nativeView) home() {
 	v.connection = v.label("连接", "connection-title toolbar-label")
 	v.power = v.button("开启连接", "switch", false, u.state.Config.Selected == "", u.connect)
 	connection := v.box("", true, 6, false, v.connection, v.power)
-	route := v.selectWidget(u.state.Config.Settings.Mode, v.routingModes(), true, func(mode string) { blurFocus(); u.settings(mode) })
+	route := v.selectWidget(u.state.Config.Settings.Mode, modes, true, func(mode string) { blurFocus(); u.settings(mode) })
 	v.routing = route
 	route.setClasses("compact")
-	if !v.mobile {
-		route.setTooltip("全局+TUN 接管系统 TCP/UDP 流量；连接时可能需要系统授权，具体取决于操作系统。")
-	}
 	routing := v.box("", true, 6, false, v.label("代理", "field-label toolbar-label"), route)
-	settings := v.box("", true, 10, false, connection, routing)
+	settings := v.box("", true, 14, false, connection, routing)
+	if !v.mobile {
+		addToggle := func(title, hint string, get func(*profile.Settings) *bool) {
+			button := v.settingToggle(title, func() bool { return *get(&u.state.Config.Settings) }, func(on bool) {
+				u.changeSettings(func(s *profile.Settings) { *get(s) = on })
+			})
+			button.setTooltip(hint)
+			v.pack(settings, v.box("", true, 6, false, v.label(title, "field-label toolbar-label"), button))
+		}
+		if u.state.SystemProxySupported {
+			addToggle("系统代理", "连接时自动设置系统代理，断开时恢复原设置", func(s *profile.Settings) *bool { return &s.SystemProxy })
+		}
+		addToggle("TUN", "接管系统网络流量，按所选的规则或全局模式转发", func(s *profile.Settings) *bool { return &s.TUN })
+	}
 	addButton := v.button("创建", "link icon-only icon-add", true, false, func() { u.editNode(profile.Node{Type: "subscribe"}) })
 	more := v.moreButton(func() []menuEntry {
 		entries := []menuEntry{
@@ -510,7 +526,7 @@ func (v *nativeView) home() {
 			{"延迟测试", u.testVisibleNodes},
 		}
 		if len(u.state.Config.Nodes) != 0 {
-			entries = append(entries, menuEntry{"导出节点", func() { u.exportData("nodes", "") }})
+			entries = append(entries, menuEntry{"排序与批量操作", func() { u.popup = &popup{kind: "node-batch", title: "排序与批量操作"}; u.notify() }}, menuEntry{"导出节点", func() { u.exportData("nodes", "") }})
 		}
 		return append(entries, menuEntry{"导入", u.importNodes})
 	})
@@ -529,12 +545,8 @@ func (v *nativeView) home() {
 	v.pack(v.nodeScroll, v.nodeContainer)
 	// Reserve the same gutter above the list even when all groups are collapsed.
 	fixed := v.box("scroll-gutter", false, pageGap, false, nodeToolbar, searchField)
-	list := v.nodeScroll
-	if v.mobile {
-		v.nodeViewport = v.box("", false, 0, true, v.nodeScroll)
-		list = v.nodeViewport
-	}
-	v.pack(v.body, fixed, list)
+	v.nodeViewport = v.box("", false, 0, true, v.nodeScroll)
+	v.pack(v.body, fixed, v.nodeViewport)
 	v.renderNodes()
 }
 func (v *nativeView) renderNodes() {
@@ -577,13 +589,18 @@ func (v *nativeView) renderNodes() {
 	for _, group := range groups {
 		g := group
 		nodes := grouped[g.ID]
+		u.orderNodes(nodes)
 		count := len(nodes)
 		if g.ID == "" && count == 0 {
 			continue
 		}
 		expanded := u.expanded[g.ID] || query != ""
 		panel := v.box("panel group", false, 0, false)
-		groupButton := v.button(g.Name, func() string {
+		title := plainNodeName(g.Name)
+		if info := subscriptionSummary(g, time.Now()); info != "" {
+			title += "\n" + info
+		}
+		groupButton := v.button(title, func() string {
 			if expanded {
 				return "row-button disclosure disclosure-open wrap"
 			}
@@ -652,6 +669,9 @@ func (v *nativeView) homeNodeRow(n profile.Node, last, local bool) (row, delay *
 	u := v.ui
 	delay = v.label("", "help inline-text")
 	name, _ := profile.SplitNodeFlag(n.Name)
+	if n.Favorite {
+		name = "★ " + name
+	}
 	offline := v.button("节点连通性测试失败", "link icon-only icon-unreachable danger", false, false, func() {
 		if u.status.Connected && u.status.ActiveNode == n.ID && u.connectedProbeError != "" {
 			u.popup = &popup{kind: "message", title: "节点连通性测试失败", link: u.connectedProbeError}
@@ -684,19 +704,23 @@ func (v *nativeView) homeNodeRow(n profile.Node, last, local bool) (row, delay *
 		v.pack(row, v.countryIcon(code))
 	}
 	v.pack(row, v.box("", false, 4, true, v.dataLabel(name, "node-name node-title wrap"), v.dataLabel(nodeDescription(n), "help")), status)
+	favorite := menuEntry{"收藏", func() { u.submit(func() error { return u.backend.ChangeNodes([]string{n.ID}, "favorite") }, nil) }}
+	if n.Favorite {
+		favorite = menuEntry{"取消收藏", func() { u.submit(func() error { return u.backend.ChangeNodes([]string{n.ID}, "unfavorite") }, nil) }}
+	}
 	share := func() { u.share("node", n.ID, n.Name) }
 	remove := func() { u.confirm = &deletion{kind: "node", id: n.ID, name: n.Name}; u.notify() }
 	if local {
 		v.pack(row, v.button("分享", "link icon-only icon-share", false, false, share), v.moreButton(func() []menuEntry {
 			return []menuEntry{
 				{"修改", func() { u.editNode(n) }},
-				{"复制", func() { u.submit(func() error { return u.backend.CopyNode(n.ID) }, nil) }},
+				{"复制", func() { u.submit(func() error { return u.backend.CopyNode(n.ID) }, nil) }}, favorite,
 				{"删除", remove},
 			}
 		}))
 	} else {
 		v.pack(row, v.moreButton(func() []menuEntry {
-			return []menuEntry{{"修改", func() { u.editNode(n) }}, {"分享", share}, {"删除", remove}}
+			return []menuEntry{{"修改", func() { u.editNode(n) }}, {"分享", share}, favorite, {"删除", remove}}
 		}))
 	}
 	row.update = func() {

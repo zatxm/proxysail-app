@@ -902,7 +902,7 @@ func appendValue(values any, value any) []any {
 }
 
 func parseNativeRoute(route map[string]any, v2 bool, out *[]string, aliases map[string]string) error {
-	fields := map[string]string{"domain": "DOMAIN", "domain_suffix": "DOMAIN-SUFFIX", "domain_keyword": "DOMAIN-KEYWORD", "domain_regex": "DOMAIN-REGEX", "ip_cidr": "IP-CIDR", "port": "DST-PORT", "network": "NETWORK"}
+	fields := map[string]string{"domain": "DOMAIN", "domain_suffix": "DOMAIN-SUFFIX", "domain_keyword": "DOMAIN-KEYWORD", "domain_regex": "DOMAIN-REGEX", "ip_cidr": "IP-CIDR", "port": "DST-PORT", "network": "NETWORK", "process_name": "PROCESS-NAME", "process_path": "PROCESS-PATH", "process_path_regex": "PROCESS-PATH-REGEX", "package_name": "PACKAGE-NAME", "network_type": "NETWORK-TYPE", "wifi_ssid": "WIFI-SSID"}
 	for i, item := range mapList(route, "rules") {
 		r, ok := item.(map[string]any)
 		if !ok {

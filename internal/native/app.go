@@ -41,6 +41,15 @@ type deletion struct {
 	run            func()
 }
 type UI struct {
+	connectionView
+	nodeOrder                                    string
+	wantConnection                               bool
+	retryAt                                      time.Time
+	retryDelay                                   time.Duration
+	subscriptionRunning                          bool
+	subscriptionRetry                            map[string]time.Time
+	startupUpdates                               bool
+	lastCheck                                    time.Time
 	syncPrefs                                    cloudbackup.Preferences
 	syncDraft                                    cloudbackup.Target
 	syncBusy                                     bool
@@ -154,6 +163,9 @@ func (u *UI) poll() {
 	defer ticker.Stop()
 	var lastStatus desktop.Status
 	var lastVersion int64 = -1
+	var lastQuery logQuery
+	var lastRevision uint64
+	var lastMaintenance time.Time
 	for {
 		select {
 		case <-u.done:
@@ -161,12 +173,23 @@ func (u *UI) poll() {
 		case <-ticker.C:
 			version := u.version.Load()
 			status := u.snapshot()
+			if lastMaintenance.IsZero() || time.Since(lastMaintenance) >= 10*time.Second || status.Connected != lastStatus.Connected {
+				lastMaintenance = time.Now()
+				u.post(update{background: true, apply: func() {
+					if version == u.version.Load() {
+						u.maintain(time.Now(), status)
+					}
+				}})
+			}
 			next := update{version: version, status: status}
 			if u.networkPolling.Load() {
 				q := u.networkQuery.Load().(logQuery)
-				if p, err := u.backend.NetworkLogs(q.Kind, q.Page); err == nil {
-					next.network = &p
-					next.networkQuery = q
+				if q != lastQuery || version != lastVersion || u.backend.LogRevision(q.Kind) != lastRevision {
+					if p, err := u.backend.NetworkLogs(q.Kind, q.Page); err == nil {
+						lastQuery, lastRevision = q, p.Revision
+						next.network = &p
+						next.networkQuery = q
+					}
 				}
 			}
 			if status == lastStatus && version == lastVersion &&
@@ -179,10 +202,13 @@ func (u *UI) poll() {
 	}
 }
 func (u *UI) submit(fn func() error, apply func()) {
+	u.runJob(fn, apply, !u.savingSettings)
+}
+
+func (u *UI) runJob(fn func() error, apply func(), readState bool) {
 	if u.busy {
 		return
 	}
-	readState := !u.savingSettings
 	u.busy = true
 	u.busyControl = u.actionID
 	u.notify()
@@ -247,6 +273,9 @@ func (u *UI) drain() {
 				next.status.Memory = u.status.Memory
 			}
 			u.status = next.status
+			if u.detail == "connections" && !u.busy {
+				u.loadConnections()
+			}
 			if next.network != nil && u.networkPolling.Load() && next.networkQuery == u.networkQuery.Load().(logQuery) {
 				u.networkPage = *next.network
 			}
@@ -291,6 +320,15 @@ func (u *UI) drain() {
 							u.field("port").SetText(strconv.Itoa(after.Settings.Port))
 						}
 						if !reflect.DeepEqual(before.Nodes, after.Nodes) || !reflect.DeepEqual(before.Subscriptions, after.Subscriptions) {
+							if len(u.delays) > 0 {
+								active := make(map[string]int64, min(len(u.delays), len(after.Nodes)))
+								for _, n := range after.Nodes {
+									if ms, ok := u.delays[n.ID]; ok {
+										active[n.ID] = ms
+									}
+								}
+								u.delays = active
+							}
 							if u.page == "home" && u.editor == "" && u.detail == "" {
 								u.nodesDirty = true
 							} else {
@@ -702,13 +740,18 @@ func (u *UI) deleteConfirmed() {
 	})
 }
 func (u *UI) connect() {
+	if u.busy {
+		return
+	}
 	connected := u.status.Connected
+	u.wantConnection = false
+	u.retryDelay = 0
 	u.submit(func() error {
 		if connected {
 			return u.backend.Disconnect()
 		}
 		return u.backend.Connect()
-	}, nil)
+	}, func() { u.wantConnection = !connected })
 }
 func (u *UI) probeConnectedNode() {
 	if u.status.Switching {

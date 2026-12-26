@@ -230,6 +230,19 @@ func Parse(content string) (Parsed, error) {
 					return p, fail("ASN无效")
 				}
 				r.Value = strconv.FormatUint(asn, 10)
+			case "PROCESS-NAME", "PROCESS-PATH", "PACKAGE-NAME", "WIFI-SSID":
+				if r.Value == "" || strings.ContainsRune(r.Value, 0) {
+					return p, fail("规则内容或策略无效")
+				}
+			case "PROCESS-PATH-REGEX":
+				if _, err := regexp.Compile(r.Value); err != nil || r.Value == "" {
+					return p, fail("进程路径正则无效")
+				}
+			case "NETWORK-TYPE":
+				r.Value = strings.ToLower(r.Value)
+				if r.Value != "wifi" && r.Value != "cellular" && r.Value != "ethernet" && r.Value != "other" {
+					return p, fail("网络类型无效")
+				}
 			case "USER-AGENT":
 				p.Warnings = appendUnique(p.Warnings, "USER-AGENT 仅匹配本地 HTTP 代理可见的请求头；HTTPS 隧道不解密")
 			case "DST-PORT", "DEST-PORT":

@@ -16,19 +16,22 @@ import "C"
 import (
 	"context"
 	"errors"
+	"github.com/goccy/go-json"
+	"github.com/zatxm/proxysail-app/internal/tunmode"
 	"io"
 	"os"
 	"sync"
 	"sync/atomic"
 	"unsafe"
 
-	"github.com/zatxm/proxysail-core/v26/native"
 	"github.com/zatxm/proxysail-app/internal/corebackend"
 	"github.com/zatxm/proxysail-app/internal/coreipc"
 	"github.com/zatxm/proxysail-app/internal/traffic"
+	"github.com/zatxm/proxysail-core/v26/native"
 )
 
 type vpnRequest struct {
+	options string
 	reply   chan int
 	done    chan struct{}
 	changes chan struct{}
@@ -39,6 +42,16 @@ var androidVPN = struct {
 	id      atomic.Int64
 	pending map[int64]*vpnRequest
 }{pending: make(map[int64]*vpnRequest)}
+
+//export ProxySailAndroidOptions
+func ProxySailAndroidOptions(id C.int64_t) *C.char {
+	androidVPN.Lock()
+	defer androidVPN.Unlock()
+	if r := androidVPN.pending[int64(id)]; r != nil {
+		return C.CString(r.options)
+	}
+	return nil
+}
 
 //export ProxySailAndroidAttached
 func ProxySailAndroidAttached(id C.int64_t, fd C.int) C.int {
@@ -98,7 +111,12 @@ func (d *androidDevice) Close() error {
 
 func openAndroidTunnel(ctx context.Context) (corebackend.Tunnel, error) {
 	id := androidVPN.id.Add(1)
-	request := &vpnRequest{reply: make(chan int, 1), done: make(chan struct{}), changes: make(chan struct{}, 1)}
+	opts := tunmode.FromContext(ctx)
+	data, err := json.Marshal(opts)
+	if err != nil {
+		return corebackend.Tunnel{}, err
+	}
+	request := &vpnRequest{options: string(data), reply: make(chan int, 1), done: make(chan struct{}), changes: make(chan struct{}, 1)}
 	androidVPN.Lock()
 	androidVPN.pending[id] = request
 	androidVPN.Unlock()

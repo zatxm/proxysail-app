@@ -7,8 +7,14 @@ import (
 )
 
 type TCPSettings struct {
-	Fingerprint string `json:"fingerprint,omitempty"`
-	MaxRead     *int   `json:"maxRead,omitempty"`
+	KeepAlive         int    `json:"keepAlive,omitempty"`
+	KeepAliveInterval int    `json:"keepAliveInterval,omitempty"`
+	FastOpen          bool   `json:"fastOpen,omitempty"`
+	Mux               bool   `json:"mux,omitempty"`
+	Connections       int    `json:"connections,omitempty"`
+	Streams           int    `json:"streams,omitempty"`
+	Fingerprint       string `json:"fingerprint,omitempty"`
+	MaxRead           *int   `json:"maxRead,omitempty"`
 }
 
 var TCPFingerprints = []string{
@@ -84,6 +90,12 @@ func (s TCPSettings) DefaultFingerprint() string {
 	return s.Fingerprint
 }
 func (s TCPSettings) Validate() error {
+	if s.KeepAlive < 0 || s.KeepAlive > 3600 || s.KeepAliveInterval < 0 || s.KeepAliveInterval > 3600 {
+		return fmt.Errorf("保活时间必须为 0–3600 秒")
+	}
+	if s.Connections < 0 || s.Connections > 128 || s.Streams < 0 || s.Streams > 128 {
+		return fmt.Errorf("多路复用参数必须为 0–128")
+	}
 	if s.Fingerprint != "" && !slices.Contains(TCPFingerprints, s.Fingerprint) {
 		return fmt.Errorf("TCP指纹无效")
 	}

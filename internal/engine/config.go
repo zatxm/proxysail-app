@@ -6,10 +6,12 @@ import (
 	"github.com/zatxm/proxysail-app/internal/profile"
 	"github.com/zatxm/proxysail-app/internal/udpconfig"
 	"net"
+	"sort"
+	"strings"
 )
 
 func BuildConfig(c profile.Config, control, secret string) map[string]any {
-	return buildConfig(c, control, secret, c.Settings.Mode == "tun")
+	return buildConfig(c, control, secret, c.Settings.TUN)
 }
 
 func buildConfig(c profile.Config, control, secret string, tunnel bool) map[string]any {
@@ -66,6 +68,18 @@ func buildConfig(c profile.Config, control, secret string, tunnel bool) map[stri
 	}
 	config["inbounds"].([]any)[0].(map[string]any)["udp_timeout"] = fmt.Sprint(c.Settings.UDP.Seconds()) + "s"
 	applyCoreRouting(config, c)
+	if c.Settings.DNS != nil && c.Settings.DNS.Hosts != "" {
+		local, _ := c.Settings.DNS.HostMap()
+		if len(local) > 0 {
+			var hosts []string
+			for h := range local {
+				hosts = append(hosts, h)
+			}
+			sort.Strings(hosts)
+			route := config["route"].(map[string]any)
+			route["rules"] = append([]any{map[string]any{"domain": hosts, "action": "resolve", "server": "hosts"}}, route["rules"].([]any)...)
+		}
+	}
 	var domains []string
 	hosts := []string{selected.Server, selected.TextOption("plugin-opts.server")}
 	if c.Settings.Proxy.Upstream.Enabled {
@@ -82,12 +96,24 @@ func buildConfig(c profile.Config, control, secret string, tunnel bool) map[stri
 		route := config["route"].(map[string]any)
 		route["rules"] = append([]any{map[string]any{"network": "udp", "action": "reject"}}, route["rules"].([]any)...)
 	}
+	route := config["route"].(map[string]any)
+	if c.Settings.BypassLAN {
+		route["rules"] = append([]any{map[string]any{"ip_is_private": true, "action": "route", "outbound": "direct"}}, route["rules"].([]any)...)
+	}
+	if c.Settings.Sniff {
+		sniff := map[string]any{"action": "sniff", "sniffer": []string{"http", "tls", "quic"}}
+		if names := strings.Fields(c.Settings.SniffExclude); len(names) > 0 {
+			sniff["domain_suffix"], sniff["invert"] = names, true
+		}
+		route["rules"] = append([]any{sniff}, route["rules"].([]any)...)
+	}
+	if c.Settings.Interface != "" {
+		route["default_interface"] = c.Settings.Interface
+	}
+	route["rules"] = append(udpconfig.Rules(c.Settings.UDP, c.Settings.UDP.DirectOnly(selected)), route["rules"].([]any)...)
 	if !tunnel {
-		route := config["route"].(map[string]any)
 		route["rules"] = append([]any{map[string]any{"port": []int{53}, "action": "hijack-dns"}}, route["rules"].([]any)...)
 	}
-	route := config["route"].(map[string]any)
-	route["rules"] = append(udpconfig.Rules(c.Settings.UDP, c.Settings.UDP.DirectOnly(selected)), route["rules"].([]any)...)
 	return config
 }
 

@@ -47,13 +47,32 @@ static NSError *failure(NSString *message) {
         self.started = complete;
         self.messages = [NSMutableDictionary new];
         NEPacketTunnelNetworkSettings *settings = [[NEPacketTunnelNetworkSettings alloc] initWithTunnelRemoteAddress:@"172.29.45.2"];
-        settings.MTU = @1500;
+        NSDictionary *request = [NSJSONSerialization JSONObjectWithData:config options:0 error:nil];
+        NSDictionary *opts = request[@"tunnel"];
+        settings.MTU = opts[@"mtu"] ?: @1500;
         settings.IPv4Settings = [[NEIPv4Settings alloc] initWithAddresses:@[@"172.29.45.1"] subnetMasks:@[@"255.255.255.252"]];
         settings.IPv4Settings.includedRoutes = @[[NEIPv4Route defaultRoute]];
         settings.IPv6Settings = [[NEIPv6Settings alloc] initWithAddresses:@[@"fdfe:29:45::1"] networkPrefixLengths:@[@126]];
         settings.IPv6Settings.includedRoutes = @[[NEIPv6Route defaultRoute]];
-        settings.DNSSettings = [[NEDNSSettings alloc] initWithServers:@[@"1.1.1.1"]];
-        settings.DNSSettings.matchDomains = @[@""];
+        NSMutableArray *ipv4 = [NSMutableArray array], *ipv6 = [NSMutableArray array];
+        for (NSString *cidr in [opts[@"exclude"] componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]) {
+            NSArray *parts = [cidr componentsSeparatedByString:@"/"];
+            if (parts.count != 2) continue;
+            int bits = [parts[1] intValue];
+            if ([parts[0] containsString:@":"] && bits > 0 && bits <= 128) {
+                [ipv6 addObject:[[NEIPv6Route alloc] initWithDestinationAddress:parts[0] networkPrefixLength:@(bits)]];
+            } else if (bits > 0 && bits <= 32) {
+                uint32_t m = UINT32_MAX << (32 - bits);
+                NSString *mask = [NSString stringWithFormat:@"%u.%u.%u.%u", m >> 24, (m >> 16) & 255, (m >> 8) & 255, m & 255];
+                [ipv4 addObject:[[NEIPv4Route alloc] initWithDestinationAddress:parts[0] subnetMask:mask]];
+            }
+        }
+        settings.IPv4Settings.excludedRoutes = ipv4;
+        settings.IPv6Settings.excludedRoutes = ipv6;
+        if (![opts[@"systemDNS"] boolValue]) {
+            settings.DNSSettings = [[NEDNSSettings alloc] initWithServers:@[@"1.1.1.1"]];
+            settings.DNSSettings.matchDomains = @[@""];
+        }
         [self setTunnelNetworkSettings:settings completionHandler:^(NSError *error) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (self.generation != generation) return;

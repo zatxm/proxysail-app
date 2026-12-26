@@ -8,7 +8,13 @@ import (
 	"github.com/zatxm/proxysail-app/internal/profile"
 )
 
-func TestLargeMobileNodeListKeepsOnlyVisibleWidgets(t *testing.T) {
+func TestLargeNodeListKeepsOnlyVisibleWidgets(t *testing.T) {
+	for _, mobile := range []bool{false, true} {
+		t.Run(fmt.Sprintf("mobile=%t", mobile), func(t *testing.T) { checkVisibleNodes(t, mobile) })
+	}
+}
+
+func checkVisibleNodes(t *testing.T, mobile bool) {
 	u := testUI(t)
 	u.state.Config.Nodes = make([]profile.Node, 2500)
 	for i := range u.state.Config.Nodes {
@@ -21,15 +27,18 @@ func TestLargeMobileNodeListKeepsOnlyVisibleWidgets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v.mobile, v.compact = true, true
+	v.mobile, v.compact = mobile, mobile
 	defer v.dispose()
 	v.buildRoot()
 	v.render()
 	v.tester.Width, v.tester.Height, v.tester.Scale = 488, 812, 1.25
+	if !mobile {
+		v.tester.Width = 1280
+	}
 	v.tester.Send(fego.Event{Kind: fego.Resize})
 	list := v.mobileNodes
 	if list == nil {
-		t.Fatal("large mobile list should use Fego virtualization")
+		t.Fatal("large list should use Fego virtualization")
 	}
 	checkHomeAlignment(t, v)
 	first, last := list.Visible()

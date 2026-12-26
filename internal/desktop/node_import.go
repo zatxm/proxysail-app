@@ -59,11 +59,24 @@ func isHTTPNodeLink(u *url.URL) bool {
 	return u.Port() != "" && u.Fragment != "" && u.RawQuery == ""
 }
 
+func decodeImportText(content string) string {
+	// Single encoded subscriptions can themselves contain a list of URLs.
+	if !strings.ContainsAny(content, "\n{}[]") && !strings.Contains(content, "://") {
+		if decoded, err := profile.DecodeBase64(strings.Join(strings.Fields(content), "")); err == nil && len(decoded) <= profile.MaxImport {
+			return strings.TrimSpace(string(decoded))
+		}
+	}
+	return content
+}
+
 func (a *App) Import(content string) (int, error) {
 	content = strings.TrimSpace(content)
 	if filepath.IsAbs(content) || strings.HasPrefix(content, "~/") {
 		var err error
 		content, err = a.readImport(content, profile.MaxConfig)
+		if err == nil {
+			content, err = nodeFileContent(content)
+		}
 		if err != nil {
 			return 0, err
 		}
@@ -79,12 +92,7 @@ func (a *App) Import(content string) (int, error) {
 	if len(content) > profile.MaxImport {
 		return 0, errors.New("导入内容不能超过 2 MiB")
 	}
-	// Single encoded subscriptions can themselves contain a list of URLs.
-	if !strings.ContainsAny(content, "\n{}[]") && !strings.Contains(content, "://") {
-		if decoded, err := profile.DecodeBase64(strings.Join(strings.Fields(content), "")); err == nil && len(decoded) <= profile.MaxImport {
-			content = strings.TrimSpace(string(decoded))
-		}
-	}
+	content = decodeImportText(content)
 	var groups []importGroup
 	var local []string
 	structured := profile.IsProxyText(content) || strings.HasPrefix(content, "{") || strings.HasPrefix(content, "[") || strings.Contains(content, "proxies:") || strings.Contains(content, "outbounds:") || strings.Contains(content, "proxy-providers:")
@@ -183,19 +191,24 @@ func (a *App) ImportSubscriptionOptions(sub profile.Subscription) (int, error) {
 	return a.commitImport([]importGroup{group})
 }
 
-func (a *App) subscriptionImportGroup(sub profile.Subscription) (importGroup, error) {
+func subscriptionForImport(sub profile.Subscription) profile.Subscription {
 	sub = normalizeSubscriptionLink(sub)
-	sub.ID = profile.ID()
 	if parsed, err := url.Parse(sub.URL); err == nil && sub.Name == "" {
 		sub.Name = parsed.Hostname()
 		if sub.Name == "raw.githubusercontent.com" {
 			sub.Name = path.Base(parsed.Path)
 		}
 	}
+	return sub
+}
+
+func (a *App) subscriptionImportGroup(sub profile.Subscription) (importGroup, error) {
+	sub = subscriptionForImport(sub)
+	sub.ID = profile.ID()
 	if err := sub.Validate(); err != nil {
 		return importGroup{}, err
 	}
-	nodes, rules, err := a.subscriptionNodes(sub)
+	nodes, rules, err := a.subscriptionNodes(&sub)
 	if err != nil {
 		return importGroup{}, fmt.Errorf("订阅 %s：%w", sub.Name, err)
 	}

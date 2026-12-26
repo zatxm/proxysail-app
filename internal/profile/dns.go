@@ -10,6 +10,13 @@ import (
 )
 
 type DNSSettings struct {
+	DirectBackup string `json:"directBackup,omitempty"`
+	ProxyBackup  string `json:"proxyBackup,omitempty"`
+	Parallel     bool   `json:"parallel,omitempty"`
+	Hosts        string `json:"hosts,omitempty"`
+	BlockedCIDRs string `json:"blockedCIDRs,omitempty"`
+	ClientSubnet string `json:"clientSubnet,omitempty"`
+	TTL          int    `json:"ttl,omitempty"`
 	Advanced     bool   `json:"advanced,omitempty"`
 	Persist      bool   `json:"persist,omitempty"`
 	ProxyNode    string `json:"proxyNode,omitempty"`
@@ -130,7 +137,70 @@ func ParseDNSPolicies(text string) ([]DNSPolicy, error) {
 	}
 	return rules, nil
 }
+func (s DNSSettings) HostMap() (map[string][]string, error) {
+	out := make(map[string][]string)
+	if len(s.Hosts) > 65536 {
+		return nil, fmt.Errorf("Hosts 不能超过 64 KiB")
+	}
+	for i, line := range strings.Split(s.Hosts, "\n") {
+		line, _, _ = strings.Cut(line, "#")
+		f := strings.Fields(line)
+		if len(f) == 0 {
+			continue
+		}
+		if len(f) != 2 {
+			return nil, fmt.Errorf("Hosts 第 %d 行应为域名和 IP", i+1)
+		}
+		if _, err := netip.ParseAddr(f[0]); err == nil {
+			f[0], f[1] = f[1], f[0]
+		}
+		host := strings.ToLower(strings.TrimSuffix(f[0], "."))
+		ip, err := netip.ParseAddr(f[1])
+		if !ValidHost(host) || err != nil || ip.Zone() != "" {
+			return nil, fmt.Errorf("Hosts 第 %d 行无效", i+1)
+		}
+		out[host] = append(out[host], ip.String())
+	}
+	return out, nil
+}
+
 func (s DNSSettings) Validate() error {
+	if _, err := s.HostMap(); err != nil {
+		return err
+	}
+	if s.TTL < 0 || s.TTL > 86400 {
+		return fmt.Errorf("DNS TTL 必须为 0–86400 秒")
+	}
+	if s.ClientSubnet != "" {
+		if _, err := netip.ParsePrefix(s.ClientSubnet); err != nil {
+			return fmt.Errorf("ECS 子网无效")
+		}
+	}
+	if len(s.BlockedCIDRs) > 4096 {
+		return fmt.Errorf("DNS 过滤列表不能超过 4 KiB")
+	}
+	for _, value := range strings.Fields(s.BlockedCIDRs) {
+		if _, err := netip.ParsePrefix(value); err != nil {
+			return fmt.Errorf("DNS 过滤网段无效：%s", value)
+		}
+	}
+	for i, raw := range []string{s.DirectBackup, s.ProxyBackup} {
+		values := strings.Fields(raw)
+		if len(values) > 3 || len(raw) > 6144 {
+			return fmt.Errorf("每组最多添加 3 个备用 DNS")
+		}
+		seen := map[string]bool{[]string{s.Direct, s.Proxy}[i]: true}
+		for _, value := range values {
+			a, err := ParseDNSAddress(value)
+			if err != nil || seen[value] || value == "auto" || len(value) > 2048 {
+				return fmt.Errorf("备用 DNS 地址重复或无效")
+			}
+			if i == 1 && a.Type == "local" && s.ProxyRoute != "direct" {
+				return fmt.Errorf("系统 DNS 需要使用直连出口")
+			}
+			seen[value] = true
+		}
+	}
 	for label, text := range map[string]string{"Bootstrap": s.Bootstrap, "直连 DNS": s.Direct, "代理 DNS": s.Proxy} {
 		if label == "代理 DNS" && text == "auto" {
 			continue

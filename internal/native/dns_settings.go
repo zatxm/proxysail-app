@@ -16,13 +16,13 @@ const (
 )
 
 func (u *UI) fillDNS(s profile.DNSSettings) {
-	for k, v := range map[string]string{"bootstrap": s.Bootstrap, "direct": s.Direct, "proxy": s.Proxy, "policy": s.Policy, "final": s.Final, "proxyRoute": s.ProxyRoute, "strategy": s.Strategy, "fakeIPv4": s.FakeIPv4, "fakeIPv6": s.FakeIPv6, "filter": s.FakeIPFilter, "proxyNode": s.ProxyNode} {
+	for k, v := range map[string]string{"directBackup": s.DirectBackup, "proxyBackup": s.ProxyBackup, "hosts": s.Hosts, "ecs": s.ClientSubnet, "blocked": s.BlockedCIDRs, "bootstrap": s.Bootstrap, "direct": s.Direct, "proxy": s.Proxy, "policy": s.Policy, "final": s.Final, "proxyRoute": s.ProxyRoute, "strategy": s.Strategy, "fakeIPv4": s.FakeIPv4, "fakeIPv6": s.FakeIPv6, "filter": s.FakeIPFilter, "proxyNode": s.ProxyNode} {
 		u.field("dns." + k).SetText(v)
 	}
-	for k, v := range map[string]bool{"followRules": s.FollowRules, "cache": s.Cache, "optimistic": s.Optimistic, "fakeIP": s.FakeIP, "persist": s.Persist} {
+	for k, v := range map[string]bool{"parallel": s.Parallel, "followRules": s.FollowRules, "cache": s.Cache, "optimistic": s.Optimistic, "fakeIP": s.FakeIP, "persist": s.Persist} {
 		u.field("dns." + k).SetText(strconv.FormatBool(v))
 	}
-	for k, v := range map[string]int{"timeout": s.Timeout, "capacity": s.Capacity, "staleTTL": s.StaleTTL} {
+	for k, v := range map[string]int{"ttl": s.TTL, "timeout": s.Timeout, "capacity": s.Capacity, "staleTTL": s.StaleTTL} {
 		u.field("dns." + k).SetText(strconv.Itoa(v))
 	}
 
@@ -54,7 +54,7 @@ func (u *UI) openDNS() {
 		}
 		c.Routing = &r
 	}
-	u.fillDNS(profile.EffectiveDNS(c, c.Settings.Mode == "tun"))
+	u.fillDNS(profile.EffectiveDNS(c, c.Settings.TUN))
 	u.openEditor("dns-settings")
 }
 func (u *UI) resetDNSDefaults() {
@@ -88,7 +88,13 @@ func (u *UI) saveDNS() {
 			return
 		}
 	}
-	s := profile.DNSSettings{Persist: yes("persist"), ProxyNode: text("proxyNode"), Bootstrap: bootstrap, Direct: text("direct"), Proxy: text("proxy"), Policy: text("policy"), Final: text("final"), ProxyRoute: text("proxyRoute"), FollowRules: yes("followRules"), Strategy: text("strategy"), Timeout: number("timeout"), Cache: yes("cache"), Capacity: number("capacity"), Optimistic: yes("optimistic"), StaleTTL: number("staleTTL"), FakeIP: yes("fakeIP"), FakeIPv4: text("fakeIPv4"), FakeIPv6: text("fakeIPv6"), FakeIPFilter: text("filter")}
+	ttl, err := strconv.Atoi(text("ttl"))
+	if err != nil && text("ttl") != "" {
+		u.err = "DNS TTL 必须为 0–86400 秒"
+		u.notify()
+		return
+	}
+	s := profile.DNSSettings{DirectBackup: text("directBackup"), ProxyBackup: text("proxyBackup"), Hosts: text("hosts"), BlockedCIDRs: text("blocked"), ClientSubnet: text("ecs"), Parallel: yes("parallel"), TTL: ttl, Persist: yes("persist"), ProxyNode: text("proxyNode"), Bootstrap: bootstrap, Direct: text("direct"), Proxy: text("proxy"), Policy: text("policy"), Final: text("final"), ProxyRoute: text("proxyRoute"), FollowRules: yes("followRules"), Strategy: text("strategy"), Timeout: number("timeout"), Cache: yes("cache"), Capacity: number("capacity"), Optimistic: yes("optimistic"), StaleTTL: number("staleTTL"), FakeIP: yes("fakeIP"), FakeIPv4: text("fakeIPv4"), FakeIPv6: text("fakeIPv6"), FakeIPFilter: text("filter")}
 	if err := s.Validate(); err != nil {
 		u.err = err.Error()
 		u.notify()
@@ -281,13 +287,21 @@ func (v *nativeView) dnsFields(box *widget) {
 	resolver("direct", "直连DNS")
 	resolver("proxy", "代理DNS")
 	layer("解析器", "自动：有代理时使用远程加密DNS，无代理时使用系统DNS。", resolvers)
+	layer("备用解析器", "每组最多 3 个，每行一个。默认按顺序重试，并行时采用首个有效响应。",
+		fieldRow("直连备用 DNS", fullField("directBackup", "223.5.5.5", true)),
+		fieldRow("代理备用 DNS", fullField("proxyBackup", "https://dns.google/dns-query", true)),
+		switchField("并行查询", "parallel"),
+		fieldRow("过滤响应网段", fullField("blocked", "192.0.2.0/24", true)))
+	layer("本地映射与子网", "Hosts 每行填写域名和 IP。ECS 会向上游发送指定子网，留空关闭。",
+		fieldRow("Hosts", fullField("hosts", "internal.example 192.0.2.1", true)),
+		fieldRow("ECS", fullField("ecs", "192.0.2.0/24", false)))
 	finals := []option{{"auto", "自动（推荐）"}, {"proxy", "代理DNS"}, {"direct", "直连DNS"}}
 	finals = append(finals, option{"bootstrap", "引导DNS"})
 	route := []*widget{selectField("默认解析器", "final", finals, false), selectField("代理DNS出口", "proxyRoute", []option{{"proxy", "跟随代理（推荐）"}, {"direct", "直连"}, {"node", "指定出站"}}, true)}
 	if u.field("dns.proxyRoute").Text() == "node" {
 		var nodes []option
 		for _, n := range u.state.Config.Nodes {
-			nodes = append(nodes, option{n.ID, n.Name})
+			nodes = append(nodes, option{n.ID, plainNodeName(n.Name)})
 		}
 		route = append(route, selectField("出站节点", "proxyNode", nodes, false))
 	}
@@ -304,6 +318,7 @@ func (v *nativeView) dnsFields(box *widget) {
 	}
 	layer("缓存与虚拟地址", "缓存解析结果；FakeIP用于TUN的A/AAAA查询。",
 		switchField("DNS缓存", "cache"),
+		fieldRow("TTL", textField("ttl", "0"), v.label("秒，0 沿用上游", "help inline-text")),
 		fieldRow("缓存容量", textField("capacity", "4096"), v.label("1024–65536", "help inline-text")),
 		switchField("持久化DNS缓存", "persist"),
 		switchField("乐观缓存", "optimistic"),

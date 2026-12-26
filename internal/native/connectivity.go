@@ -1,10 +1,13 @@
 package native
 
 import (
+	"fmt"
+	"github.com/zatxm/proxysail-app/internal/desktop"
 	"github.com/zatxm/proxysail-app/internal/profile"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func (u *UI) openConnectivity() { u.openDetail("test-settings") }
@@ -110,6 +113,19 @@ func (v *nativeView) connectivityPage() {
 	}
 	section(true)
 	section(false)
+	if u.field("clockServer").Text() == "" {
+		u.field("clockServer").SetText("time.cloudflare.com")
+	}
+	check := func() {
+		server := strings.TrimSpace(u.field("clockServer").Text())
+		var offset time.Duration
+		u.savingSettings = true
+		u.submit(func() error { var err error; offset, err = desktop.TimeOffset(server); return err }, func() {
+			u.popup = &popup{kind: "message", title: "时间偏差", link: fmt.Sprintf("%s   %+.1f ms", server, float64(offset)/float64(time.Millisecond))}
+		})
+	}
+	v.pack(v.body, v.box("panel", false, 12, false, v.field("clockServer", "时间服务器", "", false),
+		v.box("", true, 8, false, v.label("主动查询 NTP，仅检查时间偏差，不修改系统时间。", "help wrap"), v.spacer(), v.button("检测时间", "link icon-only icon-test", false, false, check))))
 }
 func (v *nativeView) connectivityEditor(box *widget, speed bool) {
 	u := v.ui

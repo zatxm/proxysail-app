@@ -4,7 +4,7 @@ package main
 
 /*
 #include <stdlib.h>
-int lbPickFile(void);
+int lbPickFile(int photo);
 int lbSaveFile(const char *path);
 char *lbSecret(const char *ref, const char *value);
 */
@@ -56,7 +56,7 @@ func ProxySailFileResult(path *C.char) {
 	}
 }
 
-func mobileFile(path string) (string, error) {
+func mobileFile(path string, photo bool) (string, error) {
 	reply := make(chan string, 1)
 	fileDialog.Lock()
 	if fileDialog.reply != nil {
@@ -71,7 +71,11 @@ func mobileFile(path string) (string, error) {
 		fileDialog.Unlock()
 	}()
 	if path == "" {
-		if C.lbPickFile() == 0 {
+		var imageOnly C.int
+		if photo {
+			imageOnly = 1
+		}
+		if C.lbPickFile(imageOnly) == 0 {
 			return "", errors.New("无法打开文件选择器")
 		}
 	} else {

@@ -220,14 +220,39 @@ func coreOutbound(n profile.Node) map[string]any {
 			out["transport"] = transport
 		}
 	}
-	if n.TextOption("mux") == "true" {
+	mux := n.TextOption("mux") == "true"
+	maxConns, minStreams := 4, 4
+	if tcp := n.TCP; tcp != nil && !n.UsesQUIC() {
+		if tcp.FastOpen && n.Option("tfo") == nil {
+			out["tcp_fast_open"] = true
+		}
+		if tcp.KeepAlive > 0 {
+			out["tcp_keep_alive"] = strconv.Itoa(tcp.KeepAlive) + "s"
+		}
+		if tcp.KeepAliveInterval > 0 {
+			out["tcp_keep_alive_interval"] = strconv.Itoa(tcp.KeepAliveInterval) + "s"
+		}
+		if tcp.Connections > 0 {
+			maxConns = tcp.Connections
+		}
+		if tcp.Streams > 0 {
+			minStreams = tcp.Streams
+		}
+		switch n.Kind() {
+		case "vmess", "vless", "trojan", "ss":
+			if n.Option("mux") == nil && !n.UOTEnabled() && !n.UDPOnly && n.TextOption("flow") == "" {
+				mux = tcp.Mux
+			}
+		}
+	}
+	if mux {
 		switch {
 		case n.Kind() == "snell":
 			out["multiplex"] = map[string]any{"enabled": true}
 		case n.UsesXDrive():
 			out["multiplex"] = map[string]any{"enabled": true, "protocol": "mux.cool"}
 		default:
-			out["multiplex"] = map[string]any{"enabled": true, "protocol": "smux", "max_connections": 4, "min_streams": 4}
+			out["multiplex"] = map[string]any{"enabled": true, "protocol": "smux", "max_connections": maxConns, "min_streams": minStreams}
 		}
 	}
 	coreOptions(n, out)

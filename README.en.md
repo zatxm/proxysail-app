@@ -31,11 +31,17 @@ On iOS 15 or later, install a signed build provisioned for your device or use Te
 
 ## Connect
 
-1. On **Home**, open **More** at the top right and select **Import** to paste node links or a subscription URL, or to upload a configuration file. Use **Create** to enter a node manually.
+1. On **Home**, open **More → Import** to paste a link, enter a subscription URL, or import a file. Use the scan icon next to **Method** to scan a QR code with your camera or choose a picture from your phone or computer. On desktop, you can also choose **Scan screen**. Review the node or subscription before selecting **Save**. Use **Create** to configure a node manually.
 2. Select a node and choose a **Proxy** mode. **Rules** uses your routing configuration. **Global** sends traffic through the selected node.
 3. Turn on **Connect**. For apps that use a local proxy, use the address and port shown in **Settings → Proxy**.
 
-Use **Latency test** to compare nodes. Choose **Auto select** from a node group’s **More** menu to toggle automatic selection for that group. A lightning icon marks groups with it turned on. The **More** menus of groups and nodes also hold edit, copy, share and delete. When connecting, ProxySail tests the group containing the selected node and uses its fastest available node if auto select is on. Turning it on for the connected group runs a test immediately. On desktop, **Global + TUN** routes system TCP and UDP traffic through ProxySail. Use a platform installer and approve the system prompt when prompted. On Linux, this mode also requires a TUN device, `ip`, and `pkexec`.
+Use **Latency test** to compare nodes. Choose **Auto select** from a node group’s **More** menu to toggle automatic selection for that group. A lightning icon marks groups with it turned on. The **More** menus of groups and nodes also hold edit, copy, share and delete. When connecting, ProxySail tests the group containing the selected node and uses its fastest available node if auto select is on. Turning it on for the connected group runs a test immediately.
+
+On desktop, choose how apps connect to ProxySail on **Home**. Both **Rules** and **Global** work with either option.
+
+- **System proxy** configures apps that follow system settings on Windows, macOS, and Linux with GNOME. Disconnecting restores your previous settings.
+- **TUN** handles TCP and UDP traffic, including traffic from apps that ignore system proxy settings. Approve the system prompt. On Linux, TUN requires a TUN device, `ip`, and `pkexec`. Phones use the system VPN. On Android, use **Network and TUN** to include or exclude apps by package name.
+- With both switches off, desktop apps can still connect through the local proxy port.
 
 ### Protocol options
 
@@ -51,8 +57,10 @@ Enter a single value or a range for fragment size and delay, such as `10-30` byt
 
 - In **Settings → Proxy**, you can allow LAN devices to connect, require a username and password, or configure an upstream proxy. On phones, enable the local listener only if other apps need an HTTP or SOCKS5 port. It is off by default.
 - Open **Routing rules** in **Settings** to choose a routing configuration, manage custom rules, and adjust the region or update schedule. Subscription rules apply to the nodes from that subscription.
-- Open **DNS settings** to change resolvers, run a query, or open the DNS leak test. When connected, the report checks bootstrap, direct and proxied DNS. On phones, it also checks whether the VPN handles DNS requests. Open the web test from the report for an additional check.
+- Open **DNS settings** to set direct and proxied resolvers, add backup servers, choose sequential fallback or parallel queries, run a query, or open the DNS leak test. When connected, the report checks bootstrap, direct and proxied DNS. On phones, it also checks whether the VPN handles DNS requests. Open the web test from the report for an additional check.
 - In **Data**, turn on proxy or DNS logging and set an automatic cleanup interval. Proxy logs record each connection when it ends, with its destination, matched rule, outbound node, duration, and upload/download traffic; rejected or failed connections are recorded immediately, and plaintext HTTP requests also record the URL and method. HTTPS remains encrypted, so logs show the connection target for encrypted requests. The **App logs** tab shows ProxySail's own events, such as connecting, disconnecting, updates, and errors.
+
+Use **Data → Active connections** to search for and close connections. Monthly totals only include retained proxy logs. Redaction applies to new entries. Older entries may still contain browsing details when exported.
 
 ## General settings
 

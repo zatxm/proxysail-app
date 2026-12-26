@@ -5,8 +5,10 @@ import (
 	"crypto/tls"
 	"errors"
 	"io"
+	"math"
 	"net"
 	"net/url"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -49,16 +51,43 @@ func normalizeSubscriptionLink(sub profile.Subscription) profile.Subscription {
 	return sub
 }
 
-func (a *App) subscriptionNodes(sub profile.Subscription) ([]profile.Node, string, error) {
-	content, err := a.downloadSubscription(sub)
+func subscriptionUsage(sub *profile.Subscription, value string) {
+	sub.UsedBytes, sub.TotalBytes, sub.Expires = 0, 0, 0
+	var upload, download int64
+	for part := range strings.SplitSeq(value, ";") {
+		key, val, _ := strings.Cut(part, "=")
+		n, err := strconv.ParseInt(strings.TrimSpace(val), 10, 64)
+		if err != nil || n < 0 {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(key)) {
+		case "upload":
+			upload = n
+		case "download":
+			download = n
+		case "total":
+			sub.TotalBytes = n
+		case "expire":
+			if n <= 253402300799 {
+				sub.Expires = n
+			}
+		}
+	}
+	if upload <= math.MaxInt64-download {
+		sub.UsedBytes = upload + download
+	}
+}
+
+func (a *App) subscriptionNodes(sub *profile.Subscription) ([]profile.Node, string, error) {
+	content, err := a.fetchSubscription(sub)
 	if err != nil {
 		return nil, "", err
 	}
-	content, err = a.expandClashProviders(content, sub)
+	content, err = a.expandClashProviders(content, *sub)
 	if err != nil {
 		return nil, "", err
 	}
-	return profile.ParseSubscription(content, sub, "[Rule]\n")
+	return profile.ParseSubscription(content, *sub, "[Rule]\n")
 }
 
 func subscriptionDownloadError(err error) error {

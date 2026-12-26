@@ -40,6 +40,7 @@ type Entry struct {
 	Download int64 `json:"download,omitempty"`
 	// Outbound is the group member that carried the connection when Policy is a group.
 	Outbound string `json:"outbound,omitempty"`
+	Node     string `json:"node,omitempty"`
 	Process  string `json:"process,omitempty"`
 	Error    string `json:"error,omitempty"`
 }
@@ -59,6 +60,7 @@ type Store struct {
 	dir        string
 	indexes    map[string]*fileIndex
 	proxy, dns atomic.Bool
+	redact     atomic.Bool
 	revision   [2]atomic.Uint64
 	// files keeps today's append handle per kind (0 proxy, 1 dns) instead of
 	// reopening the file for every record; checked marks the last time the
@@ -81,6 +83,7 @@ func (s *Store) SetEnabled(proxy, dns bool) {
 	s.proxy.Store(proxy)
 	s.dns.Store(dns)
 }
+func (s *Store) SetRedaction(enabled bool) { s.redact.Store(enabled) }
 func (s *Store) Enabled(kind string) bool {
 	return kind == "proxy" && s.proxy.Load() || kind == "dns" && s.dns.Load()
 }
@@ -112,6 +115,11 @@ func (s *Store) RecordBatch(entries []Entry) error {
 		}
 		if e.Time == "" {
 			e.Time = time.Now().Format(time.RFC3339Nano)
+		}
+		if s.redact.Load() {
+			e.Domain, e.URL, e.Result, e.Process, e.Error, e.Rule = "", "", "", "", "", ""
+			e.Body, e.Headers = nil, nil
+			e.Node, e.Resolver, e.Outbound, e.Policy = "", "", "", ""
 		}
 		data, err := json.Marshal(e)
 		if err != nil {
@@ -198,7 +206,12 @@ func (s *Store) index(name string) (*fileIndex, error) {
 	scan := bufio.NewReaderSize(f, 64*1024)
 	for {
 		start := idx.size
-		line, err := scan.ReadString('\n')
+		line, err := scan.ReadSlice('\n')
+		size := int64(len(line))
+		for err == bufio.ErrBufferFull {
+			line, err = scan.ReadSlice('\n')
+			size += int64(len(line))
+		}
 		if err == io.EOF {
 			break
 		}
@@ -208,7 +221,7 @@ func (s *Store) index(name string) (*fileIndex, error) {
 		if idx.count%PageSize == 0 {
 			idx.offsets = append(idx.offsets, start)
 		}
-		idx.size += int64(len(line))
+		idx.size += size
 		idx.count++
 	}
 	return idx, nil

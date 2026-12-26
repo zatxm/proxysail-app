@@ -88,12 +88,16 @@ func (v *nativeView) networkLogPage() {
 		u.fetchNetworkLogs(q.Kind, q.Page)
 	})
 	tabs := v.box("", true, 10, false, tab("proxy", "代理日志"), tab("dns", "DNS日志"), tab("app", "应用日志"))
+	export := v.backupIconButton("export", "导出日志", false, func() {
+		kind := u.networkQuery.Load().(logQuery).Kind
+		u.saveFile(func(dir string) (string, error) { return u.backend.ExportLogs(dir, kind) })
+	})
 	clearLogs := v.button("清空日志", "link icon-only icon-delete", false, false, u.confirmClearLogs)
 	if v.mobile {
-		actions := v.box("", true, 8, false, v.spacer(), refresh, clearLogs)
+		actions := v.box("", true, 8, false, v.spacer(), refresh, export, clearLogs)
 		v.pack(v.body, v.box("", false, 6, false, tabs, actions))
 	} else {
-		v.pack(tabs, v.spacer(), refresh, clearLogs)
+		v.pack(tabs, v.spacer(), refresh, export, clearLogs)
 		v.pack(v.body, tabs)
 	}
 	v.logContainer = v.box("panel group list-frame", false, 0, false)

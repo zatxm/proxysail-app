@@ -67,7 +67,11 @@ func TestExportDirectoryAndCollision(t *testing.T) {
 		t.Fatal("non-directory accepted")
 	}
 }
-func TestRemovedSystemProxyIsDisabledOnLoad(t *testing.T) {
+func TestUnsupportedSystemProxyIsDisabledOnLoad(t *testing.T) {
+	t.Setenv("XDG_CURRENT_DESKTOP", "")
+	if ProxySupported() {
+		t.Skip("supported desktop")
+	}
 	a := testApp(t)
 	c := a.config
 	c.Settings.SystemProxy = true

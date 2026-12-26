@@ -120,3 +120,30 @@ func TestRecoverProxyBeforeReadingDamagedConfig(t *testing.T) {
 		t.Fatal("proxy not recovered before config error")
 	}
 }
+
+func TestSystemProxyWhileConnected(t *testing.T) {
+	a := autoSelectApp(t)
+	p, original, path := fakeProxy(t)
+	a.proxy = p
+	a.config.Settings.Mode = "direct"
+	if err := a.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	s := a.config.Settings
+	for _, on := range []bool{true, false, true} {
+		s.SystemProxy = on
+		if err := a.SaveSettings(s); err != nil {
+			t.Fatal(err)
+		}
+		values := readProxy(t, path)
+		if (values["org.gnome.system.proxy/mode"] == "'manual'") != on || !a.GetStatus().Connected {
+			t.Fatal(values)
+		}
+	}
+	if err := a.Disconnect(); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(original, readProxy(t, path)) {
+		t.Fatal("original settings not restored")
+	}
+}

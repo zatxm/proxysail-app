@@ -23,6 +23,7 @@ import (
 
 	"github.com/miekg/dns"
 	"github.com/zatxm/proxysail-app/internal/profile"
+	"github.com/zatxm/proxysail-app/internal/routing"
 	"github.com/zatxm/proxysail-app/internal/traffic"
 	"github.com/zatxm/proxysail-app/internal/tunmode"
 	"github.com/zatxm/proxysail-core/v26"
@@ -171,10 +172,15 @@ func runTUNLinuxIntegratedRuntime(t *testing.T, kind string, auth bool) {
 	var nodePort int
 	fmt.Sscan(port, &nodePort)
 	c := profile.Default()
-	c.Settings.Mode = "tun"
+	c.Settings.Mode, c.Settings.TUN = "global", true
 	c.Settings.Port = freePort(t)
 	c.Settings.ProxyLog = true
 	c.Settings.DNSLog = true
+	if auth && kind == "socks5" && uot == "" {
+		c.Settings.Mode = "rule"
+		c.Routing = &routing.Parsed{Final: "proxy"}
+		c.Settings.Tunnel = tunmode.Options{MTU: 1400, Relaxed: true, Exclude: "192.0.2.222/32"}
+	}
 	if auth {
 		c.Settings.Proxy.AllowLAN = true
 		c.Settings.Proxy.Authentication = true
@@ -211,6 +217,12 @@ func runTUNLinuxIntegratedRuntime(t *testing.T, kind string, auth bool) {
 	defer cancel()
 	if err = engine.StartContext(ctx, c); err != nil {
 		t.Fatal(err)
+	}
+	if mtu := c.Settings.Tunnel.MTU; mtu != 0 {
+		iface, err := net.InterfaceByName(tunmode.Interface)
+		if err != nil || iface.MTU != mtu {
+			t.Fatalf("MTU mismatch: %v %v", iface, err)
+		}
 	}
 	probe, cleanup, err := prepareDNSProbe(FindCore(), t.TempDir())
 	if err != nil {
@@ -338,7 +350,7 @@ func TestTUNLinuxBootstrapDoesNotReenterTunnel(t *testing.T) {
 	for _, transport := range []string{"udp", "tcp"} {
 		t.Run(transport, func(t *testing.T) {
 			c := profile.Default()
-			c.Settings.Mode = "tun"
+			c.Settings.Mode, c.Settings.TUN = "global", true
 			c.Settings.Port = freePort(t)
 			c.Nodes = []profile.Node{{ID: "unused-node", Type: "socks5", Server: "node.proxysail-test.invalid", Port: freePort(t)}}
 			c.Selected = c.Nodes[0].ID
@@ -368,7 +380,7 @@ func TestTUNLinuxBootstrapDoesNotReenterTunnel(t *testing.T) {
 func TestTUNLinuxBackendCrashClearsRoutes(t *testing.T) {
 	requireTUNTestNamespace(t)
 	config := profile.Default()
-	config.Settings.Mode = "tun"
+	config.Settings.Mode, config.Settings.TUN = "global", true
 	config.Settings.Port = freePort(t)
 	config.Nodes = []profile.Node{{ID: "peer", Type: "socks5", Server: "127.0.0.1", Port: freePort(t)}}
 	config.Selected = "peer"

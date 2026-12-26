@@ -186,3 +186,71 @@ func TestSharedPolicyGroupRoutesTraffic(t *testing.T) {
 		t.Fatal("group edit did not switch live traffic to the proxy strategy")
 	}
 }
+
+func TestGroupFallbackAndRotation(t *testing.T) {
+	for _, kind := range []string{"fallback", "rotate"} {
+		t.Run(kind, func(t *testing.T) {
+			a := autoSelectApp(t)
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusBadGateway) }))
+			defer upstream.Close()
+			origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+			defer origin.Close()
+			node := autoHTTPNode("upstream", upstream.URL)
+			a.config.Nodes, a.config.Selected = []profile.Node{node}, node.ID
+			a.config.Settings.Mode = "rule"
+			group := profile.PolicyGroup{Group: routing.Group{Name: "Exit", Type: kind, Members: []string{"proxy", "direct"}, Interval: 60, URL: origin.URL}}
+			if err := a.SavePolicyGroup(group); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.SaveConfigFile("", "auto.conf", "[Rule]\nFINAL,"+a.config.PolicyGroups[0].Ref()); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.ActivateConfigFile(a.config.Files[1].ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.Connect(); err != nil {
+				t.Fatal(err)
+			}
+			proxy, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", a.config.Settings.Port))
+			client := &http.Client{Timeout: time.Second, Transport: &http.Transport{DisableKeepAlives: true, Proxy: http.ProxyURL(proxy)}}
+			until := time.Now().Add(4 * time.Second)
+			for time.Now().Before(until) {
+				res, err := client.Get(origin.URL)
+				if err == nil {
+					res.Body.Close()
+					if res.StatusCode == 204 {
+						return
+					}
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+			t.Fatal("failed to select healthy member")
+		})
+	}
+}
+
+func TestDynamicGroupAfterSubscriptionChange(t *testing.T) {
+	a := testApp(t)
+	group := profile.PolicyGroup{Region: "jp", MatchName: "^Tokyo", Group: routing.Group{Name: "Japan", Type: "fallback", Interval: 60, URL: "https://example.com/"}}
+	if err := a.SavePolicyGroup(group); err == nil {
+		t.Fatal("accepted empty selection")
+	}
+	nodes := []profile.Node{{ID: "one", Name: "Tokyo 1", Flag: profile.CountryFlag("jp")}, {ID: "two", Name: "Tokyo 2", Flag: profile.CountryFlag("sg")}, {ID: "three", Name: "Osaka", Flag: profile.CountryFlag("jp")}}
+	def, err := group.Resolve(nodes)
+	if err != nil || !slices.Equal(def.Members, []string{"node:one"}) {
+		t.Fatalf("members %v, error %v", def.Members, err)
+	}
+	group.ID = profile.ID()
+	c := profile.Default()
+	c.PolicyGroups = []profile.PolicyGroup{group}
+	if err := c.ValidatePolicyGroups(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.PolicyGroups[0].Resolve(c.Nodes); err == nil {
+		t.Fatal("used stale or placeholder members")
+	}
+	c.PolicyGroups[0].MatchName = "["
+	if c.ValidatePolicyGroups() == nil {
+		t.Fatal("invalid expression accepted")
+	}
+}
