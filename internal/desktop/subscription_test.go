@@ -32,6 +32,8 @@ func TestSubscriptionFormatsReachCoreThroughEveryEntry(t *testing.T) {
 	}{
 		{"VLESS native TLS", "shadowrocket", "Shadowrocket/1.0", base64.StdEncoding.EncodeToString([]byte("vless://12345678-1234-4234-8234-123456789012@proxy.example:443?security=tls&type=ws&sni=edge.example&fp=unsafe#fixture")), map[string]string{"client-fingerprint": "unsafe", "network": "ws"}},
 		{"VLESS Reality QQ", "shadowrocket", "Shadowrocket/1.0", "vless://12345678-1234-4234-8234-123456789012@proxy.example:443?security=reality&sni=edge.example&pbk=GXqCcRr2jj63s0iEf-VsVqgL0klG_ATVi3rs3KEmGHM&sid=ab12&flow=xtls-rprx-vision&fp=qq#fixture", map[string]string{"client-fingerprint": "qq", "reality-opts.short-id": "ab12"}},
+		{"VLESS Reality hybrid", "v2ray", "v2ray", base64.StdEncoding.EncodeToString([]byte(strings.Repeat("#\n", 87) + "vless://12345678-1234-4234-8234-123456789012@proxy.example:443?type=tcp&security=reality&sni=edge.example&pbk=GXqCcRr2jj63s0iEf-VsVqgL0klG_ATVi3rs3KEmGHM&sid=ab12&flow=xtls-rprx-vision&fp=chrome&support-x25519mlkem768=true#fixture")), map[string]string{"reality-opts.support-x25519mlkem768": "true", "skip-cert-verify": "false"}},
+		{"Trojan certificate pin", "shadowrocket", "Shadowrocket/1.0", "trojan://fixture@proxy.example:443?pcs=" + pinHex + "&sni=edge.example#fixture", map[string]string{"tls-sha256": pinHex}},
 		{"Clash pin and profile", "clashmeta", "ClashMeta", "proxies:\n  - {name: fixture, type: trojan, server: proxy.example, port: 443, password: pass, fp: HelloQQ_11_1, fingerprint: " + pinHex + "}", map[string]string{"client-fingerprint": "HelloQQ_11_1", "tls-sha256": pinHex}},
 		{"Quantumult X profile", "quantumultx", "Quantumult%20X/1.0", "[server_local]\ntrojan=proxy.example:443,password=fixture,over-tls=true,tls-profile=edge,tag=fixture", map[string]string{"client-fingerprint": "edge"}},
 		{"Quantumult X local profile", "quantumultx", "Quantumult%20X/1.0", "[server_local]\ntrojan=proxy.example:443,password=fixture,over-tls=true,tls-profile=provider-local,tag=fixture", map[string]string{"client-fingerprint": "Default"}},
@@ -163,7 +165,9 @@ func TestMixedSubscriptionRefreshWithAnyTLS(t *testing.T) {
 		case 2:
 			content += pool + "1"
 		case 3:
-			content += pool + "65"
+			content = strings.Replace(content, "8001", "9011", 1) + pool + "65"
+		case 4:
+			content = pool + "65"
 		}
 		fmt.Fprint(w, base64.StdEncoding.EncodeToString([]byte(content)))
 	}))
@@ -176,12 +180,20 @@ func TestMixedSubscriptionRefreshWithAnyTLS(t *testing.T) {
 	if n, err := a.RefreshSubscription(sub.ID); n != 11 || err != nil {
 		t.Fatalf("refresh: %d, %v", n, err)
 	}
+	var report profile.ImportReport
+	oldID := a.GetState().Config.Nodes[10].ID
+	if count, err := a.RefreshSubscription(sub.ID, &report); err != nil || count != 10 || report.Skipped != 1 || !strings.Contains(report.Summary(), "第 11 行") {
+		t.Fatalf("partial refresh %d: %v, %+v", count, err, report)
+	}
+	if nodes := a.GetState().Config.Nodes; len(nodes) != 11 || nodes[0].Port != 9011 || nodes[10].ID != oldID {
+		t.Fatal("expected one updated and one retained node")
+	}
 	before, err := os.ReadFile(a.path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.RefreshSubscription(sub.ID); err == nil || !strings.Contains(err.Error(), "第 11 行") {
-		t.Fatalf("invalid pool was not identified on line 11: %v", err)
+	if n, err := a.RefreshSubscription(sub.ID); n != 0 || err == nil || !strings.Contains(err.Error(), "第 1 行") {
+		t.Fatalf("all-invalid pool was not rejected: %v", err)
 	}
 	after, err := os.ReadFile(a.path)
 	if err != nil || !bytes.Equal(before, after) {

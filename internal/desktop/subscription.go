@@ -78,16 +78,16 @@ func subscriptionUsage(sub *profile.Subscription, value string) {
 	}
 }
 
-func (a *App) subscriptionNodes(sub *profile.Subscription) ([]profile.Node, string, error) {
+func (a *App) subscriptionNodes(sub *profile.Subscription, report *profile.ImportReport) ([]profile.Node, string, error) {
 	content, err := a.fetchSubscription(sub)
 	if err != nil {
 		return nil, "", err
 	}
-	content, err = a.expandClashProviders(content, *sub)
+	content, err = a.expandClashProviders(content, *sub, report)
 	if err != nil {
 		return nil, "", err
 	}
-	return profile.ParseSubscription(content, *sub, "[Rule]\n")
+	return report.ParseSubscription(content, *sub, "[Rule]\n")
 }
 
 func subscriptionDownloadError(err error) error {

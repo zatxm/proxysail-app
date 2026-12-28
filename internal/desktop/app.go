@@ -530,7 +530,7 @@ func (a *App) SaveSubscription(name, rawURL string) (int, error) {
 	return a.SaveSubscriptionOptions(profile.Subscription{Name: name, URL: rawURL})
 }
 
-func (a *App) SaveSubscriptionOptions(sub profile.Subscription) (int, error) {
+func (a *App) SaveSubscriptionOptions(sub profile.Subscription, reports ...*profile.ImportReport) (int, error) {
 	sub = normalizeSubscriptionLink(sub)
 	if err := sub.Validate(); err != nil {
 		return 0, err
@@ -570,10 +570,10 @@ func (a *App) SaveSubscriptionOptions(sub profile.Subscription) (int, error) {
 		}
 		sub.ID = profile.ID()
 	}
-	return a.refresh(sub, expected)
+	return a.refresh(sub, expected, importReport(reports))
 }
 
-func (a *App) RefreshSubscription(id string) (int, error) {
+func (a *App) RefreshSubscription(id string, reports ...*profile.ImportReport) (int, error) {
 	a.mu.Lock()
 	var sub profile.Subscription
 	for _, item := range a.config.Subscriptions {
@@ -586,7 +586,7 @@ func (a *App) RefreshSubscription(id string) (int, error) {
 	if sub.ID == "" {
 		return 0, errors.New("订阅不存在")
 	}
-	return a.refresh(sub, &sub)
+	return a.refresh(sub, &sub, importReport(reports))
 }
 
 func (a *App) downloadSubscription(sub profile.Subscription, customHeaders ...map[string][]string) (string, error) {

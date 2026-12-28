@@ -15,7 +15,33 @@ import (
 	"time"
 )
 
-func TestImportURLsAtomicallyAndRetainsRules(t *testing.T) {
+func TestImportKeepsNodesOutsideFailedProvider(t *testing.T) {
+	a := testApp(t)
+	var report profile.ImportReport
+	count, err := a.Import(`proxies: [{name: ok, type: trojan, server: 127.0.0.1, port: 443, password: fixture}]
+proxy-providers:
+  bad: {type: inline, payload: [{name: invalid, type: trojan, port: 0}]}
+proxy-groups:
+  - {name: pick, type: select, use: [bad]}
+rules: ["MATCH,pick"]`, &report)
+	if err != nil || count != 1 || report.Skipped != 1 || !report.RulesSkipped || len(a.GetState().Config.Nodes) != 1 {
+		t.Fatalf("inline import %d: %v, %+v", count, err, report)
+	}
+}
+
+func TestImportPartialNodeBundle(t *testing.T) {
+	a := testApp(t)
+	var report profile.ImportReport
+	count, err := a.Import(`{"format":"proxysail-nodes/v2","selected":"bad","nodes":[
+		{"id":"bad","port":"invalid"},
+		{"id":"ok","type":"trojan","name":"ok","server":"127.0.0.1","port":443,"password":"fixture"}]}`, &report)
+	c := a.GetState().Config
+	if err != nil || count != 1 || report.Skipped != 1 || len(c.Nodes) != 1 || c.Selected != "ok" {
+		t.Fatalf("bundle import %d: %v, %+v", count, err, report)
+	}
+}
+
+func TestImportSkipsFailedURLsAndRetainsRules(t *testing.T) {
 	a := testApp(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/bad" {
@@ -25,12 +51,14 @@ func TestImportURLsAtomicallyAndRetainsRules(t *testing.T) {
 		fmt.Fprint(w, "proxies:\n  - {name: node, type: ss, server: 8.8.8.8, port: 443, cipher: aes-256-gcm, password: secret}\nrules:\n  - DOMAIN,retained.example,DIRECT\n")
 	}))
 	defer server.Close()
-	if _, err := a.Import(server.URL + "/good\n" + server.URL + "/bad"); err == nil {
-		t.Fatal("expected failed import")
+	var report profile.ImportReport
+	if count, err := a.Import(server.URL+"/good\n"+server.URL+"/bad?token=PRIVATE", &report); err != nil || count != 1 || report.Skipped != 1 || strings.Contains(report.Summary(), "PRIVATE") {
+		t.Fatalf("partial import %d: %v, %+v", count, err, report)
 	}
-	if len(a.GetState().Config.Nodes) != 0 {
-		t.Fatal("partial import")
+	if c := a.GetState().Config; len(c.Subscriptions) != 1 || len(c.Nodes) != 1 || len(c.RuleOverlays) != 1 {
+		t.Fatal("missing successful group or extra failed group")
 	}
+	a = testApp(t)
 	count, err := a.Import(server.URL + "/good\nss://YWVzLTI1Ni1nY206cA@127.0.0.1:443#🇯🇵%20local")
 	if err != nil || count != 2 {
 		t.Fatal(count, err)
@@ -364,22 +392,56 @@ func TestImportedCombinedRuleRealRouting(t *testing.T) {
 }
 
 func TestImportExportNodeBundle(t *testing.T) {
+	var version atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/feed" {
+			w.WriteHeader(404)
+			return
+		}
+		fmt.Fprintf(w, "proxies:\n  - {name: live, type: ss, server: 127.0.0.1, port: 443, cipher: aes-256-gcm, password: new%d}\nrules:\n  - DOMAIN,live.example,DIRECT\n", version.Add(1))
+	}))
+	defer server.Close()
 	a := seedBackupApp(t)
-	a.config.Subscriptions = []profile.Subscription{{ID: "sub1", Name: "my feed", URL: "https://example.com/feed"}}
+	address := server.URL + "/feed?token=fixture"
+	a.config.Subscriptions = []profile.Subscription{{ID: "sub1", Name: "my feed", URL: address, Password: "PRIVATE", UserAgent: "private-ua"}}
 	a.config.Nodes[0].Source = "sub1"
-	a.config.Nodes[0].Flag = "🇯🇵"
 	a.config.RuleOverlays = []profile.RuleOverlay{{ID: "sub1", Name: "custom", SubscriptionID: "sub1", NodeIDs: []string{a.config.Nodes[0].ID}, Content: "[Rule]\nFINAL,DIRECT"}}
 	path, err := a.ExportDataTo("nodes", "", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := testApp(t)
-	for range 2 {
-		if _, err := b.Import(path); err != nil {
-			t.Fatal(err)
+	data, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(data), `"subscriptions":["`+address+`"]`) || !strings.Contains(string(data), `"nodes":[]`) {
+		t.Fatalf("expected just the subscription URL: %v %s", err, data)
+	}
+	for _, secret := range []string{"sub1", "my feed", "PRIVATE", "private", "original", a.config.Selected, "FINAL"} {
+		if strings.Contains(string(data), secret) {
+			t.Fatal("cached or private subscription data in node export")
 		}
 	}
-	if len(b.config.Nodes) != 1 || b.config.Nodes[0].Source != "sub1" || b.config.Nodes[0].Flag != "🇯🇵" || b.config.Subscriptions[0] != a.config.Subscriptions[0] || b.config.Selected != a.config.Selected || len(b.config.RuleOverlays) != 1 || len(b.config.Files) != 1 {
-		t.Fatal("node transfer lost associations or imported global settings")
+	b := testApp(t)
+	var first string
+	for i := 1; i <= 2; i++ {
+		if count, err := b.Import(path); err != nil || count != 1 {
+			t.Fatal(count, err)
+		}
+		c := b.snapshotConfig()
+		if len(c.Nodes) != 1 || len(c.Subscriptions) != 1 || c.Nodes[0].Source != c.Subscriptions[0].ID || c.Nodes[0].Password != fmt.Sprintf("new%d", i) || c.Selected != c.Nodes[0].ID || len(c.RuleOverlays) != 1 || len(c.Files) != 1 || (i > 1 && c.Selected != first) {
+			t.Fatal("subscription not refreshed in place")
+		}
+		first = c.Selected
+	}
+	a.config.Nodes[0].Source = ""
+	a.config.RuleOverlays = nil
+	a.config.Subscriptions = append(a.config.Subscriptions, profile.Subscription{ID: "bad", URL: server.URL + "/bad?token=PRIVATE"})
+	_, data, err = a.exportPayload("nodes", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report profile.ImportReport
+	b = testApp(t)
+	count, err := b.Import(string(data), &report)
+	if err != nil || count != 2 || report.Skipped != 1 || strings.Contains(report.Summary(), "PRIVATE") || b.config.Selected != a.config.Selected || len(b.config.Subscriptions) != 1 || b.config.Nodes[0].Password != "private" {
+		t.Fatalf("mixed local and remote import: %d %v %+v", count, err, report)
 	}
 }

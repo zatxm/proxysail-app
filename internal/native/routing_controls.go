@@ -106,7 +106,6 @@ func (u *UI) saveRoutingContent(content string) {
 		if u.popup != nil && u.popup.kind == "file-rule-editor" {
 			u.closePopup()
 		}
-		u.render()
 	})
 }
 func (u *UI) modifyRoutingLine(line int, text string) {
@@ -226,7 +225,7 @@ func (v *nativeView) routingControlPage() {
 	entries, _ := routing.Entries(f.Content)
 	search := v.searchBox("routingSearch", "搜索规则", func() {
 		u.field("page.routing").SetText("0")
-		u.resetScroll = true
+		u.scrollTarget = &scrollPosition{}
 		u.focus = "routingSearch"
 		u.render()
 	})

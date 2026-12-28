@@ -78,7 +78,7 @@ func tlsFragmentFields(n Node) []Field {
 		return nil
 	}
 	mode := choose("fragment-mode", "分片配置", n.fragmentMode(), "system", "custom", "off")
-	fields := withGroup("TLS 设置", mode)
+	fields := withGroup("TLS设置", mode)
 	if mode.Default != "custom" {
 		return fields
 	}
@@ -86,13 +86,13 @@ func tlsFragmentFields(n Node) []Field {
 	if quic {
 		sw.Title = "QUIC 握手分片"
 	}
-	fields = append(fields, withGroup("TLS 设置", sw)...)
+	fields = append(fields, withGroup("TLS设置", sw)...)
 	if !quic {
-		fields = append(fields, withGroup("TLS 设置", boolean("record-fragment", "TLS 记录分片", "false"))...)
+		fields = append(fields, withGroup("TLS设置", boolean("record-fragment", "TLS 记录分片", "false"))...)
 	}
-	fields = append(fields, withGroup("TLS 设置", boolean("mixed-sni-case", "混合大小写 SNI", "false"), boolean("enable-padding", "启用填充", "false"))...)
+	fields = append(fields, withGroup("TLS设置", boolean("mixed-sni-case", "混合大小写 SNI", "false"), boolean("enable-padding", "启用填充", "false"))...)
 	if n.TextOption("enable-padding") == "true" {
-		fields = append(fields, withGroup("TLS 设置", placeholder(f("padding-size", "填充大小（字节）", false), DefaultPaddingSize))...)
+		fields = append(fields, withGroup("TLS设置", placeholder(f("padding-size", "填充大小（字节）", false), DefaultPaddingSize))...)
 	}
 	if n.TextOption("fragment") != "true" {
 		return fields
@@ -114,7 +114,7 @@ func tlsFragmentFields(n Node) []Field {
 		delay.Hint = "指定间隔时优先使用该值。只指定长度时不等待。其余情况根据网络往返时间或回退延迟计算。"
 		options = append(options, placeholder(textDefault("fragment-opts.packets", "数据包", "tlshello"), "tlshello / 1-3"), delay)
 	}
-	return append(fields, withGroup("TLS 设置/分片设置", options...)...)
+	return append(fields, withGroup("TLS设置/分片设置", options...)...)
 }
 
 func validateTLSFragments(n Node) error {

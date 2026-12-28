@@ -62,10 +62,10 @@ func buildConfig(c profile.Config, control, secret string, tunnel bool) map[stri
 		// while proxy and DNS records come from the runtime's callbacks.
 		"log":          map[string]any{"disabled": true},
 		"inbounds":     []any{mixedInbound(c.Settings.Proxy, c.Settings.Port, "mixed-in")},
-		"outbounds":    outbounds,
 		"route":        map[string]any{"rules": rules, "final": final},
 		"experimental": map[string]any{"clash_api": map[string]any{"external_controller": control, "secret": secret, "access_control_allow_origin": []string{}}},
 	}
+	setOutbounds(config, outbounds)
 	config["inbounds"].([]any)[0].(map[string]any)["udp_timeout"] = fmt.Sprint(c.Settings.UDP.Seconds()) + "s"
 	applyCoreRouting(config, c)
 	if c.Settings.DNS != nil && c.Settings.DNS.Hosts != "" {

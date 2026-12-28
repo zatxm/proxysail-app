@@ -47,6 +47,10 @@ func (s Subscription) Validate() error {
 // Subscription switches enable options across the subscription when selected.
 // An off switch leaves each provider node's value intact.
 func ParseSubscription(content string, s Subscription, defaultConfig string) ([]Node, string, error) {
+	return new(ImportReport).ParseSubscription(content, s, defaultConfig)
+}
+
+func (report *ImportReport) ParseSubscription(content string, s Subscription, defaultConfig string) ([]Node, string, error) {
 	if err := s.Validate(); err != nil {
 		return nil, "", err
 	}
@@ -56,17 +60,14 @@ func ParseSubscription(content string, s Subscription, defaultConfig string) ([]
 	if s.KeepRules {
 		capture = &rules
 	}
-	nodes, err := parseImport(content, limit, capture)
+	nodes, err := report.parseImport(content, limit, capture)
 	if err != nil {
 		return nil, "", err
 	}
-	// Drop only nodes deliberately filtered out of the feed from groups.
-	// An unknown target must still fail the import instead of changing routing.
-	var removed map[string]bool
+	// Only prune group members known to be skipped or filtered out.
 	if len(rules) > 0 && (s.Filter != "" || s.MaxNodes > 0 && len(nodes) > s.MaxNodes) {
-		removed = make(map[string]bool, len(nodes))
 		for _, n := range nodes {
-			removed[n.Name] = true
+			report.exclude(n.Name)
 		}
 	}
 	if s.Filter != "" {
@@ -107,12 +108,21 @@ func ParseSubscription(content string, s Subscription, defaultConfig string) ([]
 	}
 	merged := ""
 	if len(rules) > 0 {
-		merged, err = mergeSubscriptionRules(defaultConfig, rules, nodes, removed)
+		merged, err = report.mergeRules(defaultConfig, rules, nodes)
 		if err != nil {
 			return nil, "", err
 		}
 	}
 	return nodes, merged, nil
+}
+
+func (r *ImportReport) mergeRules(base string, rules []string, nodes []Node) (string, error) {
+	merged, err := mergeSubscriptionRules(base, rules, nodes, r.removed)
+	if err != nil && r.Skipped > 0 {
+		r.RulesSkipped = true
+		return "", nil
+	}
+	return merged, err
 }
 
 func rulePolicyText(action string) string {

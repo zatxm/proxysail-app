@@ -1,12 +1,15 @@
 package native
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/zatxm/proxysail-app/internal/desktop"
 	"github.com/zatxm/proxysail-app/internal/profile"
+	"go.uber.org/zap"
 )
 
 func TestHomeNodeExportAndCopy(t *testing.T) {
@@ -89,6 +92,10 @@ func TestHomeNodeExportAndCopy(t *testing.T) {
 		t.Fatalf("subscription nodes must support export without a copy action: %v", actions)
 	}
 
+	u.state.Config.Nodes = nil
+	if !slices.Contains(more.menuLabels(), "导出节点") || slices.Contains(more.menuLabels(), "排序与批量操作") {
+		t.Fatal("subscriptions without cached nodes should still be exportable")
+	}
 	u.submit(u.backend.DeleteAllNodes, nil)
 	finish()
 	if slices.Contains(more.menuLabels(), "导出节点") || homeMore(t, v) != more {
@@ -109,25 +116,22 @@ func homeMore(t *testing.T, v *nativeView) *widget {
 }
 
 func TestHomeDeleteAllLocalNodes(t *testing.T) {
-	u := testUI(t)
-	u.notify = requestIdle
-	const bundle = `{
-		"format":"proxysail-nodes/v1", "selected":"local",
-		"nodes":[
-			{"id":"local","name":"Shown","server":"127.0.0.1","port":8388,"method":"aes-256-gcm","password":"fixture"},
-			{"id":"orphan","name":"Hidden","server":"127.0.0.1","port":8388,"method":"aes-256-gcm","password":"fixture","source":"old-feed"},
-			{"id":"remote","name":"Remote","server":"127.0.0.1","port":8388,"method":"aes-256-gcm","password":"fixture","source":"feed"}
-		],
-		"subscriptions":[{"id":"feed","name":"Feed","url":"https://example.invalid/feed"}],
-		"ruleOverlays":[
-			{"id":"local-rules","name":"Local","content":"[Rule]\nFINAL,DIRECT","nodeIds":["local"]},
-			{"id":"feed","subscriptionId":"feed","name":"Feed","content":"[Rule]\nFINAL,DIRECT","nodeIds":["remote"]}
-		]
-	}`
-	if _, err := u.backend.Import(bundle); err != nil {
+	dir := t.TempDir()
+	c := profile.Default()
+	c.Selected = "local"
+	for _, row := range []struct{ id, name, source string }{{"local", "Shown", ""}, {"orphan", "Hidden", "old-feed"}, {"remote", "Remote", "feed"}} {
+		c.Nodes = append(c.Nodes, profile.Node{ID: row.id, Name: row.name, Source: row.source, Server: "127.0.0.1", Port: 8388, Method: "aes-256-gcm", Password: "fixture"})
+	}
+	c.Subscriptions = []profile.Subscription{{ID: "feed", Name: "Feed", URL: "https://example.invalid/feed"}}
+	c.RuleOverlays = []profile.RuleOverlay{
+		{ID: "local-rules", Name: "Local", Content: "[Rule]\nFINAL,DIRECT", NodeIDs: []string{"local"}},
+		{ID: "feed", SubscriptionID: "feed", Name: "Feed", Content: "[Rule]\nFINAL,DIRECT", NodeIDs: []string{"remote"}},
+	}
+	if err := profile.Save(filepath.Join(dir, "config.json"), c); err != nil {
 		t.Fatal(err)
 	}
-	u.state = u.backend.GetState()
+	u := testUIWithLogger(t, dir, zap.NewNop(), &desktop.Logs{})
+	u.notify = requestIdle
 	v, err := newView(u)
 	if err != nil {
 		t.Fatal(err)

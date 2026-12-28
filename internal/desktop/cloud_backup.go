@@ -25,6 +25,7 @@ type backupNodes struct {
 	Overlays         []profile.RuleOverlay
 	Selected         string
 	AutoSelectGroups []string
+	Refs             []subscriptionRef `json:"subscriptionRefs,omitempty"`
 }
 
 type backupRules struct {
@@ -45,8 +46,13 @@ func backupRecords(c profile.Config) (cloudbackup.Records, error) {
 	if err != nil {
 		return nil, err
 	}
+	snapshot, err := makeBackupSnapshot(c)
+	if err != nil {
+		return nil, err
+	}
+	c = snapshot.Config
 	values := map[string]any{
-		nodesRecord: backupNodes{c.Nodes, c.Subscriptions, c.RuleOverlays, c.Selected, c.Settings.AutoSelectGroups},
+		nodesRecord: backupNodes{c.Nodes, c.Subscriptions, c.RuleOverlays, c.Selected, c.Settings.AutoSelectGroups, snapshot.Refs},
 		rulesRecord: backupRules{c.Files, c.Rules, c.PolicyGroups, c.ActiveFile},
 	}
 	for key, value := range values {
@@ -59,14 +65,18 @@ func backupRecords(c profile.Config) (cloudbackup.Records, error) {
 	return out, nil
 }
 
-func restoreRecords(records cloudbackup.Records, cfg profile.Config) (profile.Config, error) {
+func (a *App) restoreRecords(records cloudbackup.Records, current profile.Config) (profile.Config, error) {
+	cfg := current
+	var nodes backupNodes
 	if raw := records[nodesRecord]; raw != nil {
-		var nodes backupNodes
 		if err := json.Unmarshal(raw, &nodes); err != nil {
 			return cfg, err
 		}
 		cfg.Nodes, cfg.Subscriptions, cfg.RuleOverlays, cfg.Selected = nodes.Nodes, nodes.Subscriptions, nodes.Overlays, nodes.Selected
 		cfg.Settings.AutoSelectGroups = nodes.AutoSelectGroups
+		if records[rulesRecord] == nil {
+			cfg.PolicyGroups = localPolicyGroups(current)
+		}
 	}
 	if raw := records[rulesRecord]; raw != nil {
 		var rules backupRules
@@ -74,11 +84,21 @@ func restoreRecords(records cloudbackup.Records, cfg profile.Config) (profile.Co
 			return cfg, err
 		}
 		cfg.Files, cfg.Rules, cfg.PolicyGroups, cfg.ActiveFile = rules.Files, rules.Rules, rules.PolicyGroups, rules.Active
+		if records[nodesRecord] == nil {
+			for _, g := range current.PolicyGroups {
+				if id, ok := strings.CutPrefix(g.Source, "overlay:"); ok && current.HasNodeGroup(id) {
+					cfg.PolicyGroups = append(cfg.PolicyGroups, g)
+				}
+			}
+		}
 	}
 	if err := cloudbackup.ApplySettingsRecords(records, &cfg.Settings); err != nil {
 		return cfg, err
 	}
 	profile.EnsureFiles(&cfg)
+	if records[nodesRecord] != nil {
+		return a.restoreSubscriptions(backupSnapshot{cfg, nodes.Refs}, current)
+	}
 	return cfg, cfg.ValidateSnapshot()
 }
 
@@ -421,6 +441,14 @@ func (a *App) applyBackupRecords(records cloudbackup.Records, expected profile.C
 	if len(records) == 0 {
 		return errors.New("备份不包含选中的内容")
 	}
+	next, err := a.restoreRecords(records, expected)
+	if err != nil {
+		return err
+	}
+	return a.commitBackup(records, expected, next, local)
+}
+
+func (a *App) commitBackup(records cloudbackup.Records, expected, next profile.Config, local bool) error {
 	var staged string
 	root := a.ruleDataDir()
 	if local && records[generationRecord] != nil {
@@ -449,22 +477,8 @@ func (a *App) applyBackupRecords(records cloudbackup.Records, expected profile.C
 			_ = os.RemoveAll(staged)
 		}
 	}()
-	currentRecords, err := backupRecords(a.config)
-	if err != nil {
-		return err
-	}
-	initial, err := backupRecords(expected)
-	if err != nil {
-		return err
-	}
-	for key, before := range initial {
-		if !bytes.Equal(before, currentRecords[key]) {
-			return errors.New("设置已更改，请重新执行同步或恢复")
-		}
-	}
-	next, err := restoreRecords(records, a.config)
-	if err != nil {
-		return err
+	if !reflect.DeepEqual(expected, a.config) {
+		return errors.New("设置已更改，请重新执行同步或恢复")
 	}
 	if staged == "" {
 		if reflect.DeepEqual(next, a.config) {
@@ -657,19 +671,30 @@ func (a *App) RunBackupSync(ctx context.Context, id, action, pass string) error 
 	if err != nil {
 		return err
 	}
+	var next profile.Config
 	merged, sealed, err := cloudbackup.Sync(ctx, prefs, target, secret, pass, local, baseline, defaults, action,
 		func(records cloudbackup.Records) error {
 			if records[generationRecord] != nil {
 				return errors.New("云备份不能替换本地规则库")
 			}
-			_, err := restoreRecords(records, current)
-			return err
+			if len(records) == 0 {
+				return errors.New("备份不包含选中的内容")
+			}
+			next = current
+			for key, raw := range records {
+				if !bytes.Equal(raw, local[key]) {
+					var err error
+					next, err = a.restoreRecords(records, current)
+					return err
+				}
+			}
+			return nil
 		})
 	if err != nil {
 		return err
 	}
 	if syncBothWays {
-		if err = a.applyBackupRecords(merged, current, false); err != nil {
+		if err = a.commitBackup(merged, current, next, false); err != nil {
 			return err
 		}
 	}

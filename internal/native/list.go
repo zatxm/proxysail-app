@@ -73,7 +73,7 @@ func (v *nativeView) listRange(key string, total int) (int, int, *widget) {
 	if total > pageSize {
 		pager = v.pageBar(n, (total+pageSize-1)/pageSize, total, func(next int) {
 			u.field("page." + key).SetText(strconv.Itoa(next))
-			u.resetScroll = true
+			u.scrollTarget = &scrollPosition{}
 			u.render()
 		})
 	}

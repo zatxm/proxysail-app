@@ -750,3 +750,54 @@ func TestShadowTLSFingerprintProfiles(t *testing.T) {
 		}
 	}
 }
+
+func TestImportWireGuardDualStackAndReserved(t *testing.T) {
+	key := url.QueryEscape(base64.StdEncoding.EncodeToString(append([]byte{1}, make([]byte, 31)...)))
+	link := "wireguard://" + key + "@127.0.0.1:51820?publickey=" + key + "&address=10.0.0.2/32/32,fd00::2/128/128&reserved=11,22,33&mtu=1280"
+	n, err := profile.ParseURI(link)
+	if err != nil || n.TextOption("ip") != "10.0.0.2/32" || n.TextOption("ipv6") != "fd00::2/128" {
+		t.Fatalf("failed to split dual-stack addresses: %v", err)
+	}
+	for _, invalid := range []string{"10.0.0.2/32/24", "10.0.0.2/33", "10.0.0.2/32,10.0.0.3/32"} {
+		if _, err := profile.ParseURI(strings.Replace(link, "10.0.0.2/32/32", invalid, 1)); err == nil {
+			t.Errorf("accepted %s", invalid)
+		}
+	}
+	c := profile.Default()
+	c.Nodes, c.Selected, c.Settings.Mode = []profile.Node{n}, n.ID, "global"
+	config := BuildConfig(c, "127.0.0.1:9999", "fixture")
+	normal, err := json.Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe, err := probeConfig(n, c.Settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range [][]byte{normal, probe} {
+		if err := proxysail.Check(context.Background(), raw); err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			Endpoints []struct{ Peers []struct{ Reserved []byte } }
+		}
+		if err := json.Unmarshal(raw, &got); err != nil || len(got.Endpoints) != 1 || len(got.Endpoints[0].Peers) != 1 || string(got.Endpoints[0].Peers[0].Reserved) != "\x0b\x16\x21" {
+			t.Fatal("WireGuard peer lost its reserved bytes", err)
+		}
+	}
+}
+
+func TestImportCertificatePinAndRelativeWebSocketPath(t *testing.T) {
+	pin := sha256.Sum256([]byte("fixture"))
+	n, err := profile.ParseURI(fmt.Sprintf("trojan://fixture@proxy.example:443?pcs=%x&type=ws&path=bridge%%3Fed%%3D2048", pin))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.TextOption("transport-path") != "/bridge" || n.TextOption("ws-opts.max-early-data") != "2048" {
+		t.Fatal("relative WebSocket path or early data was lost")
+	}
+	tls := coreOutbound(n)["tls"].(map[string]any)
+	if tls["insecure"] != false || tls["certificate_sha256"].([]string)[0] != base64.StdEncoding.EncodeToString(pin[:]) {
+		t.Fatal("missing certificate pin")
+	}
+}

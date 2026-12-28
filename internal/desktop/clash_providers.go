@@ -20,7 +20,8 @@ func clashProviderString(values map[string]any, key string) string {
 }
 
 // Expand provider nodes before parsing so the same source owns the nodes and rules.
-func (a *App) expandClashProviders(content string, parent profile.Subscription) (string, error) {
+func (a *App) expandClashProviders(content string, parent profile.Subscription, reports ...*profile.ImportReport) (string, error) {
+	report := importReport(reports)
 	if !strings.Contains(content, "proxy-providers") {
 		if decoded, err := profile.DecodeBase64(strings.Join(strings.Fields(content), "")); err == nil && strings.Contains(string(decoded), "proxy-providers") {
 			content = string(decoded)
@@ -46,7 +47,7 @@ func (a *App) expandClashProviders(content string, parent profile.Subscription) 
 	sort.Strings(keys)
 	proxies, _ := doc["proxies"].([]any)
 	members := map[string][]string{}
-	for _, name := range keys {
+	for i, name := range keys {
 		p, ok := providers[name].(map[string]any)
 		if !ok {
 			return "", fmt.Errorf("代理提供器 %s 格式无效", name)
@@ -114,8 +115,14 @@ func (a *App) expandClashProviders(content string, parent profile.Subscription) 
 		default:
 			return "", fmt.Errorf("不支持的代理提供器类型 %v", p["type"])
 		}
-		nodes, _, err := profile.ParseSubscription(data, profile.Subscription{Name: name, URL: "http://localhost"}, "[Rule]\n")
+		var issues profile.ImportReport
+		nodes, _, err := issues.ParseSubscription(data, profile.Subscription{Name: name, URL: "http://localhost"}, "[Rule]\n")
+		report.Merge(fmt.Sprintf("代理提供器 %d：", i+1), issues)
 		if err != nil {
+			if issues.Skipped > 0 {
+				members[name] = nil
+				continue
+			}
 			return "", fmt.Errorf("代理提供器 %s：%w", name, err)
 		}
 		var filter, exclude *regexp.Regexp
@@ -170,7 +177,16 @@ func (a *App) expandClashProviders(content string, parent profile.Subscription) 
 			}
 			group["proxies"] = existing
 			delete(group, "use")
+			if len(existing) == 0 {
+				report.RulesSkipped = true
+				delete(doc, "proxy-groups")
+				delete(doc, "rules")
+				break
+			}
 		}
+	}
+	if len(proxies) == 0 && report.Skipped > 0 {
+		return "", report.NoNodes()
 	}
 	doc["proxies"] = proxies
 	delete(doc, "proxy-providers")

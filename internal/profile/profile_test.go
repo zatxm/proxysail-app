@@ -34,7 +34,7 @@ func TestImport(t *testing.T) {
 			t.Fatalf("import: %v %v", nodes, err)
 		}
 	}
-	for _, content := range []string{"", "vmess://whatever", uri + "\nss://invalid", "ss://YWVzLTI1Ni1nY206cA@host:0", strings.Repeat("x", MaxImport+1), "ss://dW5rbm93bjpw@host:80"} {
+	for _, content := range []string{"", "vmess://whatever", "ss://invalid", "ss://YWVzLTI1Ni1nY206cA@host:0", strings.Repeat("x", MaxImport+1), "ss://dW5rbm93bjpw@host:80"} {
 		if nodes, err := ParseImport(content); err == nil || len(nodes) != 0 {
 			t.Fatalf("accepted invalid content of length %d", len(content))
 		}

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/zatxm/proxysail-app/internal/profile"
 	"go.uber.org/zap"
@@ -51,7 +52,7 @@ func isHTTPNodeLink(u *url.URL) bool {
 	for key := range q {
 		switch strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(key, "-", ""), "_", "")) {
 		case "sni", "servername", "peer", "allowinsecure", "insecure", "skipcertverify",
-			"fp", "fingerprint", "clientfingerprint", "alpn", "pinsha256", "tlssha256", "tlspubkeysha256",
+			"fp", "fingerprint", "clientfingerprint", "alpn", "pinsha256", "pcs", "pinnedpeercertsha256", "tlssha256", "tlspubkeysha256",
 			"tfo", "tcpfastopen", "fastopen", "udp", "username", "password":
 			return true
 		}
@@ -69,9 +70,18 @@ func decodeImportText(content string) string {
 	return content
 }
 
-func (a *App) Import(content string) (int, error) {
+func importReport(reports []*profile.ImportReport) *profile.ImportReport {
+	if len(reports) > 0 && reports[0] != nil {
+		*reports[0] = profile.ImportReport{}
+		return reports[0]
+	}
+	return new(profile.ImportReport)
+}
+
+func (a *App) Import(content string, reports ...*profile.ImportReport) (int, error) {
+	report := importReport(reports)
 	content = strings.TrimSpace(content)
-	if filepath.IsAbs(content) || strings.HasPrefix(content, "~/") {
+	if !strings.ContainsAny(content, "\r\n") && (filepath.IsAbs(content) || strings.HasPrefix(content, "~/")) {
 		var err error
 		content, err = a.readImport(content, profile.MaxConfig)
 		if err == nil {
@@ -86,7 +96,7 @@ func (a *App) Import(content string) (int, error) {
 			Format string `json:"format"`
 		}
 		if json.Unmarshal([]byte(content), &kind) == nil && strings.HasPrefix(kind.Format, "proxysail-nodes/") {
-			return a.importNodeBundle(content)
+			return a.importNodeBundle(content, report)
 		}
 	}
 	if len(content) > profile.MaxImport {
@@ -95,6 +105,29 @@ func (a *App) Import(content string) (int, error) {
 	content = decodeImportText(content)
 	var groups []importGroup
 	var local []string
+	addGroup := func(prefix string, g importGroup, issues profile.ImportReport, err error) {
+		if err != nil && issues.Skipped == 0 {
+			report.Skip(fmt.Errorf("%s%w", prefix, err))
+			return
+		}
+		report.Merge(prefix, issues)
+		if err == nil {
+			groups = append(groups, g)
+		}
+	}
+	addLocal := func(text string, prefix string) error {
+		var issues profile.ImportReport
+		content, err := a.expandClashProviders(text, profile.Subscription{}, &issues)
+		if err != nil {
+			return err
+		}
+		nodes, rules, err := issues.ParseImportWithRules(content, "[Rule]\n")
+		if err != nil && issues.Skipped == 0 && len(groups) == 0 && prefix == "" {
+			return err
+		}
+		addGroup(prefix, importGroup{nodes: nodes, rules: rules}, issues, err)
+		return nil
+	}
 	structured := profile.IsProxyText(content) || strings.HasPrefix(content, "{") || strings.HasPrefix(content, "[") || strings.Contains(content, "proxies:") || strings.Contains(content, "outbounds:") || strings.Contains(content, "proxy-providers:")
 	if structured {
 		local = append(local, content)
@@ -110,21 +143,17 @@ func (a *App) Import(content string) (int, error) {
 		for i := 0; i < len(queue); i++ {
 			line := strings.TrimSpace(queue[i].text)
 			if line == "" || strings.HasPrefix(line, "#") {
+				local = append(local, "#")
 				continue
 			}
 			if !strings.Contains(line, "://") && queue[i].depth < 4 {
-				if decoded, err := profile.DecodeBase64(line); err == nil && len(decoded) <= profile.MaxImport {
+				if decoded, err := profile.DecodeBase64(line); err == nil && len(decoded) <= profile.MaxImport && utf8.Valid(decoded) {
 					value := strings.TrimSpace(string(decoded))
+					local = append(local, "#")
 					if profile.IsProxyText(value) || strings.HasPrefix(value, "{") || strings.HasPrefix(value, "[") || strings.Contains(value, "proxies:") || strings.Contains(value, "outbounds:") || strings.Contains(value, "proxy-providers:") {
-						value, err = a.expandClashProviders(value, profile.Subscription{})
-						if err != nil {
-							return 0, err
+						if err := addLocal(value, fmt.Sprintf("第 %d 行：", i+1)); err != nil {
+							report.Skip(fmt.Errorf("第 %d 行：%w", i+1, err))
 						}
-						nodes, rules, err := profile.ParseImportWithRules(value, "[Rule]\n")
-						if err != nil {
-							return 0, err
-						}
-						groups = append(groups, importGroup{nodes: nodes, rules: rules})
 					} else {
 						for _, piece := range strings.Split(value, "\n") {
 							queue = append(queue, inputLine{piece, queue[i].depth + 1})
@@ -148,33 +177,28 @@ func (a *App) Import(content string) (int, error) {
 				}
 				parsed, err = url.Parse(line)
 				if err != nil || line == "" {
-					return 0, errors.New("订阅链接缺少有效地址")
+					report.Skip(fmt.Errorf("第 %d 行：订阅链接缺少有效地址", i+1))
+					local = append(local, "#")
+					continue
 				}
 			}
 			if err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Hostname() != "" && (explicitSubscription || !isHTTPNodeLink(parsed)) {
-				group, err := a.subscriptionImportGroup(profile.Subscription{URL: line, Name: name, Password: password, KeepRules: true})
-				if err != nil {
-					return 0, err
-				}
-				groups = append(groups, group)
+				var issues profile.ImportReport
+				group, err := a.subscriptionImportGroup(profile.Subscription{URL: line, Name: name, Password: password, KeepRules: true}, &issues)
+				addGroup("订阅 "+parsed.Hostname()+"：", group, issues, err)
+				local = append(local, "#")
 			} else {
 				local = append(local, line)
 			}
 		}
 	}
-	if len(local) > 0 {
-		content, err := a.expandClashProviders(strings.Join(local, "\n"), profile.Subscription{})
-		if err != nil {
+	if text := strings.Join(local, "\n"); strings.Trim(text, "# \n") != "" {
+		if err := addLocal(text, ""); err != nil {
 			return 0, err
 		}
-		nodes, rules, err := profile.ParseImportWithRules(content, "[Rule]\n")
-		if err != nil {
-			return 0, err
-		}
-		groups = append(groups, importGroup{nodes: nodes, rules: rules})
 	}
 	if len(groups) == 0 {
-		return 0, errors.New("没有找到可导入节点")
+		return 0, report.NoNodes()
 	}
 	return a.commitImport(groups)
 }
@@ -183,8 +207,9 @@ func (a *App) ImportSubscription(address string, keepRules bool) (int, error) {
 	return a.ImportSubscriptionOptions(profile.Subscription{URL: address, KeepRules: keepRules})
 }
 
-func (a *App) ImportSubscriptionOptions(sub profile.Subscription) (int, error) {
-	group, err := a.subscriptionImportGroup(sub)
+func (a *App) ImportSubscriptionOptions(sub profile.Subscription, reports ...*profile.ImportReport) (int, error) {
+	sub.ID = ""
+	group, err := a.subscriptionImportGroup(sub, importReport(reports))
 	if err != nil {
 		return 0, err
 	}
@@ -202,17 +227,19 @@ func subscriptionForImport(sub profile.Subscription) profile.Subscription {
 	return sub
 }
 
-func (a *App) subscriptionImportGroup(sub profile.Subscription) (importGroup, error) {
-	sub = subscriptionForImport(sub)
-	sub.ID = profile.ID()
+func (a *App) subscriptionImportGroup(sub profile.Subscription, report *profile.ImportReport) (importGroup, error) {
+	if sub.ID == "" {
+		sub = subscriptionForImport(sub)
+		sub.ID = profile.ID()
+	}
 	if err := sub.Validate(); err != nil {
 		return importGroup{}, err
 	}
-	nodes, rules, err := a.subscriptionNodes(&sub)
+	nodes, rules, err := a.subscriptionNodes(&sub, report)
 	if err != nil {
-		return importGroup{}, fmt.Errorf("订阅 %s：%w", sub.Name, err)
+		return importGroup{}, err
 	}
-	sub.UpdatedAt = time.Now().Format(time.RFC3339)
+	sub.UpdatedAt = time.Now().Format(time.RFC3339Nano)
 	for i := range nodes {
 		nodes[i].Source = sub.ID
 	}

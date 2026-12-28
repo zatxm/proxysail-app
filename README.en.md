@@ -37,6 +37,8 @@ On iOS 15 or later, install a signed build provisioned for your device or use Te
 
 Use **Latency test** to compare nodes. Choose **Auto select** from a node group’s **More** menu to toggle automatic selection for that group. A lightning icon marks groups with it turned on. The **More** menus of groups and nodes also hold edit, copy, share and delete. When connecting, ProxySail tests the group containing the selected node and uses its fastest available node if auto select is on. Turning it on for the connected group runs a test immediately.
 
+**More → Export nodes** saves your local nodes and subscription URLs. Importing the file fetches each subscription again and updates matching URLs in place. Keep the file private because it can contain node passwords and subscription tokens.
+
 On desktop, choose how apps connect to ProxySail on **Home**. Both **Rules** and **Global** work with either option.
 
 - **System proxy** configures apps that follow system settings on Windows, macOS, and Linux with GNOME. Disconnecting restores your previous settings.
@@ -71,6 +73,8 @@ Use **App updates** to see your current version or check for updates. Automatic 
 ## Backup and sync
 
 Open **Settings → Backup and sync**. Choose **Export encrypted backup** to create a `.psbak` file or **Restore backup** to open one. Enter the password you set when exporting. Existing backup files can also be restored from the `backups` folder in your data directory.
+
+**Nodes and subscriptions** saves local nodes, subscription URLs and your subscription settings. Downloaded nodes, provider rules and usage counters stay on the device. Make sure you can reach your subscriptions when restoring on a new device.
 
 Choose which data to back up or sync. **App settings** includes all General and Connectivity test settings. **Proxy** covers the local listener, network sharing, and upstream proxy. You can select **TCP/UDP/TLS** and **DNS settings** separately. **Data settings** includes the proxy and DNS logging switches and the log retention period. Log history, caches, and live connections stay on the device. Copy any external certificate files referenced by nodes separately.
 

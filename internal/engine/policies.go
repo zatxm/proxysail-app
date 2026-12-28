@@ -139,6 +139,6 @@ func (e *Engine) preparePolicies(ctx context.Context, c profile.Config, config m
 	if err = rewrite(config["dns"], []string{"detour"}); err != nil {
 		return err
 	}
-	config["outbounds"] = outbounds
+	setOutbounds(config, outbounds)
 	return ctx.Err()
 }

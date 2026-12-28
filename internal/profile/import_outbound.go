@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/goccy/go-json"
+	"maps"
 	"net/http"
 	"net/netip"
 	"sort"
@@ -139,7 +140,7 @@ func NormalizeHTTPHeaders(headers map[string]any) (map[string][]string, error) {
 	return importedHTTPHeaders(headers)
 }
 
-func parseOutboundConfig(doc map[string]any, outbounds []any, limit int, rules *[]string) ([]Node, error) {
+func (report *ImportReport) parseOutboundConfig(doc map[string]any, outbounds []any, limit int, rules *[]string) ([]Node, error) {
 	var nodes []Node
 	aliases := map[string]string{}
 	var groupDocs []any
@@ -197,7 +198,8 @@ func parseOutboundConfig(doc map[string]any, outbounds []any, limit int, rules *
 	for i, item := range outbounds {
 		o, ok := item.(map[string]any)
 		if !ok {
-			return nil, fmt.Errorf("出站 %d 格式无效", i+1)
+			report.Skip(fmt.Errorf("出站 %d 格式无效", i+1))
+			continue
 		}
 		kind := mapString(o, "type")
 		if kind == "" {
@@ -209,23 +211,32 @@ func parseOutboundConfig(doc map[string]any, outbounds []any, limit int, rules *
 		}
 		name := mapString(o, "tag")
 		if mapString(o, "protocol") != "" {
-			converted, err := parseV2Outbound(o, name)
+			converted, err := report.parseV2Outbound(o, name, i+1)
+			if len(converted) == 0 {
+				report.exclude(name)
+			}
 			if err != nil {
-				return nil, fmt.Errorf("出站 %d：%w", i+1, err)
+				report.Skip(fmt.Errorf("出站 %d：%w", i+1, err))
+				continue
 			}
 			nodes = append(nodes, converted...)
 		} else {
 			node, err := parseSingOutbound(o, name)
 			if err != nil {
-				return nil, fmt.Errorf("出站 %d：%w", i+1, err)
+				report.exclude(name)
+				report.Skip(fmt.Errorf("出站 %d：%w", i+1, err))
+				continue
 			}
 			nodes = append(nodes, node)
 		}
-		if len(nodes) > limit {
+		if len(nodes)+report.Skipped > limit {
 			return nil, fmt.Errorf("一次最多导入 %d 个节点", limit)
 		}
 	}
 	if len(nodes) == 0 {
+		if report.Skipped > 0 {
+			return nil, report.NoNodes()
+		}
 		return nil, errors.New("配置中没有可导入的代理出站")
 	}
 	if rules != nil {
@@ -243,7 +254,7 @@ func parseOutboundConfig(doc map[string]any, outbounds []any, limit int, rules *
 	return nodes, nil
 }
 
-func parseSIP008(servers []any, limit int) ([]Node, error) {
+func (report *ImportReport) parseSIP008(servers []any, limit int) ([]Node, error) {
 	if len(servers) == 0 || len(servers) > limit {
 		return nil, fmt.Errorf("订阅节点数量必须为 1–%d", limit)
 	}
@@ -251,7 +262,8 @@ func parseSIP008(servers []any, limit int) ([]Node, error) {
 	for i, item := range servers {
 		server, ok := item.(map[string]any)
 		if !ok {
-			return nil, fmt.Errorf("Shadowsocks 节点 %d 格式无效", i+1)
+			report.Skip(fmt.Errorf("Shadowsocks 节点 %d 格式无效", i+1))
+			continue
 		}
 		out := map[string]any{"type": "shadowsocks"}
 		for _, key := range []string{"server", "server_port", "method", "password", "plugin", "plugin_opts"} {
@@ -264,9 +276,13 @@ func parseSIP008(servers []any, limit int) ([]Node, error) {
 		}
 		node, err := parseSingOutbound(out, mapString(server, "remarks"))
 		if err != nil {
-			return nil, fmt.Errorf("Shadowsocks 节点 %d：%w", i+1, err)
+			report.Skip(fmt.Errorf("Shadowsocks 节点 %d：%w", i+1, err))
+			continue
 		}
 		nodes = append(nodes, node)
+	}
+	if len(nodes) == 0 {
+		return nil, report.NoNodes()
 	}
 	return nodes, nil
 }
@@ -527,6 +543,9 @@ func parseSingOutbound(o map[string]any, name string) (Node, error) {
 			}
 		}
 		if reality := mapObject(tls, "reality"); reality != nil {
+			if err := importRealityMap(&n, reality); err != nil {
+				return Node{}, err
+			}
 			if err := unsupportedKeys(reality, "enabled", "public_key", "short_id"); err != nil {
 				return Node{}, err
 			}
@@ -618,7 +637,7 @@ func parseSingOutbound(o map[string]any, name string) (Node, error) {
 	return n, err
 }
 
-func parseV2Outbound(o map[string]any, name string) ([]Node, error) {
+func (report *ImportReport) parseV2Outbound(o map[string]any, name string, index int) ([]Node, error) {
 	if err := unsupportedKeys(o, "protocol", "tag", "settings", "streamSettings", "mux"); err != nil {
 		return nil, err
 	}
@@ -657,164 +676,179 @@ func parseV2Outbound(o map[string]any, name string) ([]Node, error) {
 		return nil, errors.New("V2Ray 出站没有服务器")
 	}
 	var nodes []Node
-	for _, v := range servers {
+	for si, v := range servers {
 		server, ok := v.(map[string]any)
 		if !ok {
-			return nil, errors.New("V2Ray 服务器格式无效")
+			report.Skip(fmt.Errorf("出站 %d：V2Ray 服务器 %d 格式无效", index, si+1))
+			continue
 		}
 		if err := unsupportedKeys(server, "address", "port", "users", "password", "method", "email", "level"); err != nil {
-			return nil, err
+			report.Skip(fmt.Errorf("出站 %d：V2Ray 服务器 %d：%w", index, si+1, err))
+			continue
 		}
 		users := mapList(server, "users")
 		if len(users) == 0 {
 			users = []any{map[string]any{}}
 		}
-		for _, entry := range users {
-			user, ok := entry.(map[string]any)
-			if !ok {
-				return nil, errors.New("V2Ray 用户格式无效")
-			}
-			if err := unsupportedKeys(user, "id", "alterId", "security", "flow", "user", "pass", "encryption", "email", "level"); err != nil {
-				return nil, err
-			}
-			addr := mapString(server, "address")
-			port, _ := strconv.Atoi(mapString(server, "port"))
-			nodeName := name
-			if nodeName == "" {
-				nodeName = addr
-			}
-			n := Node{ID: ID(), Type: kind, Name: nodeName, Server: addr, Port: port, Password: mapString(server, "password")}
-			n.Method = mapString(server, "method")
-			if n.Password == "" {
-				n.Password = mapString(user, "pass")
-			}
-			for source, dest := range map[string]string{"id": "uuid", "alterId": "alterId", "security": "cipher", "flow": "flow", "user": "username", "encryption": "encryption"} {
-				put(&n, dest, user[source])
-			}
-			stream := mapObject(o, "streamSettings")
-			rawNetwork := mapString(stream, "network")
-			network := rawNetwork
-			if network == "raw" {
-				network = "tcp"
-			}
-			if err := unsupportedKeys(stream, "network", "security", "tlsSettings", "realitySettings", network+"Settings", rawNetwork+"Settings"); err != nil {
-				return nil, err
-			}
-			if security := mapString(stream, "security"); security != "" && security != "none" && security != "tls" && security != "reality" {
-				return nil, fmt.Errorf("不支持的传输安全类型 %s", security)
-			}
-			put(&n, "network", network)
-			if kind == "vless" || kind == "vmess" {
-				n.SetOption("tls", false)
-			}
-			if security := mapString(stream, "security"); security == "tls" || security == "reality" {
-				n.SetOption("tls", true)
-			}
-			for _, key := range []string{"tlsSettings", "realitySettings"} {
-				if tls := mapObject(stream, key); tls != nil {
-					if key == "realitySettings" && tls["password"] != nil {
-						if tls["publicKey"] != nil && mapString(tls, "password") != mapString(tls, "publicKey") {
-							return nil, errors.New("Reality 公钥设置不一致")
-						}
-						tls["publicKey"] = tls["password"]
-						delete(tls, "password")
-					}
-					if err := unsupportedKeys(tls, "serverName", "allowInsecure", "alpn", "fingerprint", "publicKey", "shortId"); err != nil {
-						return nil, err
-					}
-					put(&n, "sni", tls["serverName"])
-					put(&n, "skip-cert-verify", tls["allowInsecure"])
-					put(&n, "alpn", tls["alpn"])
-					put(&n, "client-fingerprint", tls["fingerprint"])
-					put(&n, "reality-opts.public-key", tls["publicKey"])
-					put(&n, "reality-opts.short-id", tls["shortId"])
-				}
-			}
-			if mapString(stream, "security") == "reality" && n.TextOption("reality-opts.public-key") == "" {
-				return nil, errors.New("Reality 缺少公钥")
-			}
-			transport := mapObject(stream, rawNetwork+"Settings")
-			if transport == nil {
-				transport = mapObject(stream, network+"Settings")
-			}
-			if isXDrive {
-				if security := mapString(stream, "security"); security != "" && security != "none" {
-					return nil, errors.New("XDRIVE 存储连接的 TLS 由存储地址配置")
-				}
-				if err := importXDrive(&n, transport, true); err != nil {
-					return nil, err
-				}
-				if mux := mapObject(o, "mux"); mux != nil {
-					put(&n, "mux", mux["enabled"])
-				}
-			} else if transport != nil {
-				if network == "xhttp" {
-					if err := importXHTTP(&n, transport); err != nil {
-						return nil, err
-					}
-				} else {
-					fields := []string{"path", "host", "serviceName", "headers", "method"}
-					if network == "ws" {
-						fields = append(fields, "maxEarlyData", "earlyDataHeaderName")
-						put(&n, "ws-opts.max-early-data", transport["maxEarlyData"])
-						put(&n, "ws-opts.early-data-header-name", transport["earlyDataHeaderName"])
-					}
-					if network == "tcp" {
-						fields = append(fields, "header")
-						if header := mapObject(transport, "header"); header != nil && mapString(header, "type") != "none" {
-							return nil, errors.New("暂不支持导入带 TCP 伪装头的 V2Ray 出站")
-						}
-					}
-					if err := unsupportedKeys(transport, fields...); err != nil {
-						return nil, err
-					}
-				}
-				if transport["method"] != nil && network != "http" && network != "h2" {
-					return nil, fmt.Errorf("%sSettings.method 仅适用于 HTTP/H2 传输", network)
-				}
-				if network == "grpc" {
-					for _, unsupported := range []string{"path", "host", "headers", "method"} {
-						if transport[unsupported] != nil {
-							return nil, fmt.Errorf("grpcSettings.%s 目前不支持", unsupported)
-						}
-					}
-				}
-				put(&n, "transport-path", transport["path"])
-				put(&n, "transport-host", transport["host"])
-				put(&n, "transport-method", transport["method"])
-				put(&n, "service-name", transport["serviceName"])
-				if headers := mapObject(transport, "headers"); headers != nil {
-					if err := validateImportedHeaders(headers); err != nil {
-						return nil, err
-					}
-					if network == "grpc" && len(headers) > 0 {
-						return nil, errors.New("gRPC 传输不支持自定义 HTTP 请求头")
-					}
-					n.SetOption(network+"-opts.headers", headers)
-					host, err := importedHost(headers, "Host")
-					if err != nil {
-						return nil, err
-					}
-					put(&n, "transport-host", host)
-				}
-			}
-			if n.Kind() == "ss" && network != "" && network != "tcp" {
-				if network != "xhttp" {
-					return nil, fmt.Errorf("Shadowsocks 暂不支持导入传输方式 %s", network)
-				}
-				n.SetOption("obfs", "xhttp")
-				n.SetOption("obfs-host", n.TextOption("transport-host"))
-				n.SetOption("obfs-path", n.TextOption("transport-path"))
-				n.SetOption("xhttp-mode", n.TextOption("xhttp-opts.mode"))
-				n.SetOption("obfs-tls", n.TextOption("tls") == "true")
-			}
-			if err := finishImportedNode(&n); err != nil {
-				return nil, err
+		for ui, entry := range users {
+			n, err := parseV2User(o, server, entry, kind, name, isXDrive)
+			if err != nil {
+				report.Skip(fmt.Errorf("出站 %d，服务器 %d，用户 %d：%w", index, si+1, ui+1, err))
+				continue
 			}
 			nodes = append(nodes, n)
 		}
 	}
 	return nodes, nil
+}
+
+func parseV2User(o, server map[string]any, entry any, kind, name string, isXDrive bool) (Node, error) {
+	user, ok := entry.(map[string]any)
+	if !ok {
+		return Node{}, errors.New("V2Ray 用户格式无效")
+	}
+	if err := unsupportedKeys(user, "id", "alterId", "security", "flow", "user", "pass", "encryption", "email", "level"); err != nil {
+		return Node{}, err
+	}
+	addr := mapString(server, "address")
+	port, _ := strconv.Atoi(mapString(server, "port"))
+	nodeName := name
+	if nodeName == "" {
+		nodeName = addr
+	}
+	n := Node{ID: ID(), Type: kind, Name: nodeName, Server: addr, Port: port, Password: mapString(server, "password")}
+	n.Method = mapString(server, "method")
+	if n.Password == "" {
+		n.Password = mapString(user, "pass")
+	}
+	for source, dest := range map[string]string{"id": "uuid", "alterId": "alterId", "security": "cipher", "flow": "flow", "user": "username", "encryption": "encryption"} {
+		put(&n, dest, user[source])
+	}
+	stream := mapObject(o, "streamSettings")
+	rawNetwork := mapString(stream, "network")
+	network := rawNetwork
+	if network == "raw" {
+		network = "tcp"
+	}
+	if err := unsupportedKeys(stream, "network", "security", "tlsSettings", "realitySettings", network+"Settings", rawNetwork+"Settings"); err != nil {
+		return Node{}, err
+	}
+	if security := mapString(stream, "security"); security != "" && security != "none" && security != "tls" && security != "reality" {
+		return Node{}, fmt.Errorf("不支持的传输安全类型 %s", security)
+	}
+	put(&n, "network", network)
+	if kind == "vless" || kind == "vmess" {
+		n.SetOption("tls", false)
+	}
+	if security := mapString(stream, "security"); security == "tls" || security == "reality" {
+		n.SetOption("tls", true)
+	}
+	for _, key := range []string{"tlsSettings", "realitySettings"} {
+		if tls := mapObject(stream, key); tls != nil {
+			tls = maps.Clone(tls)
+			if key == "realitySettings" && tls["password"] != nil {
+				if tls["publicKey"] != nil && mapString(tls, "password") != mapString(tls, "publicKey") {
+					return Node{}, errors.New("Reality 公钥设置不一致")
+				}
+				tls["publicKey"] = tls["password"]
+				delete(tls, "password")
+			}
+			if err := importRealityMap(&n, tls); err != nil {
+				return Node{}, err
+			}
+			if err := unsupportedKeys(tls, "serverName", "allowInsecure", "alpn", "fingerprint", "publicKey", "shortId"); err != nil {
+				return Node{}, err
+			}
+			put(&n, "sni", tls["serverName"])
+			put(&n, "skip-cert-verify", tls["allowInsecure"])
+			put(&n, "alpn", tls["alpn"])
+			put(&n, "client-fingerprint", tls["fingerprint"])
+			put(&n, "reality-opts.public-key", tls["publicKey"])
+			put(&n, "reality-opts.short-id", tls["shortId"])
+		}
+	}
+	if mapString(stream, "security") == "reality" && n.TextOption("reality-opts.public-key") == "" {
+		return Node{}, errors.New("Reality 缺少公钥")
+	}
+	transport := mapObject(stream, rawNetwork+"Settings")
+	if transport == nil {
+		transport = mapObject(stream, network+"Settings")
+	}
+	if isXDrive {
+		if security := mapString(stream, "security"); security != "" && security != "none" {
+			return Node{}, errors.New("XDRIVE 存储连接的 TLS 由存储地址配置")
+		}
+		if err := importXDrive(&n, transport, true); err != nil {
+			return Node{}, err
+		}
+		if mux := mapObject(o, "mux"); mux != nil {
+			put(&n, "mux", mux["enabled"])
+		}
+	} else if transport != nil {
+		if network == "xhttp" {
+			if err := importXHTTP(&n, transport); err != nil {
+				return Node{}, err
+			}
+		} else {
+			fields := []string{"path", "host", "serviceName", "headers", "method"}
+			if network == "ws" {
+				fields = append(fields, "maxEarlyData", "earlyDataHeaderName")
+				put(&n, "ws-opts.max-early-data", transport["maxEarlyData"])
+				put(&n, "ws-opts.early-data-header-name", transport["earlyDataHeaderName"])
+			}
+			if network == "tcp" {
+				fields = append(fields, "header")
+				if header := mapObject(transport, "header"); header != nil && mapString(header, "type") != "none" {
+					return Node{}, errors.New("暂不支持导入带 TCP 伪装头的 V2Ray 出站")
+				}
+			}
+			if err := unsupportedKeys(transport, fields...); err != nil {
+				return Node{}, err
+			}
+		}
+		if transport["method"] != nil && network != "http" && network != "h2" {
+			return Node{}, fmt.Errorf("%sSettings.method 仅适用于 HTTP/H2 传输", network)
+		}
+		if network == "grpc" {
+			for _, unsupported := range []string{"path", "host", "headers", "method"} {
+				if transport[unsupported] != nil {
+					return Node{}, fmt.Errorf("grpcSettings.%s 目前不支持", unsupported)
+				}
+			}
+		}
+		put(&n, "transport-path", transport["path"])
+		put(&n, "transport-host", transport["host"])
+		put(&n, "transport-method", transport["method"])
+		put(&n, "service-name", transport["serviceName"])
+		if headers := mapObject(transport, "headers"); headers != nil {
+			if err := validateImportedHeaders(headers); err != nil {
+				return Node{}, err
+			}
+			if network == "grpc" && len(headers) > 0 {
+				return Node{}, errors.New("gRPC 传输不支持自定义 HTTP 请求头")
+			}
+			n.SetOption(network+"-opts.headers", headers)
+			host, err := importedHost(headers, "Host")
+			if err != nil {
+				return Node{}, err
+			}
+			put(&n, "transport-host", host)
+		}
+	}
+	if n.Kind() == "ss" && network != "" && network != "tcp" {
+		if network != "xhttp" {
+			return Node{}, fmt.Errorf("Shadowsocks 暂不支持导入传输方式 %s", network)
+		}
+		n.SetOption("obfs", "xhttp")
+		n.SetOption("obfs-host", n.TextOption("transport-host"))
+		n.SetOption("obfs-path", n.TextOption("transport-path"))
+		n.SetOption("xhttp-mode", n.TextOption("xhttp-opts.mode"))
+		n.SetOption("obfs-tls", n.TextOption("tls") == "true")
+	}
+	if err := finishImportedNode(&n); err != nil {
+		return Node{}, err
+	}
+	return n, nil
 }
 
 func firstConditionKey(r map[string]any) string {

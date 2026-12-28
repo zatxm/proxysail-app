@@ -90,14 +90,18 @@ func (u *UI) maintain(now time.Time, status desktop.Status) {
 	u.subscriptionRunning = true
 	go func() {
 		failed := map[string]time.Time{}
+		var skipped int
 		for _, id := range due {
 			select {
 			case <-u.done:
 				return
 			default:
 			}
-			if _, err := u.backend.RefreshSubscription(id); err != nil {
+			var report profile.ImportReport
+			if _, err := u.backend.RefreshSubscription(id, &report); err != nil {
 				failed[id] = time.Now().Add(5 * time.Minute)
+			} else {
+				skipped += report.Skipped
 			}
 		}
 		version := u.version.Load()
@@ -107,18 +111,26 @@ func (u *UI) maintain(now time.Time, status desktop.Status) {
 		}
 		u.post(update{background: true, apply: func() {
 			u.subscriptionRunning = false
+			var notices []string
 			if len(failed) > 0 {
 				maps.Copy(u.subscriptionRetry, failed)
-				u.notice, u.noticeClass = fmt.Sprintf("%d 个订阅更新失败，原节点已保留", len(failed)), "error"
+				notices = append(notices, fmt.Sprintf("%d 个订阅更新失败，原节点已保留", len(failed)))
+			}
+			if skipped > 0 {
+				notices = append(notices, fmt.Sprintf("订阅更新已跳过 %d 个无效节点。", skipped))
+			}
+			if len(notices) > 0 {
+				u.notice, u.noticeClass = strings.Join(notices, "\n"), "error"
 			}
 			if len(failed) < len(due) {
 				if u.version.Load() != version {
 					return
 				}
+				before := u.state.Config
 				u.state = state
 				u.delays = state.NodeDelays
 				u.connectedProbeID = ""
-				u.nodesDirty = true
+				u.refreshConfig(before)
 				u.notify()
 			}
 		}})

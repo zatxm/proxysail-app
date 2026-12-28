@@ -25,7 +25,7 @@ func shadowTLSFields(prefix string, n Node) []Field {
 		field.Key = key(field.Key)
 		fields = append(fields, field)
 	}
-	fields = append(fields, withGroup("TLS 设置",
+	fields = append(fields, withGroup("TLS设置",
 		f(key("host"), "Host", false),
 		placeholder(f(key("alpn"), "应用层协议协商", false), "逗号分隔，如 h2,http/1.1"),
 		placeholder(multilineSecret(key("certificate"), "证书", false), "PEM 证书或本地文件路径"),

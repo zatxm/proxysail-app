@@ -52,7 +52,7 @@ func TestRefreshDuplicateAndReferencedNodes(t *testing.T) {
 	c.Settings.DNS = &profile.DNSSettings{ProxyRoute: "node", ProxyNode: "dns"}
 	c.Rules = []profile.Rule{{Type: "domain", Value: "example.org", Action: "node:rule"}}
 	next := []profile.Node{makeNode("new", "same", "1")}
-	n, del, err := replaceSubscriptionNodes(&c, sub, next, "", "active")
+	n, del, err := replaceSubscriptionNodes(&c, sub, next, "", "active", profile.ImportReport{})
 	if err != nil || n != 2 || len(c.Nodes) != 3 || c.Nodes[0].ID != "active" || c.Nodes[1].ID != "dns" || c.Nodes[2].ID != "rule" || !reflect.DeepEqual(del, []string{"first", "removed"}) {
 		t.Fatalf("active or referenced nodes lost, retained=%d invalidated=%v err=%v", n, del, err)
 	}

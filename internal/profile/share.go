@@ -84,6 +84,11 @@ func ShareURI(n Node) string {
 	}
 	if n.Kind() == "vmess" {
 		m := map[string]any{"v": "2", "ps": n.Name, "add": n.Server, "port": strconv.Itoa(n.Port), "id": n.TextOption("uuid"), "aid": n.EffectiveOption("alterId", "0"), "scy": n.EffectiveOption("cipher", "auto"), "net": n.EffectiveOption("network", "tcp"), "type": "none", "host": n.TextOption("transport-host"), "path": n.TextOption("transport-path"), "sni": n.TextOption("sni"), "alpn": n.TextOption("alpn"), "fp": n.TextOption("client-fingerprint")}
+		for field, key := range map[string]string{"reality-opts.public-key": "pbk", "reality-opts.short-id": "sid", realityHybrid: "support-x25519mlkem768", "tls-sha256": "pcs"} {
+			if value := n.Option(field); value != nil {
+				m[key] = value
+			}
+		}
 		if encoding := n.PacketEncoding(); encoding != "" && encoding != "none" {
 			m["packetEncoding"] = encoding
 		}
@@ -106,7 +111,7 @@ func ShareURI(n Node) string {
 	}
 	q := url.Values{}
 	// Query names follow commonly supported link formats, including transport/TLS extensions.
-	names := map[string]string{"skip-cert-verify": "allowInsecure", "client-fingerprint": "fp", "network": "type", "transport-host": "host", "transport-path": "path", "service-name": "serviceName", "reality-opts.public-key": "pbk", "reality-opts.short-id": "sid", "cipher": "encryption", "tls-sha256": "pinSHA256"}
+	names := map[string]string{"skip-cert-verify": "allowInsecure", "client-fingerprint": "fp", "network": "type", "transport-host": "host", "transport-path": "path", "service-name": "serviceName", "reality-opts.public-key": "pbk", "reality-opts.short-id": "sid", realityHybrid: "support-x25519mlkem768", "cipher": "encryption", "tls-sha256": "pinSHA256"}
 	var put func(string, any)
 	put = func(key string, value any) {
 		if value == nil {

@@ -77,13 +77,13 @@ func tlsNodeFields(n Node, forced, simple, hideHTTP2, mutual bool) []Field {
 		}
 		extra = append(extra, f("reality-opts.public-key", "公钥", false), f("reality-opts.short-id", "短 ID", false), choose("client-fingerprint", "指纹", "Default", TLSFingerprints...))
 	}
-	fields = append(fields, withGroup("TLS 设置", extra...)...)
+	fields = append(fields, withGroup("TLS设置", extra...)...)
 	fields = append(fields, tlsFragmentFields(n)...)
-	fields = append(fields, withGroup("TLS 设置", f("tls-sha256", "SHA256", false), f("tls-pubkey-sha256", "TLS 公钥 SHA256", false))...)
+	fields = append(fields, withGroup("TLS设置", f("tls-sha256", "SHA256", false), f("tls-pubkey-sha256", "TLS 公钥 SHA256", false))...)
 	if mutual {
-		fields = append(fields, withGroup("TLS 设置", boolean("mutual-auth", "相互认证", "false"))...)
+		fields = append(fields, withGroup("TLS设置", boolean("mutual-auth", "相互认证", "false"))...)
 		if n.TextOption("mutual-auth") == "true" {
-			fields = append(fields, withGroup("TLS 设置/相互认证设置", secret("pkcs12-password", "密码", false), placeholder(secret("pkcs12", "PKCS12", true), "文件路径或 Base64"))...)
+			fields = append(fields, withGroup("TLS设置/相互认证设置", secret("pkcs12-password", "密码", false), placeholder(secret("pkcs12", "PKCS12", true), "文件路径或 Base64"))...)
 		}
 	}
 	return fields
@@ -215,7 +215,7 @@ func knownNodeFields(n Node) []Field {
 			if p.ID == "masque" {
 				node.SetOption("http2", true)
 			}
-			fields := combine(p.Fields, detailedNodeFields(node), tlsNodeFields(node, true, false, false, true), []Field{f("xhttp-extra", "XHTTP Extra JSON", false)})
+			fields := combine(p.Fields, detailedNodeFields(node), []Field{boolean(realityHybrid, "X25519MLKEM768", "")}, tlsNodeFields(node, true, false, false, true), []Field{f("xhttp-extra", "XHTTP Extra JSON", false)})
 			for _, obfs := range []string{"xt_wgobfs", "amneziawg"} {
 				node.SetOption("obfs", obfs)
 				fields = append(fields, advancedNodeFields(node)...)

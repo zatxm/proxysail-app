@@ -43,15 +43,15 @@ func (v *nativeView) generalPage() {
 	}
 
 	if !v.mobile {
-		startup := v.generalSelect(u.state.Config.Settings.WindowMode(),
+		startup := v.generalSelect(func() string { return u.state.Config.Settings.WindowMode() },
 			[]option{{"maximized", "最大化"}, {"last", "上次关闭"}, {"default", "默认"}},
-			func(value string) { u.saveGeneral(func(s *profile.Settings) { s.StartupWindow = value }, nil) })
-		resolution := v.generalSelect(windowPresetValue(u.state.Config.Settings.WindowPreset),
+			func(value string) { u.changeSettings(func(s *profile.Settings) { s.StartupWindow = value }) })
+		resolution := v.generalSelect(func() string { return windowPresetValue(u.state.Config.Settings.WindowPreset) },
 			windowPresetOptions(u.state.Config.Settings),
 			func(value string) {
 				for _, preset := range u.state.Config.Settings.WindowPresets() {
 					if windowPresetValue(preset) == value {
-						u.saveGeneral(func(s *profile.Settings) { s.WindowPreset = preset }, nil)
+						u.changeSettings(func(s *profile.Settings) { s.WindowPreset = preset })
 						break
 					}
 				}
@@ -62,10 +62,10 @@ func (v *nativeView) generalPage() {
 				v.button("管理分辨率", "link icon-only icon-settings", false, false, u.editWindowPresets)),
 		}
 		if runtime.GOOS == "linux" {
-			display := v.generalSelect(u.state.Config.Settings.Display,
+			display := v.generalSelect(func() string { return u.state.Config.Settings.Display },
 				[]option{{"", "自动"}, {"wayland", "Wayland"}, {"x11", "X11"}},
 				func(value string) {
-					u.saveGeneral(func(s *profile.Settings) { s.Display = value }, func() {
+					u.changeSettingsThen(func(s *profile.Settings) { s.Display = value }, func() {
 						u.notice, u.noticeClass = "窗口系统将在重启后生效。", ""
 					})
 				})
@@ -76,27 +76,27 @@ func (v *nativeView) generalPage() {
 			u.savingSettings = true
 			u.submit(func() error { return setStartsOnLogin(on) }, func() { login = on })
 		})))
-		rows = append(rows, v.generalRow("tray", "启动后隐藏到托盘", v.settingToggle("启动后隐藏到托盘", func() bool { return u.state.Config.Settings.StartHidden }, func(on bool) { u.saveGeneral(func(s *profile.Settings) { s.StartHidden = on }, nil) })))
+		rows = append(rows, v.generalRow("tray", "启动后隐藏到托盘", v.settingToggle("启动后隐藏到托盘", func() bool { return u.state.Config.Settings.StartHidden }, func(on bool) { u.changeSettings(func(s *profile.Settings) { s.StartHidden = on }) })))
 		v.group("窗口", rows...)
 	}
 
 	intervals := []option{{"0", "关闭"}, {"1", "1 h"}, {"3", "3 h"}, {"6", "6 h"}, {"12", "12 h"}, {"24", "24 h"}, {"72", "72 h"}, {"168", "168 h"}}
 	v.group("连接",
-		v.generalRow("power", "启动时连接", v.settingToggle("启动时连接", func() bool { return u.state.Config.Settings.AutoConnect }, func(on bool) { u.saveGeneral(func(s *profile.Settings) { s.AutoConnect = on }, nil) })),
-		v.generalRow("refresh", "断开后自动重连", v.settingToggle("断开后自动重连", func() bool { return u.state.Config.Settings.Reconnect }, func(on bool) { u.saveGeneral(func(s *profile.Settings) { s.Reconnect = on }, nil) })))
+		v.generalRow("power", "启动时连接", v.settingToggle("启动时连接", func() bool { return u.state.Config.Settings.AutoConnect }, func(on bool) { u.changeSettings(func(s *profile.Settings) { s.AutoConnect = on }) })),
+		v.generalRow("refresh", "断开后自动重连", v.settingToggle("断开后自动重连", func() bool { return u.state.Config.Settings.Reconnect }, func(on bool) { u.changeSettings(func(s *profile.Settings) { s.Reconnect = on }) })))
 	v.group("订阅",
-		v.generalRow("rss", "启动时更新订阅", v.settingToggle("启动时更新订阅", func() bool { return u.state.Config.Settings.UpdateOnStart }, func(on bool) { u.saveGeneral(func(s *profile.Settings) { s.UpdateOnStart = on }, nil) })),
-		v.generalRow("clock", "自动更新间隔", v.generalSelect(strconv.Itoa(u.state.Config.Settings.SubscriptionHours), intervals, func(value string) {
-			u.saveGeneral(func(s *profile.Settings) { s.SubscriptionHours, _ = strconv.Atoi(value) }, nil)
+		v.generalRow("rss", "启动时更新订阅", v.settingToggle("启动时更新订阅", func() bool { return u.state.Config.Settings.UpdateOnStart }, func(on bool) { u.changeSettings(func(s *profile.Settings) { s.UpdateOnStart = on }) })),
+		v.generalRow("clock", "自动更新间隔", v.generalSelect(func() string { return strconv.Itoa(u.state.Config.Settings.SubscriptionHours) }, intervals, func(value string) {
+			u.changeSettings(func(s *profile.Settings) { s.SubscriptionHours, _ = strconv.Atoi(value) })
 		})))
 	v.appUpdateSection()
 }
 
-func (v *nativeView) generalSelect(value string, choices []option, onSelect func(string)) *widget {
-	control := v.selectWidget(value, choices, false, onSelect)
+func (v *nativeView) generalSelect(value func() string, choices []option, onSelect func(string)) *widget {
+	control := v.selectWidget(value(), choices, false, onSelect)
 	control.setClasses("compact")
 	control.pointer.Width(150)
-	control.update = func() { control.setOptions(choices, value) }
+	control.update = func() { control.setOptions(choices, value()) }
 	return control
 }
 
@@ -116,22 +116,6 @@ func (v *nativeView) settingToggle(title string, checked func() bool, changed fu
 	}
 	b.update()
 	return b
-}
-
-func (u *UI) saveGeneral(change func(*profile.Settings), after func()) {
-	if u.busy {
-		return
-	}
-	settings := u.state.Config.Settings
-	change(&settings)
-	u.savingSettings = true
-	u.submit(func() error { return u.backend.SaveSettings(settings) }, func() {
-		u.state.Config.Settings = settings
-		if after != nil {
-			after()
-		}
-		u.render()
-	})
 }
 
 func windowPresetValue(size profile.WindowSize) string {
@@ -186,12 +170,15 @@ func (v *nativeView) windowPresetFields(box *widget) {
 			}
 			sizes = append(sizes, size)
 		}
-		u.saveGeneral(func(s *profile.Settings) {
+		u.changeSettingsThen(func(s *profile.Settings) {
 			s.WindowSizes = sizes
 			if !slices.Contains(sizes, s.WindowPreset) {
 				s.WindowPreset = profile.WindowSize{}
 			}
-		}, u.closePopup)
+		}, func() {
+			u.closePopup()
+			u.render()
+		})
 	}
 	v.pack(box, v.label("每行一个尺寸，按列表顺序显示。", "help"), input,
 		v.box("", true, 10, false, v.spacer(), v.button("取消", "secondary", false, false, u.closePopup),

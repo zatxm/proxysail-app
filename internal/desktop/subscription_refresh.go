@@ -14,14 +14,14 @@ import (
 
 // Download outside the connection lock. Only the version we started from may
 // be replaced, even when two requests finish in the same second.
-func (a *App) refresh(sub profile.Subscription, expected *profile.Subscription) (count int, err error) {
+func (a *App) refresh(sub profile.Subscription, expected *profile.Subscription, report *profile.ImportReport) (count int, err error) {
 	stage := "fetch"
 	defer func() {
 		if err != nil {
 			a.log.Warn("subscription update failed", zap.String("stage", stage))
 		}
 	}()
-	nodes, rules, err := a.subscriptionNodes(&sub)
+	nodes, rules, err := a.subscriptionNodes(&sub, report)
 	if err != nil {
 		return 0, err
 	}
@@ -59,7 +59,7 @@ func (a *App) refresh(sub profile.Subscription, expected *profile.Subscription) 
 	if a.connectionCancel != nil {
 		active = a.activeNode
 	}
-	retained, invalidated, err := replaceSubscriptionNodes(&c, sub, nodes, rules, active)
+	retained, invalidated, err := replaceSubscriptionNodes(&c, sub, nodes, rules, active, *report)
 	if err != nil {
 		return 0, err
 	}
@@ -150,7 +150,7 @@ func reconcileSubscription(old, next []profile.Node, preferred map[string]bool) 
 	return used, invalidated
 }
 
-func replaceSubscriptionNodes(c *profile.Config, sub profile.Subscription, nodes []profile.Node, rules, active string) (int, []string, error) {
+func replaceSubscriptionNodes(c *profile.Config, sub profile.Subscription, nodes []profile.Node, rules, active string, report profile.ImportReport) (int, []string, error) {
 	var old []profile.Node
 	others := make([]profile.Node, 0, len(c.Nodes))
 	at := -1
@@ -177,8 +177,10 @@ func replaceSubscriptionNodes(c *profile.Config, sub profile.Subscription, nodes
 	used, invalidated := reconcileSubscription(old, nodes, protected)
 	// Resolve provider policies against the fresh feed only, before retaining
 	// removed nodes still referenced by this session or a user rule.
-	if err := syncSubscriptionRules(c, sub, rules, nodes); err != nil {
-		return 0, nil, err
+	if !report.RulesSkipped {
+		if err := syncSubscriptionRules(c, sub, rules, nodes); err != nil {
+			return 0, nil, err
+		}
 	}
 	var retained []profile.Node
 	if slices.Contains(used, false) {
@@ -187,28 +189,15 @@ func replaceSubscriptionNodes(c *profile.Config, sub profile.Subscription, nodes
 				protected[id] = true
 			}
 		}
-		for _, g := range c.PolicyGroups {
-			for _, ref := range g.Members {
-				keep(ref)
-			}
-		}
-		for _, r := range c.Rules {
-			keep(r.Action)
-		}
-		for _, f := range c.Files {
-			if strings.Contains(f.Content, "node:") {
-				p, err := routing.Parse(f.Content)
-				if err != nil {
-					return 0, nil, err
-				}
-				routing.InspectPolicies(f.Content, p, keep)
-			}
+		if err := inspectUserPolicies(*c, keep); err != nil {
+			return 0, nil, err
 		}
 		for i, n := range old {
 			if used[i] {
 				continue
 			}
-			if protected[n.ID] {
+			// A partial feed cannot tell us which missing entries were actually removed.
+			if report.Skipped > 0 || protected[n.ID] {
 				retained = append(retained, n)
 			} else {
 				invalidated = append(invalidated, n.ID)
@@ -227,4 +216,25 @@ func replaceSubscriptionNodes(c *profile.Config, sub profile.Subscription, nodes
 		c.Selected = nodes[0].ID
 	}
 	return len(retained), invalidated, nil
+}
+
+func inspectUserPolicies(c profile.Config, keep func(string)) error {
+	for _, g := range c.PolicyGroups {
+		for _, ref := range g.Members {
+			keep(ref)
+		}
+	}
+	for _, r := range c.Rules {
+		keep(r.Action)
+	}
+	for _, f := range c.Files {
+		if strings.Contains(f.Content, "node:") || strings.Contains(f.Content, "group:") {
+			p, err := routing.Parse(f.Content)
+			if err != nil {
+				return err
+			}
+			routing.InspectPolicies(f.Content, p, keep)
+		}
+	}
+	return nil
 }

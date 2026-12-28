@@ -20,7 +20,7 @@ func (u *UI) editNetwork() {
 		}
 		u.field("network." + key).SetText(value)
 	}
-	u.popup = &popup{kind: "network-settings", title: "网络与 TUN"}
+	u.popup = &popup{kind: "network-settings", title: "网络与TUN"}
 	u.notify()
 }
 func (v *nativeView) networkEditor(box *widget) {

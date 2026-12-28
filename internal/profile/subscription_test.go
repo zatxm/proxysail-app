@@ -9,6 +9,27 @@ import (
 	"github.com/zatxm/proxysail-app/internal/routing"
 )
 
+func TestMixedSubscriptionKeepsValidNodes(t *testing.T) {
+	const good = "trojan://fixture@proxy.example:443#ok"
+	const bad = "trojan://secret@proxy.example:443?unsupported=private"
+	const uuid = "12345678-1234-4234-8234-123456789012"
+	for _, body := range []string{
+		good + "\n" + bad + "\n" + good,
+		base64.StdEncoding.EncodeToString([]byte(bad + "\n" + good + "\n" + good)),
+		"[Proxy]\na = Trojan,proxy.example,443,pass\n" + bad + "\nb = Trojan,proxy.example,443,pass",
+		"proxies: [&good {name: a, type: trojan, server: proxy.example, port: 443, password: fixture}, {type: bad}, *good]",
+		"{\"nodes\":[{\"type\":\"trojan\",\"name\":\"a\",\"server\":\"proxy.example\",\"port\":443,\"password\":\"fixture\"},{\"port\":\"bad\"},{\"type\":\"trojan\",\"name\":\"b\",\"server\":\"proxy.example\",\"port\":443,\"password\":\"fixture\"}]}",
+		"---\nversion: 1\nservers: [&good {server: proxy.example, server_port: 443, method: aes-256-gcm, password: fixture}, {}, *good]",
+		"outbounds: [&good {type: trojan, server: proxy.example, server_port: 443, password: fixture}, {type: bad}, *good]",
+		"outbounds: [{protocol: vless, settings: {vnext: [{address: proxy.example, port: 443, users: [{id: " + uuid + "}, {id: bad}, {id: " + uuid + "}]}]}}]",
+	} {
+		nodes, err := ParseImport(body)
+		if err != nil || len(nodes) != 2 {
+			t.Errorf("%.16s: kept %d nodes, error %v", body, len(nodes), err)
+		}
+	}
+}
+
 func TestIdleSessionURIOptions(t *testing.T) {
 	const prefix = "anytls://pass@proxy.example:443/?"
 	for _, tc := range []struct{ query, want string }{
@@ -179,6 +200,12 @@ rules:
   - MATCH,Pick
 `
 	s := Subscription{Name: "test", URL: "https://example.org", KeepRules: true, Filter: "JP"}
+	var report ImportReport
+	nodes, merged, err := report.ParseImportWithRules(strings.Replace(feed, "port: 443", "port: 0", 1), routing.DefaultConfig)
+	p, parseErr := routing.Parse(merged)
+	if err != nil || parseErr != nil || len(nodes) != 1 || report.Skipped != 1 || report.RulesSkipped || len(p.Groups) != 1 || strings.Join(p.Groups[0].Members, ",") != "JP" {
+		t.Fatalf("partially valid group lost: %v %v %+v", err, parseErr, report)
+	}
 	for _, filter := range []string{"JP", ""} {
 		s.Filter = filter
 		s.MaxNodes = 1
@@ -238,5 +265,33 @@ func TestSubscriptionURIFlagsAndAuthentication(t *testing.T) {
 	nodes, _, err := ParseSubscription(vless+"&publicKey=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&shortId=abcd&allowInsecure=1#JP", Subscription{Name: "test", URL: "https://example.org", Insecure: "true"}, "")
 	if err != nil || len(nodes) != 1 || nodes[0].TextOption("reality-opts.short-id") != "abcd" || nodes[0].TextOption("skip-cert-verify") != "false" {
 		t.Fatal("Reality authentication lost", err)
+	}
+}
+
+func TestImportRealityCapabilityAndPinSafety(t *testing.T) {
+	const key = "GXqCcRr2jj63s0iEf-VsVqgL0klG_ATVi3rs3KEmGHM"
+	const link = "vless://" + testUUID + "@proxy.example:443?security=reality&fp=chrome&pbk=" + key
+	for _, tc := range []struct {
+		input string
+		want  bool
+	}{
+		{link + "&support-x25519mlkem768=true", true},
+		{link + "&support_x25519mlkem768=0", false},
+		{"proxies: [{type: vless,server: proxy.example,port: 443,uuid: " + testUUID + ",reality-opts: {public-key: " + key + ",support-x25519mlkem768: true}}]", true},
+		{"outbounds: [{type: vless,server: proxy.example,server_port: 443,uuid: " + testUUID + ",tls: {enabled: true,reality: {enabled: true,public_key: " + key + ",support_x25519mlkem768: false}}}]", false},
+	} {
+		nodes, err := ParseImport(tc.input)
+		if err != nil || len(nodes) != 1 || nodes[0].Option(realityHybrid) != tc.want {
+			t.Fatalf("capability not preserved: %v", err)
+		}
+		round, err := ParseURI(ShareURI(nodes[0]))
+		if err != nil || round.Option(realityHybrid) != tc.want || round.TextOption("reality-opts.public-key") != key {
+			t.Fatalf("round trip failed: %v", err)
+		}
+	}
+	for _, bad := range []string{link + "&support-x25519mlkem768=true&supportX25519MLKEM768=0", link + "&support-x25519mlkem768=maybe", "trojan://fixture@proxy.example:443?pcs=invalid"} {
+		if _, err := ParseURI(bad); err == nil {
+			t.Fatal("malformed TLS parameter accepted")
+		}
 	}
 }

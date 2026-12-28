@@ -146,6 +146,6 @@ func (u *UI) previewScan(raw string, err error) {
 		u.field("content").SetText(text)
 	}
 	u.err = ""
-	u.resetScroll = true
+	u.scrollTarget = &scrollPosition{}
 	u.render()
 }

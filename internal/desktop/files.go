@@ -274,12 +274,19 @@ func (a *App) exportPayload(kind, id string) (string, []byte, error) {
 	name := ""
 	switch kind {
 	case "nodes":
-		b := nodeBundle{Format: nodeFormat, Nodes: a.config.Nodes, Subscriptions: a.config.Subscriptions, Selected: a.config.Selected, RuleOverlays: a.config.RuleOverlays}
-		contents := make([]string, 0, len(a.config.RuleOverlays))
-		for _, overlay := range a.config.RuleOverlays {
+		c := withoutSubscriptionCache(a.config)
+		b := nodeBundle{Format: nodeFormat, Nodes: c.Nodes, RuleOverlays: c.RuleOverlays}
+		if a.config.SelectedNodeGroup() == "" {
+			b.Selected = c.Selected
+		}
+		for _, sub := range c.Subscriptions {
+			b.Subscriptions = append(b.Subscriptions, sub.URL)
+		}
+		contents := make([]string, 0, len(c.RuleOverlays))
+		for _, overlay := range c.RuleOverlays {
 			contents = append(contents, overlay.Content)
 		}
-		groups, err := a.config.ReferencedPolicyGroups(contents)
+		groups, err := c.ReferencedPolicyGroups(contents)
 		if err != nil {
 			return "", nil, err
 		}
@@ -423,11 +430,12 @@ func (a *App) ImportBackup(input string) error {
 	if err != nil {
 		return err
 	}
-	var c profile.Config
-	if err = json.Unmarshal([]byte(content), &c); err != nil {
+	var snapshot backupSnapshot
+	if err = json.Unmarshal([]byte(content), &snapshot); err != nil {
 		return errors.New("备份 JSON 无效")
 	}
-	if err = c.ValidateSnapshot(); err != nil {
+	c, err := a.restoreSubscriptions(snapshot, a.snapshotConfig())
+	if err != nil {
 		return err
 	}
 	profile.EnsureFiles(&c)
@@ -448,6 +456,10 @@ func writePrivateFile(path string, data []byte) error {
 	}
 	defer os.Remove(f.Name())
 	if _, err = f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err = f.Sync(); err != nil {
 		f.Close()
 		return err
 	}

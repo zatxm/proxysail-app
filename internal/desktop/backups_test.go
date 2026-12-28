@@ -248,12 +248,20 @@ func TestSettingsSnapshots(t *testing.T) {
 }
 
 func TestFullSettingsTransfer(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.UserAgent() != "ProxySail" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		fmt.Fprint(w, "proxies:\n  - {name: original, type: ss, server: 127.0.0.1, port: 443, cipher: aes-256-gcm, password: fresh}\nrules:\n  - DOMAIN,live.example,DIRECT\n")
+	}))
+	defer server.Close()
 	a := seedBackupApp(t)
 	c := a.config
 	id := c.Nodes[0].ID
 	c.Selected = id
 	c.Nodes[0].Source = "subscription"
-	c.Subscriptions = []profile.Subscription{{ID: "subscription", Name: "test", URL: "https://feed.example/test", Password: "fixture-key", UserAgent: "ProxySail", Filter: "example", MaxNodes: 37, KeepRules: true, UDP: "true"}}
+	c.Subscriptions = []profile.Subscription{{ID: "subscription", Name: "test", URL: server.URL, Password: "fixture-key", UserAgent: "ProxySail", Filter: "original", MaxNodes: 37, KeepRules: true, UDP: "true"}}
 	c.RuleOverlays = []profile.RuleOverlay{{ID: "extra", Name: "test", SubscriptionID: "subscription", NodeIDs: []string{id}, Content: "[Rule]\nDOMAIN,extra.example,REJECT"}}
 	c.Rules = []profile.Rule{{ID: "custom", Type: "domain", Value: "direct.example", Action: "direct"}}
 	off, read := false, 8192
@@ -311,7 +319,15 @@ func TestFullSettingsTransfer(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !reflect.DeepEqual(c, reopened.config) {
+			if len(reopened.config.Nodes) != 1 || reopened.config.Nodes[0].ID != id || reopened.config.Nodes[0].Password != "fresh" || len(reopened.config.RuleOverlays) != 1 || !strings.Contains(reopened.config.RuleOverlays[0].Content, "live.example") {
+				t.Fatal("backup did not fetch and reconnect the subscription")
+			}
+			want, err := makeBackupSnapshot(c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := makeBackupSnapshot(reopened.config)
+			if err != nil || !reflect.DeepEqual(want, got) {
 				t.Fatal("persisted configuration differs after restore and restart")
 			}
 		})

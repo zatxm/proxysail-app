@@ -259,9 +259,10 @@ func (v *nativeView) render() {
 	v.applyTheme()
 	u.dirty = false
 	u.nodesDirty = false
-	formOffset := 0
-	if v.editorScroll != nil && !u.resetScroll {
-		formOffset = v.editorScroll.scrollPosition(-1)
+	position := v.scrollPosition()
+	if u.scrollTarget != nil {
+		position = *u.scrollTarget
+		u.scrollTarget = nil
 	}
 	v.clear(v.body)
 	v.editorScroll = nil
@@ -295,7 +296,7 @@ func (v *nativeView) render() {
 	v.power = nil
 	v.routing = nil
 	v.nodeContainer = nil
-	v.nodeViewport, v.mobileNodes, v.mobileRows = nil, nil, nil
+	v.nodeViewport, v.mobileNodes, v.mobileRows, v.nodeEntries = nil, nil, nil, nil
 	v.nodeScroll = nil
 	v.logContainer = nil
 	v.flowList = nil
@@ -363,19 +364,7 @@ func (v *nativeView) render() {
 
 	v.show()
 	v.refresh()
-	if v.editorScroll != nil && formOffset > 0 {
-		// Measure the new fields and scroll viewport before using their bounds.
-		if v.tester != nil {
-			v.tester.Step()
-		} else if painter, ok := v.events.(interface{ PaintIfDirty() }); ok {
-			painter.PaintIfDirty()
-		}
-		v.editorScroll.scrollPosition(formOffset)
-	}
-	if u.resetScroll {
-		v.top()
-		u.resetScroll = false
-	}
+	v.restoreScroll(position)
 	if w := v.inputs[u.focus]; w != nil {
 		w.focus()
 	}
@@ -526,21 +515,20 @@ func (v *nativeView) home() {
 			{"延迟测试", u.testVisibleNodes},
 		}
 		if len(u.state.Config.Nodes) != 0 {
-			entries = append(entries, menuEntry{"排序与批量操作", func() { u.popup = &popup{kind: "node-batch", title: "排序与批量操作"}; u.notify() }}, menuEntry{"导出节点", func() { u.exportData("nodes", "") }})
+			entries = append(entries, menuEntry{"排序与批量操作", func() { u.popup = &popup{kind: "node-batch", title: "排序与批量操作"}; u.notify() }})
+		}
+		if len(u.state.Config.Nodes) != 0 || len(u.state.Config.Subscriptions) != 0 {
+			entries = append(entries, menuEntry{"导出节点", func() { u.exportData("nodes", "") }})
 		}
 		return append(entries, menuEntry{"导入", u.importNodes})
 	})
 	nodeToolbar := v.box("home-toolbar", true, 4, false, settings, v.spacer(), addButton, more)
 	searchField := v.searchBox("search", "搜索节点", func() {
-		if v.mobileNodes != nil {
-			v.mobileNodes.ScrollTo(0)
-		} else {
-			v.nodeScroll.scrollPosition(0)
-		}
+		u.scrollTarget = &scrollPosition{}
 		u.nodesDirty = true
 		u.notify()
 	})
-	v.nodeContainer = v.box("", false, 18, false)
+	v.nodeContainer = v.box("", false, nodeGroupGap, false)
 	v.nodeScroll = v.create("scroll", props{classes: "scroll-gutter", expand: true})
 	v.pack(v.nodeScroll, v.nodeContainer)
 	// Reserve the same gutter above the list even when all groups are collapsed.
@@ -551,9 +539,6 @@ func (v *nativeView) home() {
 }
 func (v *nativeView) renderNodes() {
 	u := v.ui
-	v.clear(v.nodeContainer)
-	v.mobileNodes, v.mobileRows = nil, nil
-	v.delayLabels = map[string]*widget{}
 	query := u.field("search").Text()
 	sources := map[string]bool{}
 	for _, s := range u.state.Config.Subscriptions {
@@ -571,98 +556,143 @@ func (v *nativeView) renderNodes() {
 	}
 	groups := []profile.Subscription{{ID: "", Name: "本地节点"}}
 	groups = append(groups, u.state.Config.Subscriptions...)
-	virtual := false
-	if v.nodeViewport != nil {
-		expandedCount := 0
-		for _, g := range groups {
-			if u.expanded[g.ID] || query != "" {
-				expandedCount += len(grouped[g.ID])
+	var entries []mobileNodeEntry
+	expandedCount := 0
+	for _, g := range groups {
+		nodes := grouped[g.ID]
+		if g.ID == "" && len(nodes) == 0 {
+			continue
+		}
+		expanded := u.expanded[g.ID] || query != ""
+		entries = append(entries, mobileNodeEntry{group: &g, count: len(nodes), expanded: expanded, last: !expanded || len(nodes) == 0})
+		if expanded {
+			u.orderNodes(nodes)
+			expandedCount += len(nodes)
+			for i, node := range nodes {
+				entries = append(entries, mobileNodeEntry{node: node, last: i == len(nodes)-1, local: g.ID == ""})
 			}
 		}
-		virtual = expandedCount > 128
+	}
+	virtual := v.nodeViewport != nil && expandedCount > 128
+	switchList := virtual != (v.mobileNodes != nil)
+	if u.scrollTarget != nil {
+		defer v.restoreScroll(*u.scrollTarget)
+		u.scrollTarget = nil
+	} else if len(v.nodeEntries) > 0 && (switchList || virtual && len(entries) < len(v.nodeEntries)) {
+		// A shorter virtual list can clamp scroll before the last headers are measured.
+		defer v.restoreScroll(v.scrollPosition())
+	}
+	if switchList {
+		v.clear(v.nodeContainer)
+		v.mobileNodes, v.mobileRows, v.nodeEntries = nil, nil, nil
+		clear(v.delayLabels)
 		if !virtual {
 			v.nodeViewport.pointer.Children(v.nodeScroll.pointer)
 		}
 	}
-	var entries []mobileNodeEntry
-	panels := make([]*widget, 0, len(groups))
-	for _, group := range groups {
-		g := group
-		nodes := grouped[g.ID]
-		u.orderNodes(nodes)
-		count := len(nodes)
-		if g.ID == "" && count == 0 {
-			continue
-		}
-		expanded := u.expanded[g.ID] || query != ""
-		panel := v.box("panel group", false, 0, false)
-		title := plainNodeName(g.Name)
-		if info := subscriptionSummary(g, time.Now()); info != "" {
-			title += "\n" + info
-		}
-		groupButton := v.button(title, func() string {
-			if expanded {
-				return "row-button disclosure disclosure-open wrap"
-			}
-			return "row-button disclosure wrap"
-		}(), false, false, func() { u.expanded[g.ID] = !u.expanded[g.ID]; u.nodesDirty = true; u.notify() })
-		groupButton.raw = g.ID != ""
-		groupButton.localize()
-		auto := v.icon("auto")
-		auto.setTooltip("已开启自动选择")
-		auto.update = func() { auto.setVisible(u.state.Config.Settings.AutoSelectEnabled(g.ID)) }
-		auto.update()
-		header := v.box("group-row", true, 8, false, groupButton, v.label(fmt.Sprintf("%d 个", count), "help inline-text"), auto)
-		if g.ID != "" {
-			v.pack(header, v.button("更新订阅", "link icon-only icon-refresh", true, false, func() {
-				u.submitSubscription(g.ID, false, func() (int, error) { return u.backend.RefreshSubscription(g.ID) })
-			}))
-		}
-		v.pack(header, v.moreButton(func() []menuEntry {
-			autoLabel := "自动选择"
-			if u.state.Config.Settings.AutoSelectEnabled(g.ID) {
-				autoLabel = "关闭自动选择"
-			}
-			entries := []menuEntry{{autoLabel, func() { u.toggleAutoSelect(g.ID) }}}
-			if count != 0 {
-				entries = append(entries, menuEntry{"延迟测试", func() { u.testGroupNodes(g.ID) }})
-			}
-			if g.ID == "" {
-				return append(entries, menuEntry{"删除节点", func() { u.confirm = &deletion{kind: "localnodes"}; u.notify() }})
-			}
-			return append(entries,
-				menuEntry{"修改", func() { u.editSubscription(g) }},
-				menuEntry{"分享", func() { u.share("subscription", g.ID, g.Name) }},
-				menuEntry{"删除", func() { u.confirm = &deletion{kind: "subscription", id: g.ID, name: g.Name}; u.notify() }})
-		}))
-		if virtual {
-			v.pack(panel, header)
-			panel.parent = v.nodeContainer
-			entries = append(entries, mobileNodeEntry{title: g.Name, header: panel.pointer})
-			if expanded {
-				for i := range nodes {
-					entries = append(entries, mobileNodeEntry{node: nodes[i], last: i == count-1, local: g.ID == ""})
-				}
-			}
-			continue
-		}
-		rows := []*widget{header}
-		if expanded {
-			rows = slices.Grow(rows, count*2)
-			for i, n := range nodes {
-				row, delay := v.homeNodeRow(*n, i == count-1, g.ID == "")
-				v.delayLabels[n.ID] = delay
-				rows = append(rows, v.create("separator", props{}), row)
-			}
-		}
-		v.pack(panel, rows...)
-		panels = append(panels, panel)
-	}
 	if virtual {
 		v.buildMobileNodes(entries)
-	} else if len(panels) != 0 {
-		v.pack(v.nodeContainer, panels...)
+	} else {
+		v.buildNodeCards(entries)
 	}
+}
+
+func nodeCards(entries []mobileNodeEntry) [][]mobileNodeEntry {
+	var cards [][]mobileNodeEntry
+	for len(entries) > 0 {
+		n := 1
+		if entries[0].expanded {
+			n += entries[0].count
+		}
+		cards = append(cards, entries[:n])
+		entries = entries[n:]
+	}
+	return cards
+}
+
+func (v *nativeView) buildNodeCards(entries []mobileNodeEntry) {
+	old, cards := nodeCards(v.nodeEntries), nodeCards(entries)
+	v.nodeEntries = entries
+	if len(old) != len(cards) {
+		v.clear(v.nodeContainer)
+		clear(v.delayLabels)
+		old = nil
+	}
+	for i, card := range cards {
+		var panel *widget
+		if old != nil {
+			if slices.EqualFunc(old[i], card, mobileNodeEntry.same) {
+				for j := range card {
+					card[j].row = old[i][j].row
+				}
+				continue
+			}
+			panel = old[i][0].row.parent
+			v.clear(panel)
+		} else {
+			panel = v.box("panel group", false, 0, false)
+			v.pack(v.nodeContainer, panel)
+		}
+		header := &card[0]
+		header.row = v.homeGroupHeader(*header.group, header.count, header.expanded)
+		rows := make([]*widget, 1, len(card)*2-1)
+		rows[0] = header.row
+		for j := 1; j < len(card); j++ {
+			e := &card[j]
+			e.row, v.delayLabels[e.node.ID] = v.homeNodeRow(*e.node, e.last, e.local)
+			rows = append(rows, v.create("separator", props{}), e.row)
+		}
+		v.pack(panel, rows...)
+	}
+	for id, label := range v.delayLabels {
+		if v.widgets[label.id] == nil {
+			delete(v.delayLabels, id)
+		}
+	}
+}
+
+func (v *nativeView) homeGroupHeader(g profile.Subscription, count int, expanded bool) *widget {
+	u := v.ui
+	title := plainNodeName(g.Name)
+	if info := subscriptionSummary(g, time.Now()); info != "" {
+		title += "\n" + info
+	}
+	groupButton := v.button(title, func() string {
+		if expanded {
+			return "row-button disclosure disclosure-open wrap"
+		}
+		return "row-button disclosure wrap"
+	}(), false, false, func() { u.expanded[g.ID] = !u.expanded[g.ID]; u.nodesDirty = true; u.notify() })
+	groupButton.raw = g.ID != ""
+	groupButton.localize()
+	auto := v.icon("auto")
+	auto.setTooltip("已开启自动选择")
+	auto.update = func() { auto.setVisible(u.state.Config.Settings.AutoSelectEnabled(g.ID)) }
+	auto.update()
+	header := v.box("group-row", true, 8, false, groupButton, v.label(fmt.Sprintf("%d 个", count), "help inline-text"), auto)
+	if g.ID != "" {
+		v.pack(header, v.button("更新订阅", "link icon-only icon-refresh", true, false, func() {
+			u.submitSubscription(g.ID, false, func(r *profile.ImportReport) (int, error) { return u.backend.RefreshSubscription(g.ID, r) })
+		}))
+	}
+	v.pack(header, v.moreButton(func() []menuEntry {
+		autoLabel := "自动选择"
+		if u.state.Config.Settings.AutoSelectEnabled(g.ID) {
+			autoLabel = "关闭自动选择"
+		}
+		entries := []menuEntry{{autoLabel, func() { u.toggleAutoSelect(g.ID) }}}
+		if count != 0 {
+			entries = append(entries, menuEntry{"延迟测试", func() { u.testGroupNodes(g.ID) }})
+		}
+		if g.ID == "" {
+			return append(entries, menuEntry{"删除节点", func() { u.confirm = &deletion{kind: "localnodes"}; u.notify() }})
+		}
+		return append(entries,
+			menuEntry{"修改", func() { u.editSubscription(g) }},
+			menuEntry{"分享", func() { u.share("subscription", g.ID, g.Name) }},
+			menuEntry{"删除", func() { u.confirm = &deletion{kind: "subscription", id: g.ID, name: g.Name}; u.notify() }})
+	}))
+	return header
 }
 
 func (v *nativeView) homeNodeRow(n profile.Node, last, local bool) (row, delay *widget) {

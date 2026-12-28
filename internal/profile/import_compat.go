@@ -10,9 +10,49 @@ import (
 	"time"
 )
 
+const realityHybrid = "reality-opts.support-x25519mlkem768"
+
+// Core negotiates the key exchange from the TLS profile. Keep the provider's
+// capability flag for sharing without changing the fingerprint or authentication.
+func importRealitySupport(n *Node, take func(string) string) error {
+	for _, key := range []string{"support-x25519mlkem768", "support_x25519mlkem768", "supportX25519MLKEM768", "supportX25519Mlkem768", "supportx25519mlkem768", realityHybrid} {
+		if raw := take(key); raw != "" {
+			value, err := importedBool(raw)
+			if err != nil {
+				return fmt.Errorf("%s：%w", key, err)
+			}
+			if old := n.Option(realityHybrid); old != nil && old != value {
+				return errors.New("support-x25519mlkem768 设置不一致")
+			}
+			n.SetOption(realityHybrid, value)
+		}
+	}
+	return nil
+}
+
+func importLinkTLS(n *Node, take func(string) string) error {
+	if err := importRealitySupport(n, take); err != nil {
+		return err
+	}
+	return importTLSFragments(n, take)
+}
+
+func importRealityMap(n *Node, options map[string]any) error {
+	return importRealitySupport(n, func(key string) string {
+		value := mapString(options, key)
+		delete(options, key)
+		return value
+	})
+}
+
 func finishImportedNode(n *Node) error {
 	if addr, err := netip.ParseAddr(strings.TrimSuffix(strings.TrimPrefix(n.Server, "["), "]")); err == nil && addr.Is6() {
 		n.Server = addr.String()
+	}
+	if n.Kind() == "wireguard" {
+		if err := importWireGuardAddresses(n); err != nil {
+			return err
+		}
 	}
 	if network := n.TextOption("network"); network != "" {
 		n.SetOption("network", importNetwork(network))
@@ -115,8 +155,56 @@ func normalizeImportedHysteria2(n *Node) error {
 	return nil
 }
 
+func importWireGuardAddresses(n *Node) error {
+	var v4, v6 string
+	for _, key := range []string{"ip", "ipv6"} {
+		if n.TextOption(key) == "" {
+			continue
+		}
+		for part := range strings.SplitSeq(n.TextOption(key), ",") {
+			addr, bits, hasPrefix := strings.Cut(strings.TrimSpace(part), "/")
+			ip, err := netip.ParseAddr(addr)
+			if err != nil || ip.Zone() != "" {
+				return errors.New("WireGuard 本地地址无效")
+			}
+			value := ip.String()
+			if hasPrefix {
+				// Some exporters append the same prefix length twice.
+				first, second, twice := strings.Cut(bits, "/")
+				if twice && first != second {
+					return errors.New("WireGuard 地址前缀冲突")
+				}
+				value += "/" + first
+				if _, err := netip.ParsePrefix(value); err != nil {
+					return errors.New("WireGuard 地址前缀无效")
+				}
+			}
+			dst := &v4
+			if ip.Is6() {
+				dst = &v6
+			}
+			if *dst != "" && *dst != value {
+				return errors.New("WireGuard 同一地址族存在多个本地地址")
+			}
+			*dst = value
+		}
+	}
+	delete(n.Options, "ip")
+	delete(n.Options, "ipv6")
+	put(n, "ip", v4)
+	put(n, "ipv6", v6)
+	return nil
+}
+
 func importWebSocketPath(n *Node) error {
 	path := n.TextOption("transport-path")
+	if path != "" && !strings.HasPrefix(path, "/") {
+		if strings.Contains(path, "://") {
+			return errors.New("WebSocket 路径不能是完整 URL")
+		}
+		path = "/" + path
+		n.SetOption("transport-path", path)
+	}
 	base, rawQuery, ok := strings.Cut(path, "?")
 	if !ok {
 		return nil

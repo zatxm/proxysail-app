@@ -36,6 +36,14 @@ func TestNativeWindowSettingsRevision(t *testing.T) {
 		}
 	}
 	dns := button("DNS设置")
+	icons := map[string]bool{}
+	for _, label := range []string{"代理", "网络与TUN", "TCP", "UDP", "TLS设置", "路由规则", "DNS设置"} {
+		icon := buttonIcon(button(label).classes)
+		if icon == "" || icons[icon] {
+			t.Fatalf("missing or repeated icon for %s: %q", label, icon)
+		}
+		icons[icon] = true
+	}
 	if !strings.Contains(dns.classes, "settings-align") {
 		t.Fatal("DNS row not aligned")
 	}

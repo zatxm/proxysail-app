@@ -178,7 +178,7 @@ func (v *nativeView) configPage() {
 			entries := []menuEntry{
 				{"分流控制", func() { u.openRoutingFile(f) }},
 				{"复制", func() {
-					u.submit(func() error { return u.backend.CopyConfigFile(f.ID) }, func() { u.notice, u.noticeClass = "", ""; u.render() })
+					u.submit(func() error { return u.backend.CopyConfigFile(f.ID) }, nil)
 				}},
 				{"导出", func() { u.exportData("config", f.ID) }},
 			}
@@ -346,15 +346,17 @@ func (v *nativeView) settingsPage() {
 		return fmt.Sprintf("%s:%d", u.state.Config.Settings.Proxy.ListenHost(), u.state.Config.Settings.Port)
 	}, false, u.openProxy)
 	proxyRow.setClasses(proxyRow.classes + " settings-align")
+	networkRow := v.settingsRow("网络与TUN", "", false, u.editNetwork)
+	networkRow.setClasses(networkRow.classes + " settings-align")
 	tcpRow := v.settingsRow("TCP", "", false, u.openTCP)
 	tcpRow.setClasses(tcpRow.classes + " settings-align")
 	udpRow := v.settingsRow("UDP", "", false, u.openUDP)
 	udpRow.setClasses(udpRow.classes + " settings-align")
 	routingRow := v.settingsRow("路由规则", "", false, func() { u.openPage("config") })
 	routingRow.setClasses(routingRow.classes + " settings-align")
-	tlsRow := v.boundSetting("TLS 设置", func() string { return v.translate(onOff(u.state.Config.Settings.TLS.Active())) }, false, u.editTLS)
+	tlsRow := v.boundSetting("TLS设置", func() string { return v.translate(onOff(u.state.Config.Settings.TLS.Active())) }, false, u.editTLS)
 	tlsRow.setClasses(tlsRow.classes + " settings-align")
-	v.group("连接", proxyRow, v.settingsRow("网络与 TUN", "", false, u.editNetwork), tcpRow, udpRow, tlsRow, routingRow, dnsRow)
+	v.group("连接", proxyRow, networkRow, tcpRow, udpRow, tlsRow, routingRow, dnsRow)
 }
 func (u *UI) testVisibleNodes() {
 	nodes := filterNodes(u.state.Config.Nodes, u.field("search").Text())

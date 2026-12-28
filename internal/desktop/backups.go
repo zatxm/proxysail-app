@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/goccy/go-json"
 	"github.com/zatxm/proxysail-app/internal/profile"
 	"github.com/zatxm/proxysail-app/internal/ruledata"
 	"go.uber.org/zap"
@@ -66,13 +67,21 @@ func (a *App) CreateBackup() (_ BackupInfo, err error) {
 	}
 	now := time.Now()
 	name := "backup-settings-" + now.UTC().Format("20060102-150405.000000000")
-	a.mu.Lock()
-	c := a.config
-	a.mu.Unlock()
+	snapshot, err := makeBackupSnapshot(a.snapshotConfig())
+	if err != nil {
+		return BackupInfo{}, err
+	}
 	root := a.ruleDataDir()
 	if _, err := os.Stat(filepath.Join(root, "current")); os.IsNotExist(err) {
 		name += ".json"
-		if err := profile.Save(filepath.Join(dir, name), c); err != nil {
+		data, err := json.Marshal(snapshot)
+		if err != nil {
+			return BackupInfo{}, err
+		}
+		if len(data) > profile.MaxConfig {
+			return BackupInfo{}, errors.New("配置内容不能超过 128 MiB")
+		}
+		if err := writePrivateFile(filepath.Join(dir, name), data); err != nil {
 			return BackupInfo{}, err
 		}
 	} else {
@@ -80,7 +89,7 @@ func (a *App) CreateBackup() (_ BackupInfo, err error) {
 		if err := ruledata.CompactInactive(root); err != nil {
 			return BackupInfo{}, err
 		}
-		if err := writeRoutingBackup(filepath.Join(dir, name), c, root); err != nil {
+		if err := writeRoutingBackup(filepath.Join(dir, name), snapshot, root); err != nil {
 			return BackupInfo{}, err
 		}
 	}
@@ -104,11 +113,15 @@ func (a *App) importArchive(path string) error {
 	a.ruleUpdateMu.Lock()
 	defer a.ruleUpdateMu.Unlock()
 	root := a.ruleDataDir()
-	c, stage, active, err := stageRoutingBackup(path, root)
+	snapshot, stage, active, err := stageRoutingBackup(path, root)
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(stage)
+	c, err := a.restoreSubscriptions(snapshot, a.snapshotConfig())
+	if err != nil {
+		return err
+	}
 	if err = ruledata.Ensure(root); err != nil {
 		return err
 	}

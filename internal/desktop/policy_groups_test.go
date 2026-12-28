@@ -98,26 +98,36 @@ func TestSharedPolicyGroupLifecycle(t *testing.T) {
 
 func TestSharedSubscriptionGroupsRemainIsolated(t *testing.T) {
 	a := testApp(t)
-	const content = "[Proxy Group]\nExit=select,origin\n[Rule]\nDOMAIN,private.example,Exit"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `proxies:
+  - {name: origin, type: ss, server: 127.0.0.1, port: 443, cipher: aes-256-gcm, password: test}
+proxy-groups:
+  - {name: Exit, type: select, proxies: [origin]}
+rules:
+  - DOMAIN,private.example,Exit`)
+	}))
+	defer server.Close()
 	for _, id := range []string{"one", "two"} {
-		n := profile.Node{ID: id, Name: "origin", Server: id + ".example", Port: 443, Method: "aes-256-gcm", Password: "test", Source: id}
-		sub := profile.Subscription{ID: id, Name: id, URL: "https://" + id + ".example", KeepRules: true}
-		if _, err := a.commitImport([]importGroup{{sub: sub, nodes: []profile.Node{n}, rules: content}}); err != nil {
+		if _, err := a.ImportSubscription(server.URL+"/"+id, true); err != nil {
 			t.Fatal(err)
 		}
 	}
-	c := a.GetState().Config
-	if len(c.PolicyGroups) != 2 || c.PolicyGroups[0].Name == c.PolicyGroups[1].Name {
-		t.Fatalf("conflicting subscription names: %+v", c.PolicyGroups)
-	}
-	for i, n := range c.Nodes {
-		c.Selected = n.ID
-		p, err := profile.EffectiveRouting(c)
-		if err != nil || len(p.Groups) != 1 || p.Rules[0].Action != c.PolicyGroups[i].Ref() ||
-			!slices.Equal(p.Groups[0].Members, []string{"node:" + n.ID}) {
-			t.Fatalf("incorrect group scope for %q: %+v (%v)", n.ID, p.Groups, err)
+	check := func(c profile.Config) {
+		t.Helper()
+
+		if len(c.PolicyGroups) != 2 || c.PolicyGroups[0].Name == c.PolicyGroups[1].Name {
+			t.Fatalf("conflicting subscription names: %+v", c.PolicyGroups)
+		}
+		for i, n := range c.Nodes {
+			c.Selected = n.ID
+			p, err := profile.EffectiveRouting(c)
+			if err != nil || len(p.Groups) != 1 || p.Rules[0].Action != c.PolicyGroups[i].Ref() ||
+				!slices.Equal(p.Groups[0].Members, []string{"node:" + n.ID}) {
+				t.Fatalf("incorrect group scope for %q: %+v (%v)", n.ID, p.Groups, err)
+			}
 		}
 	}
+	check(a.GetState().Config)
 	_, bundle, err := a.exportPayload("nodes", "")
 	if err != nil {
 		t.Fatal(err)
@@ -127,10 +137,10 @@ func TestSharedSubscriptionGroupsRemainIsolated(t *testing.T) {
 		t.Fatal(count, err)
 	}
 	imported := b.GetState().Config
-	if len(imported.PolicyGroups) != 2 || imported.PolicyGroups[0].ID != c.PolicyGroups[0].ID ||
-		len(imported.RuleOverlays) != 2 || imported.RuleOverlays[1].Content != c.RuleOverlays[1].Content {
-		t.Fatal("node import lost subscription groups or attached rules")
+	if len(imported.RuleOverlays) != 2 {
+		t.Fatal("missing subscription overlays")
 	}
+	check(imported)
 }
 
 func TestSharedPolicyGroupRoutesTraffic(t *testing.T) {

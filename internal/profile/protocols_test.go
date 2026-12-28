@@ -38,8 +38,8 @@ func TestMixedSubscriptions(t *testing.T) {
 			}
 		}
 	}
-	if nodes, err := ParseImport(plain + "\nunknown://bad@host:123"); err == nil || len(nodes) != 0 {
-		t.Fatal("partially accepted invalid subscription")
+	if nodes, err := ParseImport(plain + "\nunknown://bad@host:123"); err != nil || len(nodes) != 6 {
+		t.Fatal("invalid entry discarded valid subscription nodes", err)
 	}
 	if _, err := ParseImport(strings.Repeat("a", MaxImport+1)); err == nil {
 		t.Fatal("oversized subscription accepted")

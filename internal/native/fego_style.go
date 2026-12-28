@@ -112,12 +112,10 @@ func (w *widget) style() {
 	case is("header"):
 		e.Padding(14, 32, 10, 30).MinHeight(62)
 	case is("nav-item"):
-		bg, fg := t.Sidebar, t.Text
+		w.iconColor = t.Text
 		if is("active") {
-			bg, fg = t.Raised, t.Accent
+			w.iconColor = t.Accent
 		}
-		e.Size(44, 44).Justify(ui.Center).Radius(10).Background(bg)
-		w.iconColor = fg
 	case is("panel") || is("option-group") || is("dialog-surface"):
 		padding, radius := float32(18), float32(panelRadius)
 		if is("group") {
@@ -370,6 +368,21 @@ func (w *widget) paintRowSelection(p *ui.Painter) {
 	p.RoundRect(bounds, radius, fill)
 }
 
+func (w *widget) paintNavigation(p *ui.Painter) {
+	b, theme := p.Bounds(), p.Theme()
+	p.Rect(b, theme.Sidebar)
+	if hasClass(w.classes, "active") {
+		p.RoundRect(b, 10, theme.Raised)
+	} else if w.content.ContainsFocus() {
+		p.Line(15, 39, 29, 39, 2, theme.Accent)
+	}
+	if w.icon == "home" {
+		p.Image(homeLogo, ui.Rect{X: 8, Y: 8, W: 28, H: 28})
+	} else {
+		w.paintLineIcon(p, w.icon)
+	}
+}
+
 func (w *widget) lineIcon(size float32) *ui.Element {
 	return ui.Canvas(size, size, func(p *ui.Painter) {
 		icon := w.icon
@@ -606,6 +619,11 @@ func (w *widget) paintLineIcon(p *ui.Painter, icon string) {
 	case "layers":
 		path(pair(0, -7), pair(8, -3), pair(0, 1), pair(-8, -3), pair(0, -7))
 		path(pair(-8, 1), pair(0, 5), pair(8, 1))
+	case "ethernet":
+		path(pair(-8, -6), pair(8, -6), pair(8, 3), pair(4, 3), pair(4, 7), pair(-4, 7), pair(-4, 3), pair(-8, 3), pair(-8, -6))
+		for _, pin := range []float32{-4, 0, 4} {
+			line(pin, -6, pin, -2)
+		}
 	case "tcp":
 		line(-7, -3, 7, -3)
 		path(pair(4, -6), pair(7, -3), pair(4, 0))

@@ -18,7 +18,7 @@ func (u *UI) editTLS() {
 	u.field("tls.interval").SetText(s.Interval)
 	u.field("tls.packets").SetText(s.Packets)
 	u.field("tls.fallback").SetText(s.FallbackDelay)
-	u.popup = &popup{kind: "tls-settings", title: "TLS 设置"}
+	u.popup = &popup{kind: "tls-settings", title: "TLS设置"}
 	u.notify()
 }
 

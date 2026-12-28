@@ -104,6 +104,7 @@ type nativeView struct {
 	connections                                         *widget
 	uptime                                              *widget
 	nodeContainer, nodeScroll, nodeViewport             *widget
+	nodeEntries                                         []mobileNodeEntry
 	mobileNodes                                         *ui.VirtualListView
 	mobileRows                                          map[int]visibleNodeRow
 	mobileVisible                                       [2]int
@@ -435,8 +436,10 @@ func (v *nativeView) create(kind string, p props) *widget {
 			} else {
 				w.pointer = ui.Button(w.displayText(), w.activate)
 			}
-		} else if hasClass(p.classes, "icon-home") {
-			w.pointer = ui.Row(ui.Image(homeLogo).Size(28, 28)).OnClick(w.activate)
+		} else if hasClass(p.classes, "nav-item") {
+			// Clip Fego's outer focus ring to the navigation slot, keeping the full hit area.
+			w.content = ui.Canvas(44, 44, w.paintNavigation).OnClick(w.activate)
+			w.pointer = ui.Box(w.content).Size(44, 44).Clip()
 		} else if lineButton(p.classes) {
 			w.activityIcon = w.lineIcon(18)
 			w.pointer = ui.Row(w.activityIcon).Gap(7).Clip().OnClick(w.activate)
@@ -582,7 +585,7 @@ func (w *widget) localize() {
 			if w.icon == "more" {
 				tip = ""
 			}
-			w.pointer.Label(accessible).Tooltip(tip).Refresh()
+			w.content.Label(accessible).Tooltip(tip).Refresh()
 			return
 		}
 	}
@@ -867,23 +870,94 @@ func (w *widget) scrollPosition(pos int) int {
 	c := w.content.Bounds()
 	old := max(0, int(r.Y-c.Y))
 	if pos >= 0 && pos != old {
-		scale := float32(1)
-		if w.view.tester != nil {
-			scale = w.view.tester.Scale
-		} else if w.view.window != nil {
-			_, _, scale = w.view.window.Size()
-		}
-		// Dispatch in the gutter so a nested input cannot consume the scroll.
-		w.view.send(fego.Event{Kind: fego.Scroll, X: (r.X + r.W - 2) * scale, Y: (r.Y + r.H/2) * scale, DY: float32(pos-old) * scale})
+		w.scrollBy(float32(pos - old))
 	}
 	return old
 }
-func (v *nativeView) top() {
+func (w *widget) scrollBy(delta float32) {
+	if delta == 0 {
+		return
+	}
+	r := w.pointer.Bounds()
+	scale := float32(1)
+	if w.view.tester != nil {
+		scale = w.view.tester.Scale
+	} else if w.view.window != nil {
+		_, _, scale = (scaledWindow{w.view.window, w.view}).Size()
+	}
+	// Dispatch in the gutter so a nested input cannot consume the scroll.
+	w.view.send(fego.Event{Kind: fego.Scroll, X: (r.X + r.W - 2) * scale, Y: (r.Y + r.H/2) * scale, DY: delta * scale})
+}
+
+type scrollPosition struct {
+	row    int
+	offset float32
+}
+
+func (v *nativeView) pageScroll() *widget {
+	if v.editorScroll != nil {
+		return v.editorScroll
+	}
+	return v.scroll
+}
+
+func (v *nativeView) scrollPosition() scrollPosition {
+	if v == nil || v.scroll == nil {
+		return scrollPosition{}
+	}
+	if v.nodeViewport == nil {
+		return scrollPosition{offset: float32(v.pageScroll().scrollPosition(-1))}
+	}
+	// Virtual rows above the viewport can have estimated heights. Anchor to a visible row.
+	top := v.nodeViewport.pointer.Bounds().Y
 	if v.mobileNodes != nil {
-		v.mobileNodes.ScrollTo(0)
-	} else if v.nodeScroll != nil {
-		v.nodeScroll.scrollPosition(0)
-	} else {
-		v.scroll.scrollPosition(0)
+		i, _ := v.mobileNodes.Visible()
+		if w := v.mobileRows[i].row; w != nil {
+			return scrollPosition{i, top - w.pointer.Bounds().Y}
+		}
+	} else if v.nodeScroll.scrollPosition(-1) > 0 {
+		for i, e := range v.nodeEntries {
+			r := e.row.pointer.Bounds()
+			if r.Y+r.H > top {
+				return scrollPosition{i, top - r.Y}
+			}
+		}
+	}
+	return scrollPosition{}
+}
+
+func (v *nativeView) restoreScroll(pos scrollPosition) {
+	if v.nodeViewport != nil {
+		if len(v.nodeEntries) == 0 {
+			return
+		}
+		pos.row = min(pos.row, len(v.nodeEntries)-1)
+		if v.mobileNodes != nil && (pos.row == 0 || v.mobileRows[pos.row].row == nil) {
+			v.mobileNodes.ScrollTo(pos.row)
+		}
+		if pos == (scrollPosition{}) {
+			if v.mobileNodes == nil {
+				v.nodeScroll.scrollPosition(0)
+			}
+			return
+		}
+	} else if int(pos.offset) == v.pageScroll().scrollPosition(-1) {
+		return
+	}
+	if v.tester != nil {
+		v.tester.Step()
+	} else if painter, ok := v.events.(interface{ PaintIfDirty() }); ok {
+		painter.PaintIfDirty()
+	}
+	if v.nodeViewport == nil {
+		v.pageScroll().scrollPosition(int(pos.offset))
+		return
+	}
+	row := v.nodeEntries[pos.row].row
+	if v.mobileNodes != nil {
+		row = v.mobileRows[pos.row].row
+	}
+	if row != nil {
+		v.nodeViewport.scrollBy(row.pointer.Bounds().Y - v.nodeViewport.pointer.Bounds().Y + pos.offset)
 	}
 }

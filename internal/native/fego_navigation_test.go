@@ -40,6 +40,22 @@ func TestFegoNavigationAndInput(t *testing.T) {
 	if got := v.tester.Snapshot().RGBAAt(x, y); got != before {
 		t.Fatal("sidebar click left a focus ring outside the menu item", got, before)
 	}
+	v.send(fego.Event{Kind: fego.KeyDown, Key: "Shift"})
+	v.tester.Step()
+	if got := v.tester.Snapshot().RGBAAt(x, y); got != before {
+		t.Fatal("a key press added a thick outline to the selected page", got, before)
+	}
+	v.send(fego.Event{Kind: fego.KeyDown, Key: "Tab", Shift: true})
+	v.tester.Step()
+	if !v.nav["data"].pointer.ContainsFocus() {
+		t.Fatal("keyboard navigation lost focus")
+	}
+	v.send(fego.Event{Kind: fego.KeyDown, Key: "Enter"})
+	v.tester.Step()
+	if u.page != "data" {
+		t.Fatal("keyboard activation did not change pages")
+	}
+	click(settings)
 	u.editNode(profile.Node{Type: "ss"})
 	v.flush()
 	v.tester.Step()
@@ -61,6 +77,53 @@ func TestFegoNavigationAndInput(t *testing.T) {
 	}
 }
 
+func TestSettingsStayMountedDuringLocalChanges(t *testing.T) {
+	u := testUI(t)
+	v, err := newView(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.dispose()
+	u.navigate("settings")
+	for _, tc := range []struct{ detail, toggle string }{{"general", "断开后自动重连"}, {"backups", "数据设置"}} {
+		u.openDetail(tc.detail)
+		v.flush()
+		v.tester.Height = 420
+		v.tester.Send(fego.Event{Kind: fego.Resize})
+		v.scroll.scrollPosition(180)
+		v.tester.Step()
+		before := v.scroll.scrollPosition(-1)
+		var toggle *widget
+		for _, c := range v.controls {
+			if c.widget.text == tc.toggle && hasClass(c.widget.classes, "switch") {
+				toggle = c.widget
+			}
+		}
+		if toggle == nil || before == 0 {
+			t.Fatalf("missing toggle or scroll range for %s", tc.detail)
+		}
+		wasOn := hasClass(toggle.classes, "switch-on")
+		toggle.click()
+		waitJob(t, u)
+		v.flush()
+		v.tester.Step()
+		if u.err != "" || !v.containsWidget(toggle) || wasOn == hasClass(toggle.classes, "switch-on") || v.scroll.scrollPosition(-1) != before {
+			t.Fatalf("%s toggle did not update in place: %s", tc.detail, u.err)
+		}
+		next := u.state
+		next.Config.Nodes = []profile.Node{{ID: tc.detail}}
+		next.Config.Rules = []profile.Rule{{ID: tc.detail}}
+		u.post(update{job: true, state: &next})
+		u.drain()
+		v.flush()
+		if !v.containsWidget(toggle) {
+			t.Fatalf("unrelated changes rebuilt %s", tc.detail)
+		}
+		u.back()
+		v.flush()
+	}
+}
+
 func checkHomeAlignment(t *testing.T, v *nativeView) {
 	t.Helper()
 	search := v.inputs["search"].parent.pointer.Bounds()
@@ -78,6 +141,20 @@ func checkHomeAlignment(t *testing.T, v *nativeView) {
 			panels++
 			if card.X != search.X || card.W != search.W {
 				t.Fatalf("node card and search box differ: %v, %v", card, search)
+			}
+		}
+	}
+	for _, row := range v.mobileRows {
+		for _, w := range row.widgets {
+			if hasClass(w.classes, "group-row") {
+				header := w.pointer.Bounds()
+				if header.W == 0 {
+					continue
+				}
+				panels++
+				if header.X != search.X+1 || header.W != search.W-2 {
+					t.Fatalf("virtual group and search box differ: %v, %v", header, search)
+				}
 			}
 		}
 	}

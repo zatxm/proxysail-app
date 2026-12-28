@@ -93,14 +93,16 @@ func (v *nativeView) cloudBackupPage() {
 		{cloudbackup.DataCategory, "数据设置", "logs"},
 	} {
 		category := item.category
-		control := v.settingToggle(item.title, func() bool { return prefs.Includes(category) }, func(on bool) {
+		control := v.settingToggle(item.title, func() bool { return u.syncPrefs.Includes(category) }, func(on bool) {
 			var categories []string
 			for _, id := range cloudbackup.Categories {
-				if id == category && on || id != category && prefs.Includes(id) {
+				if id == category && on || id != category && u.syncPrefs.Includes(id) {
 					categories = append(categories, id)
 				}
 			}
-			u.saveSyncPreferences(func() error { return u.backend.SetSyncCategories(categories) })
+			u.runJob(func() error { return u.backend.SetSyncCategories(categories) }, func() {
+				u.syncPrefs.Categories = categories
+			}, false)
 		})
 		v.controls[len(v.controls)-1].disabled = u.syncBusy
 		content = append(content, v.generalRow(item.icon, item.title, control))
@@ -338,10 +340,8 @@ func (u *UI) startCloudSync(id, action, pass string) {
 				if u.version.Load() == revision {
 					before := u.state.Config
 					u.state = next
-					if u.page == "home" && (!reflect.DeepEqual(before.Nodes, next.Config.Nodes) ||
-						!reflect.DeepEqual(before.Subscriptions, next.Config.Subscriptions)) {
-						u.nodesDirty = true
-					} else if u.page != "home" && u.editor == "" && !reflect.DeepEqual(before, next.Config) {
+					u.refreshConfig(before)
+					if u.page != "home" && u.editor == "" && !reflect.DeepEqual(before.Settings, next.Config.Settings) {
 						u.render()
 					}
 				}

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -216,7 +217,7 @@ func ParseURI(raw string) (Node, error) {
 	if err != nil {
 		return Node{}, err
 	}
-	if err := importTLSFragments(&n, func(key string) string {
+	if err := importLinkTLS(&n, func(key string) string {
 		value := q.Get(key)
 		q.Del(key)
 		return value
@@ -269,15 +270,26 @@ func ParseURI(raw string) (Node, error) {
 	if kind == "snell" && n.Password == "" {
 		n.Password = q.Get("psk")
 	}
-	mapping := map[string]string{"sni": "sni", "peer": "sni", "allowInsecure": "skip-cert-verify", "insecure": "skip-cert-verify", "allow-insecure": "skip-cert-verify", "fp": "client-fingerprint", "fingerprint": "client-fingerprint", "pbk": "reality-opts.public-key", "sid": "reality-opts.short-id", "type": "network", "host": "transport-host", "path": "transport-path", "serviceName": "service-name", "flow": "flow", "alpn": "alpn", "publickey": "public-key", "public-key": "public-key", "private-key": "private-key", "presharedkey": "pre-shared-key", "pre-shared-key": "pre-shared-key", "address": "ip", "ip": "ip", "ipv6": "ipv6", "reserved": "reserved", "mtu": "mtu", "obfs": "obfs", "obfs-password": "obfs-password", "obfsParam": "obfs", "pinSHA256": "tls-sha256", "upmbps": "up", "downmbps": "down", "up": "up", "down": "down", "auth": "auth-str", "auth_str": "auth-str", "allow_insecure": "skip-cert-verify", "pinned_certchain_sha256": "pinned-certchain-sha256", "protocol": "protocol", "protocol-param": "protocol-param", "obfs-param": "obfs-param", "version": "version", "ports": "ports", "username": "username", "congestion_control": "congestion-controller", "congestion-controller": "congestion-controller", "udp_relay_mode": "udp-relay-mode", "udp-relay-mode": "udp-relay-mode", "ss-method": "ss-method", "ss-password": "ss-password", "psk": "psk", "transport": "transport", "multiplexing": "multiplexing", "key": "key", "aead-method": "aead-method", "table-type": "table-type", "http-mask": "http-mask", "uri": "uri", "cookie": "cookie", "authgroup": "authgroup"}
+	mapping := map[string]string{"sni": "sni", "peer": "sni", "allowInsecure": "skip-cert-verify", "insecure": "skip-cert-verify", "allow-insecure": "skip-cert-verify", "fp": "client-fingerprint", "fingerprint": "client-fingerprint", "pbk": "reality-opts.public-key", "sid": "reality-opts.short-id", "type": "network", "host": "transport-host", "path": "transport-path", "serviceName": "service-name", "flow": "flow", "alpn": "alpn", "publickey": "public-key", "public-key": "public-key", "private-key": "private-key", "presharedkey": "pre-shared-key", "pre-shared-key": "pre-shared-key", "address": "ip", "ip": "ip", "ipv6": "ipv6", "reserved": "reserved", "mtu": "mtu", "obfs": "obfs", "obfs-password": "obfs-password", "obfsParam": "obfs", "upmbps": "up", "downmbps": "down", "up": "up", "down": "down", "auth": "auth-str", "auth_str": "auth-str", "allow_insecure": "skip-cert-verify", "pinned_certchain_sha256": "pinned-certchain-sha256", "protocol": "protocol", "protocol-param": "protocol-param", "obfs-param": "obfs-param", "version": "version", "ports": "ports", "username": "username", "congestion_control": "congestion-controller", "congestion-controller": "congestion-controller", "udp_relay_mode": "udp-relay-mode", "udp-relay-mode": "udp-relay-mode", "ss-method": "ss-method", "ss-password": "ss-password", "psk": "psk", "transport": "transport", "multiplexing": "multiplexing", "key": "key", "aead-method": "aead-method", "table-type": "table-type", "http-mask": "http-mask", "uri": "uri", "cookie": "cookie", "authgroup": "authgroup"}
 	if kind == "shadowtls" && !q.Has("ss-method") && !q.Has("ss-password") {
 		for _, key := range []string{"host", "sni", "peer"} {
 			mapping[key] = "host"
 		}
 	}
+	var unknown []string
 	for key, values := range q {
 		value := values[0]
-		if key == "pcs" && value == "" {
+		if key == "vcn" && value == "" {
+			continue
+		}
+		if key == "pcs" || key == "tls-sha256" || key == "pinSHA256" || key == "pinnedPeerCertSha256" {
+			if value == "" {
+				continue
+			}
+			if pin := n.TextOption("tls-sha256"); pin != "" && pin != value {
+				return Node{}, errors.New("TLS 证书指纹设置不一致")
+			}
+			n.SetOption("tls-sha256", value)
 			continue
 		}
 		if key == "headerType" && (kind == "vless" || kind == "vmess") {
@@ -342,8 +354,12 @@ func ParseURI(raw string) (Node, error) {
 		} else if key == "udp" || key == "tfo" || knownField(kind, key) {
 			n.SetOption(key, value)
 		} else {
-			return Node{}, fmt.Errorf("未识别的节点参数：%s", key)
+			unknown = append(unknown, key)
 		}
+	}
+	if len(unknown) != 0 {
+		slices.Sort(unknown)
+		return Node{}, fmt.Errorf("未识别的节点参数：%s", strings.Join(unknown, "、"))
 	}
 	if n.Type == "hysteria" && q.Get("obfsParam") != "" {
 		n.SetOption("obfs", q.Get("obfsParam"))
@@ -439,7 +455,7 @@ func parseVMess(raw string) (Node, error) {
 	if n.Name == "" {
 		n.Name = n.Server
 	}
-	if err := importTLSFragments(&n, get); err != nil {
+	if err := importLinkTLS(&n, get); err != nil {
 		return Node{}, err
 	}
 	put(&n, "client-fingerprint", cmp.Or(get("fp"), get("client-fingerprint"), get("clientFingerprint"), get("client_fingerprint"), get("fingerprint")))
@@ -455,6 +471,7 @@ func parseVMess(raw string) (Node, error) {
 		n.SetOption("service-name", get("path"))
 	}
 	n.SetOption("tls", firstProxyValue(get("tls"), "false"))
+	put(&n, "tls-sha256", values["pcs"])
 	put(&n, "skip-cert-verify", firstProxyValue(get("allowInsecure"), get("insecure")))
 	put(&n, "sni", firstProxyValue(get("sni"), get("serverName")))
 	put(&n, "tfo", values["tfo"])
@@ -511,23 +528,27 @@ func ParseImport(content string) ([]Node, error) {
 	if len(content) > MaxImport {
 		return nil, errors.New("导入内容不能超过 2 MiB")
 	}
-	return parseImport(content, 1000, nil)
+	return new(ImportReport).parseImport(content, 1000, nil)
 }
 
 // ParseImportWithRules keeps supported routing rules alongside imported local nodes.
 func ParseImportWithRules(content, base string) ([]Node, string, error) {
+	return new(ImportReport).ParseImportWithRules(content, base)
+}
+
+func (report *ImportReport) ParseImportWithRules(content, base string) ([]Node, string, error) {
 	if len(content) > MaxImport {
 		return nil, "", errors.New("导入内容不能超过 2 MiB")
 	}
 	var rules []string
-	nodes, err := parseImport(content, 1000, &rules)
+	nodes, err := report.parseImport(content, 1000, &rules)
 	if err != nil || len(rules) == 0 {
 		return nodes, "", err
 	}
-	merged, err := mergeSubscriptionRulesKnown(base, rules, nodes)
+	merged, err := report.mergeRules(base, rules, nodes)
 	return nodes, merged, err
 }
-func parseImport(content string, limit int, rules *[]string) ([]Node, error) {
+func (report *ImportReport) parseImport(content string, limit int, rules *[]string) ([]Node, error) {
 	if len(content) > MaxSubscription {
 		return nil, errors.New("订阅内容不能超过 32 MiB")
 	}
@@ -537,10 +558,10 @@ func parseImport(content string, limit int, rules *[]string) ([]Node, error) {
 			return nil, errors.New("订阅内容为空")
 		}
 		if IsProxyText(content) {
-			return parseProxyText(content, limit, rules)
+			return report.parseProxyText(content, limit, rules)
 		}
 		if strings.HasPrefix(content, "{") || strings.HasPrefix(content, "- ") || strings.HasPrefix(content, "---") || strings.HasPrefix(content, "[") || strings.Contains(content, "proxies:") || strings.Contains(content, "outbounds:") {
-			return parseStructured(content, limit, rules)
+			return report.parseStructured(content, limit, rules)
 		}
 		if strings.Contains(content, "://") {
 			break
@@ -563,21 +584,22 @@ func parseImport(content string, limit int, rules *[]string) ([]Node, error) {
 		if proxyTextComment(line) || strings.HasPrefix(line, "STATUS=") || strings.HasPrefix(line, "REMARKS=") {
 			continue
 		}
-		n, err := ParseURI(line)
-		if err != nil {
-			return nil, fmt.Errorf("第 %d 行：%w", lineNo+1, err)
-		}
-		nodes = append(nodes, n)
-		if len(nodes) > limit {
+		if len(nodes)+report.Skipped >= limit {
 			return nil, fmt.Errorf("一次最多导入 %d 个节点", limit)
 		}
+		n, err := ParseURI(line)
+		if err != nil {
+			report.Skip(fmt.Errorf("第 %d 行：%w", lineNo+1, err))
+			continue
+		}
+		nodes = append(nodes, n)
 	}
 	if len(nodes) == 0 {
-		return nil, errors.New("没有找到可导入节点")
+		return nil, report.NoNodes()
 	}
 	return nodes, nil
 }
-func parseStructured(content string, limit int, rules *[]string) ([]Node, error) {
+func (report *ImportReport) parseStructured(content string, limit int, rules *[]string) ([]Node, error) {
 	var doc any
 	if err := yaml.Unmarshal([]byte(content), &doc); err != nil {
 		return nil, errors.New("订阅 JSON/YAML 格式无效")
@@ -587,22 +609,22 @@ func parseStructured(content string, limit int, rules *[]string) ([]Node, error)
 	case []any:
 		for _, item := range value {
 			if node, ok := item.(map[string]any); ok && (node["settings"] != nil && node["protocol"] != nil || node["server_port"] != nil || node["server_ports"] != nil) {
-				return parseOutboundConfig(nil, value, limit, rules)
+				return report.parseOutboundConfig(nil, value, limit, rules)
 			}
 		}
 		items = value
 	case map[string]any:
 		if outbounds, ok := value["outbounds"].([]any); ok {
-			return parseOutboundConfig(value, outbounds, limit, rules)
+			return report.parseOutboundConfig(value, outbounds, limit, rules)
 		}
 		if outbound, ok := value["outbound"].(map[string]any); ok {
-			return parseOutboundConfig(value, []any{outbound}, limit, rules)
+			return report.parseOutboundConfig(value, []any{outbound}, limit, rules)
 		}
 		if value["settings"] != nil && value["protocol"] != nil || (value["type"] != nil && (value["server_port"] != nil || value["server_ports"] != nil)) {
-			return parseOutboundConfig(nil, []any{value}, limit, rules)
+			return report.parseOutboundConfig(nil, []any{value}, limit, rules)
 		}
 		if servers, ok := value["servers"].([]any); ok && mapString(value, "version") == "1" {
-			return parseSIP008(servers, limit)
+			return report.parseSIP008(servers, limit)
 		}
 		if rules != nil {
 			groupNames, err := clashGroups(value, rules)
@@ -727,20 +749,26 @@ func parseStructured(content string, limit int, rules *[]string) ([]Node, error)
 			if len(list) == 0 || len(list) > limit {
 				return nil, fmt.Errorf("订阅节点数量必须为 1–%d", limit)
 			}
-			data, _ := json.Marshal(list)
-			var n []Node
-			if err := json.Unmarshal(data, &n); err != nil {
-				return nil, errors.New("节点 JSON 无效")
-			}
-			for i := range n {
-				n[i].ID = ID()
-				n[i].Source = ""
-				applyDefaults(&n[i])
-				if err := n[i].Validate(); err != nil {
-					return nil, fmt.Errorf("节点 %d：%w", i+1, err)
+			nodes := make([]Node, 0, len(list))
+			for i, item := range list {
+				data, err := json.Marshal(item)
+				var n Node
+				if err != nil || json.Unmarshal(data, &n) != nil {
+					report.Skip(fmt.Errorf("节点 %d：节点 JSON 无效", i+1))
+					continue
 				}
+				n.ID, n.Source = ID(), ""
+				applyDefaults(&n)
+				if err := n.Validate(); err != nil {
+					report.Skip(fmt.Errorf("节点 %d：%w", i+1, err))
+					continue
+				}
+				nodes = append(nodes, n)
 			}
-			return n, nil
+			if len(nodes) == 0 {
+				return nil, report.NoNodes()
+			}
+			return nodes, nil
 		} else {
 			return nil, errors.New("JSON/YAML 中没有 proxies 或 nodes 列表")
 		}
@@ -750,131 +778,146 @@ func parseStructured(content string, limit int, rules *[]string) ([]Node, error)
 	}
 	var result []Node
 	for i, item := range items {
-		m, ok := item.(map[string]any)
-		if !ok {
-			return nil, fmt.Errorf("节点 %d 格式错误", i+1)
-		}
-		var n Node
-		kind := strings.ToLower(mapString(m, "type"))
-		switch kind {
-		case "shadowsocks":
-			kind = "ss"
-		case "gost-relay":
-			kind = "relay"
-		case "socks":
-			kind = "socks5"
-		case "hy2":
-			kind = "hysteria2"
-		}
-		n = Node{ID: ID(), Type: kind, Options: map[string]any{}}
-		if err := importTLSFragments(&n, func(key string) string {
-			value := mapString(m, key)
-			delete(m, key)
-			return value
-		}); err != nil {
-			return nil, fmt.Errorf("节点 %d：%w", i+1, err)
-		}
-		if err := normalizeClashOptions(m, kind); err != nil {
-			return nil, fmt.Errorf("节点 %d：%w", i+1, err)
-		}
-		for key, value := range m {
-			switch key {
-			case "name":
-				n.Name = mapString(m, "name")
-			case "server":
-				n.Server, _ = value.(string)
-			case "port":
-				n.Port, _ = strconv.Atoi(fmt.Sprint(value))
-			case "password", "psk":
-				if _, ok := value.(string); !ok {
-					switch value.(type) {
-					case int, int64, uint64, float64:
-					default:
-						return nil, fmt.Errorf("节点 %d：密码格式无效", i+1)
-					}
-				}
-				n.Password = firstProxyValue(mapString(m, "password"), mapString(m, "psk"))
-			case "cipher":
-				if kind == "ss" {
-					n.Method, _ = value.(string)
-				} else {
-					n.Options[key] = value
-				}
-			case "plugin":
-				n.Plugin, _ = value.(string)
-			case "type":
-			case "fingerprint":
-				// In Clash this field pins the peer certificate; client-fingerprint selects uTLS.
-				put(&n, "tls-sha256", value)
-			case "sni", "servername", "server-name":
-				put(&n, "sni", firstProxyValue(mapString(m, "sni"), firstProxyValue(mapString(m, "servername"), mapString(m, "server-name"))))
-			case "fragment-opts":
-				opts := mapObject(m, key)
-				if opts == nil {
-					return nil, fmt.Errorf("节点 %d：fragment-opts 格式无效", i+1)
-				}
-				if err := unsupportedKeys(opts, "length-min", "length-max", "interval-min", "interval-max", "packets"); err != nil {
-					return nil, fmt.Errorf("节点 %d：%w", i+1, err)
-				}
-				for k, v := range opts {
-					n.SetOption("fragment-opts."+k, v)
-				}
-			case "mport":
-				if kind != "hysteria2" {
-					return nil, fmt.Errorf("节点 %d：mport 仅适用于 Hysteria2", i+1)
-				}
-				if m["ports"] == nil {
-					n.SetOption("ports", strings.Trim(fmt.Sprint(value), ", "))
-				}
-			case "ws-opts", "h2-opts", "http-opts", "grpc-opts", "httpupgrade-opts", "xhttp-opts", "reality-opts", "obfs-opts", "xdrive-opts":
-			default:
-				if key == "tls" && (kind == "socks5" || kind == "http") {
-					n.SetOption("tls", value)
-					continue
-				}
-				option := map[string]string{"servername": "sni", "server-name": "sni", "host": "transport-host", "path": "transport-path", "serviceName": "service-name", "grpc-service-name": "service-name", "alter-id": "alterId", "smux": "mux", "auth": "auth-str", "packet_encoding": "packet-encoding", "client_random_auth_key": "client-random-auth-key", "disable_session_reuse": "disable-session-reuse"}[key]
-				if option == "" {
-					option = key
-				}
-				if option != "plugin-opts" && option != "udp" && option != "tfo" && !knownField(kind, option) {
-					return nil, fmt.Errorf("节点 %d 包含不支持的 Clash 配置项 %s", i+1, key)
-				}
-				n.SetOption(option, value)
+		n, err := parseClashNode(item)
+		if err != nil {
+			if m, ok := item.(map[string]any); ok && rules != nil {
+				report.exclude(mapString(m, "name"))
 			}
-		}
-		if err := importClashNodeOptions(&n, m); err != nil {
-			return nil, fmt.Errorf("节点 %d：%w", i+1, err)
-		}
-		if n.Type == "socks5" && n.TextOption("tls") == "true" {
-			n.Type = "socks5s"
-		}
-		if n.Type == "http" && n.TextOption("tls") == "true" {
-			n.Type = "https"
-		}
-		if n.Kind() == "ss" && n.TextOption("network") != "" && n.TextOption("network") != "tcp" {
-			if n.TextOption("network") != "xhttp" {
-				return nil, fmt.Errorf("节点 %d：Shadowsocks 不支持传输方式 %s", i+1, n.TextOption("network"))
-			}
-			n.SetOption("obfs", "xhttp")
-			n.SetOption("obfs-host", n.TextOption("transport-host"))
-			n.SetOption("obfs-path", n.TextOption("transport-path"))
-			n.SetOption("xhttp-mode", n.TextOption("xhttp-opts.mode"))
-			n.SetOption("obfs-tls", n.TextOption("tls") == "true")
-		}
-		if n.Name == "" {
-			n.Name = n.Server
-		}
-		if n.Type == "ss" && n.Plugin == "obfs" {
-			n.Plugin = "obfs-local"
-			opts, _ := n.Options["plugin-opts"].(map[string]any)
-			n.PluginOpts = "obfs=" + fmt.Sprint(opts["mode"]) + ";obfs-host=" + fmt.Sprint(opts["host"])
-		}
-		if err := finishImportedNode(&n); err != nil {
-			return nil, fmt.Errorf("节点 %d：%w", i+1, err)
+			report.Skip(fmt.Errorf("节点 %d：%w", i+1, err))
+			continue
 		}
 		result = append(result, n)
 	}
+	if len(result) == 0 {
+		return nil, report.NoNodes()
+	}
 	return result, nil
+}
+
+func parseClashNode(item any) (Node, error) {
+	m, ok := item.(map[string]any)
+	if !ok {
+		return Node{}, fmt.Errorf("格式错误")
+	}
+	var n Node
+	kind := strings.ToLower(mapString(m, "type"))
+	switch kind {
+	case "shadowsocks":
+		kind = "ss"
+	case "gost-relay":
+		kind = "relay"
+	case "socks":
+		kind = "socks5"
+	case "hy2":
+		kind = "hysteria2"
+	}
+	n = Node{ID: ID(), Type: kind, Options: map[string]any{}}
+	if err := importLinkTLS(&n, func(key string) string {
+		value := mapString(m, key)
+		delete(m, key)
+		return value
+	}); err != nil {
+		return Node{}, err
+	}
+	if err := normalizeClashOptions(m, kind); err != nil {
+		return Node{}, err
+	}
+	for key, value := range m {
+		switch key {
+		case "name":
+			n.Name = mapString(m, "name")
+		case "server":
+			n.Server, _ = value.(string)
+		case "port":
+			n.Port, _ = strconv.Atoi(fmt.Sprint(value))
+		case "password", "psk":
+			if _, ok := value.(string); !ok {
+				switch value.(type) {
+				case int, int64, uint64, float64:
+				default:
+					return Node{}, fmt.Errorf("密码格式无效")
+				}
+			}
+			n.Password = firstProxyValue(mapString(m, "password"), mapString(m, "psk"))
+		case "cipher":
+			if kind == "ss" {
+				n.Method, _ = value.(string)
+			} else {
+				n.Options[key] = value
+			}
+		case "plugin":
+			n.Plugin, _ = value.(string)
+		case "type":
+		case "fingerprint":
+			// In Clash this field pins the peer certificate; client-fingerprint selects uTLS.
+			put(&n, "tls-sha256", value)
+		case "sni", "servername", "server-name":
+			put(&n, "sni", firstProxyValue(mapString(m, "sni"), firstProxyValue(mapString(m, "servername"), mapString(m, "server-name"))))
+		case "fragment-opts":
+			opts := mapObject(m, key)
+			if opts == nil {
+				return Node{}, fmt.Errorf("fragment-opts 格式无效")
+			}
+			if err := unsupportedKeys(opts, "length-min", "length-max", "interval-min", "interval-max", "packets"); err != nil {
+				return Node{}, err
+			}
+			for k, v := range opts {
+				n.SetOption("fragment-opts."+k, v)
+			}
+		case "mport":
+			if kind != "hysteria2" {
+				return Node{}, fmt.Errorf("mport 仅适用于 Hysteria2")
+			}
+			if m["ports"] == nil {
+				n.SetOption("ports", strings.Trim(fmt.Sprint(value), ", "))
+			}
+		case "ws-opts", "h2-opts", "http-opts", "grpc-opts", "httpupgrade-opts", "xhttp-opts", "reality-opts", "obfs-opts", "xdrive-opts":
+		default:
+			if key == "tls" && (kind == "socks5" || kind == "http") {
+				n.SetOption("tls", value)
+				continue
+			}
+			option := map[string]string{"servername": "sni", "server-name": "sni", "host": "transport-host", "path": "transport-path", "serviceName": "service-name", "grpc-service-name": "service-name", "alter-id": "alterId", "smux": "mux", "auth": "auth-str", "packet_encoding": "packet-encoding", "client_random_auth_key": "client-random-auth-key", "disable_session_reuse": "disable-session-reuse"}[key]
+			if option == "" {
+				option = key
+			}
+			if option != "plugin-opts" && option != "udp" && option != "tfo" && !knownField(kind, option) {
+				return Node{}, fmt.Errorf("包含不支持的 Clash 配置项 %s", key)
+			}
+			n.SetOption(option, value)
+		}
+	}
+	if err := importClashNodeOptions(&n, m); err != nil {
+		return Node{}, err
+	}
+	if n.Type == "socks5" && n.TextOption("tls") == "true" {
+		n.Type = "socks5s"
+	}
+	if n.Type == "http" && n.TextOption("tls") == "true" {
+		n.Type = "https"
+	}
+	if n.Kind() == "ss" && n.TextOption("network") != "" && n.TextOption("network") != "tcp" {
+		if n.TextOption("network") != "xhttp" {
+			return Node{}, fmt.Errorf("Shadowsocks 不支持传输方式 %s", n.TextOption("network"))
+		}
+		n.SetOption("obfs", "xhttp")
+		n.SetOption("obfs-host", n.TextOption("transport-host"))
+		n.SetOption("obfs-path", n.TextOption("transport-path"))
+		n.SetOption("xhttp-mode", n.TextOption("xhttp-opts.mode"))
+		n.SetOption("obfs-tls", n.TextOption("tls") == "true")
+	}
+	if n.Name == "" {
+		n.Name = n.Server
+	}
+	if n.Type == "ss" && n.Plugin == "obfs" {
+		n.Plugin = "obfs-local"
+		opts, _ := n.Options["plugin-opts"].(map[string]any)
+		n.PluginOpts = "obfs=" + fmt.Sprint(opts["mode"]) + ";obfs-host=" + fmt.Sprint(opts["host"])
+	}
+	if err := finishImportedNode(&n); err != nil {
+		return Node{}, err
+	}
+	return n, nil
 }
 
 func importClashNodeOptions(n *Node, values map[string]any) error {
@@ -985,6 +1028,9 @@ func importClashNodeOptions(n *Node, values map[string]any) error {
 		}
 	}
 	if reality := mapObject(values, "reality-opts"); reality != nil {
+		if err := importRealityMap(n, reality); err != nil {
+			return err
+		}
 		if err := unsupportedKeys(reality, "public-key", "short-id"); err != nil {
 			return fmt.Errorf("reality-opts：%w", err)
 		}

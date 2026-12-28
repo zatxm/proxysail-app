@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/base64"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -24,6 +25,35 @@ func appendUpstream(outbounds []any, p *profile.UpstreamProxy) []any {
 	}
 	return append(outbounds, map[string]any{"type": kind, "tag": "upstream", "server": p.Server, "server_port": p.Port, "username": p.Username, "password": p.Password})
 }
+
+// Core supports nonzero WireGuard reserved bytes on endpoint peers only.
+func setOutbounds(config map[string]any, outbounds []any) {
+	config["outbounds"] = slices.DeleteFunc(outbounds, func(raw any) bool {
+		out := raw.(map[string]any)
+		reserved, _ := out["reserved"].([]int)
+		if out["type"] != "wireguard" || len(reserved) != 3 || reserved[0]|reserved[1]|reserved[2] == 0 {
+			return false
+		}
+		peer := map[string]any{"address": out["server"], "port": out["server_port"], "public_key": out["peer_public_key"],
+			"reserved": reserved, "allowed_ips": []string{"0.0.0.0/0", "::/0"}}
+		for _, k := range []string{"pre_shared_key", "persistent_keepalive_interval"} {
+			if out[k] != nil {
+				peer[k] = out[k]
+			}
+		}
+		ep := map[string]any{"type": "wireguard", "tag": out["tag"], "private_key": out["private_key"],
+			"address": out["local_address"], "peers": []any{peer}, "on_demand": true}
+		for _, k := range []string{"mtu", "detour", "domain_resolver"} {
+			if out[k] != nil {
+				ep[k] = out[k]
+			}
+		}
+		endpoints, _ := config["endpoints"].([]any)
+		config["endpoints"] = append(endpoints, ep)
+		return true
+	})
+}
+
 func coreOptions(n profile.Node, out map[string]any) {
 	text := n.TextOption
 	set := func(dst, src string) {

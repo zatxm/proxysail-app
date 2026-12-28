@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/zalando/go-keyring"
@@ -294,6 +295,18 @@ func TestWebDAVSyncPreservesUncheckedDataAndDetectsConflicts(t *testing.T) {
 	}))
 	defer server.Close()
 	a, b := seedBackupApp(t), testApp(t)
+	var requests atomic.Int32
+	feed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		counter := requests.Add(1)
+		w.Header().Set("Subscription-Userinfo", fmt.Sprintf("download=%d;total=1000", counter))
+		fmt.Fprintf(w, "proxies:\n  - {name: fresh-node, type: ss, server: 127.0.0.1, port: 443, cipher: aes-256-gcm, password: feed-secret-%d}\nproxy-groups:\n  - {name: feed-policy, type: select, proxies: [fresh-node]}\nrules:\n  - DOMAIN,feed-rule.example,feed-policy\n", counter)
+	}))
+	defer feed.Close()
+	if _, err := a.ImportSubscriptionOptions(profile.Subscription{URL: feed.URL, KeepRules: true, UserAgent: "fixture", Filter: "fresh"}); err != nil {
+		t.Fatal(err)
+	}
+	a.config.Selected = a.config.Nodes[1].ID
+	a.config.Subscriptions[0].UpdatedAt = "2023-01-02T03:04:05Z"
 	preset := profile.WindowSize{Width: 1280, Height: 720}
 	for _, app := range []*App{a, b} {
 		if err := app.SaveSyncTarget(t.Context(), cloudbackup.Target{
@@ -329,18 +342,36 @@ func TestWebDAVSyncPreservesUncheckedDataAndDetectsConflicts(t *testing.T) {
 		t.Fatal(err)
 	}
 	syncApp(a)
+	mu.Lock()
+	sealed := bytes.Clone(data)
+	mu.Unlock()
+	remote, err := cloudbackup.Open(sealed, "backup-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{nodesRecord, rulesRecord} {
+		for _, cached := range []string{"feed-secret", "fresh-node", "feed-policy", "feed-rule.example", "usedBytes", "totalBytes", a.config.Subscriptions[0].UpdatedAt} {
+			if bytes.Contains(remote[key], []byte(cached)) {
+				t.Fatalf("%s leaked %s", key, cached)
+			}
+		}
+	}
 	if err := b.SetSyncCategories([]string{"nodes"}); err != nil {
 		t.Fatal(err)
 	}
 	syncApp(b)
-	if cfg := b.GetState().Config; len(cfg.Nodes) != 1 || cfg.Settings.Appearance == "dark" || cfg.Settings.WindowPreset != preset {
+	if cfg := b.snapshotConfig(); len(cfg.Nodes) != 2 || cfg.Nodes[1].Password != "feed-secret-2" || cfg.Selected != a.config.Selected || len(cfg.PolicyGroups) != 1 || len(cfg.RuleOverlays) != 1 || cfg.Settings.Appearance == "dark" || cfg.Settings.WindowPreset != preset {
 		t.Fatal("selective sync changed unchecked settings or missed the node")
+	}
+	syncApp(b)
+	if requests.Load() != 2 {
+		t.Fatal("ordinary sync re-downloaded the feed")
 	}
 	setSettings(b, "light", preset)
 	if err := b.SetSyncCategories([]string{"nodes", "settings"}); err != nil {
 		t.Fatal(err)
 	}
-	err := b.RunBackupSync(t.Context(), "", "sync", "")
+	err = b.RunBackupSync(t.Context(), "", "sync", "")
 	if err == nil || !strings.Contains(err.Error(), "同步冲突") {
 		t.Fatalf("unsynced local preferences should conflict, got %v", err)
 	}
@@ -379,5 +410,79 @@ func TestWebDAVSyncPreservesUncheckedDataAndDetectsConflicts(t *testing.T) {
 	}
 	if _, err = cloudbackup.ReadSecret(oldRef); err == nil {
 		t.Fatal("replaced target key was left in the keyring")
+	}
+}
+
+func TestEncryptedBackupRebuildsSubscriptionReferences(t *testing.T) {
+	var offline atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if offline.Load() {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		if r.URL.Path == "/groups" {
+			fmt.Fprint(w, `proxies:
+  - {name: unique, type: ss, server: 127.0.0.1, port: 445, cipher: aes-256-gcm, password: feed-secret}
+proxy-groups:
+  - {name: entry, type: select, proxies: [unique]}
+rules:
+  - DOMAIN,live.example,entry`)
+			return
+		}
+		fmt.Fprint(w, `proxies:
+  - {name: duplicated, type: ss, server: 127.0.0.1, port: 443, cipher: aes-256-gcm, password: feed-secret}
+  - {name: duplicated, type: ss, server: 127.0.0.1, port: 444, cipher: aes-256-gcm, password: feed-secret}
+`)
+	}))
+	defer server.Close()
+	a := testApp(t)
+	if count, err := a.ImportSubscription(server.URL+"/?token=HIDDEN", false); err != nil || count != 2 {
+		t.Fatal(count, err)
+	}
+	if _, err := a.ImportSubscription(server.URL+"/groups", true); err != nil {
+		t.Fatal(err)
+	}
+	first, second := a.config.Nodes[0].ID, a.config.Nodes[1].ID
+	a.config.Selected = second
+	a.config.Nodes[0].Favorite = true
+	dns := profile.DefaultDNS()
+	a.config.Settings.DNS = &dns
+	a.config.Settings.DNS.ProxyRoute, a.config.Settings.DNS.ProxyNode = "node", first
+	policy := a.config.PolicyGroups[0].Ref()
+	a.config.Rules = []profile.Rule{{ID: "custom", Type: "domain", Value: "manual.test", Action: policy}}
+	path, err := a.ExportEncryptedBackup(t.TempDir(), "fixture-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records, err := cloudbackup.Open(data, "fixture-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range records {
+		if bytes.Contains(v, []byte("feed-secret")) || bytes.Contains(v, []byte("duplicated")) || bytes.Contains(v, []byte("live.example")) {
+			t.Fatal("encrypted backup includes cached subscription data")
+		}
+	}
+	b := seedBackupApp(t)
+	before := b.snapshotConfig()
+	offline.Store(true)
+	if err := b.RestoreEncryptedBackup(path, "fixture-password"); err == nil || strings.Contains(err.Error(), "HIDDEN") || !reflect.DeepEqual(b.snapshotConfig(), before) {
+		t.Fatalf("failed restore must be atomic and redact URLs: %v", err)
+	}
+	offline.Store(false)
+	if err := b.RestoreEncryptedBackup(path, "fixture-password"); err != nil {
+		t.Fatal(err)
+	}
+	c := b.snapshotConfig()
+	if len(c.Nodes) != 3 || c.Nodes[0].ID != first || !c.Nodes[0].Favorite || c.Nodes[1].ID != second || c.Selected != second || c.Settings.DNS.ProxyNode != first || len(c.PolicyGroups) != 1 || c.PolicyGroups[0].Ref() != policy || c.Rules[0].Action != policy {
+		t.Fatal("lost favorite, selection, DNS or policy group references")
+	}
+	offline.Store(true)
+	if err := b.RestoreEncryptedBackup(path, "fixture-password"); err != nil {
+		t.Fatal("unchanged subscription should use local data", err)
 	}
 }

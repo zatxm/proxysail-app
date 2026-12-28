@@ -52,7 +52,7 @@ func proxyTextComment(line string) bool {
 	return line == "" || line[0] == '#' || line[0] == ';' || strings.HasPrefix(line, "//")
 }
 
-func parseProxyText(content string, limit int, rules *[]string) ([]Node, error) {
+func (report *ImportReport) parseProxyText(content string, limit int, rules *[]string) ([]Node, error) {
 	var nodes []Node
 	section := ""
 	lineNo := 0
@@ -87,19 +87,20 @@ func parseProxyText(content string, limit int, rules *[]string) ([]Node, error) 
 		} else {
 			node, err = parseProxyTextNode(line)
 		}
-		if err != nil {
-			return nil, fmt.Errorf("第 %d 行：%w", lineNo, err)
-		}
-		if node.ID == "" {
+		if node.ID == "" && err == nil {
 			continue
 		}
-		if len(nodes) == limit {
+		if len(nodes)+report.Skipped >= limit {
 			return nil, fmt.Errorf("一次最多导入 %d 个节点", limit)
+		}
+		if err != nil {
+			report.Skip(fmt.Errorf("第 %d 行：%w", lineNo, err))
+			continue
 		}
 		nodes = append(nodes, node)
 	}
 	if len(nodes) == 0 {
-		return nil, errors.New("没有找到可导入节点")
+		return nil, report.NoNodes()
 	}
 	return nodes, nil
 }
@@ -295,7 +296,7 @@ func parseProxyTextNode(line string) (Node, error) {
 			options["client-fingerprint"] = name
 		}
 	}
-	if err := importTLSFragments(&n, func(key string) string { return options[key] }); err != nil {
+	if err := importLinkTLS(&n, func(key string) string { return options[strings.ToLower(key)] }); err != nil {
 		return Node{}, err
 	}
 	copyOptions := map[string]string{

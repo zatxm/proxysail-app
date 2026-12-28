@@ -6,6 +6,7 @@ import (
 	"github.com/goccy/go-json"
 	"net/url"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -102,7 +103,8 @@ type UI struct {
 	done                                         chan struct{}
 	notify                                       func()
 	view                                         *nativeView
-	dirty, nodesDirty, resetScroll               bool
+	dirty, nodesDirty                            bool
+	scrollTarget                                 *scrollPosition
 	fileDialogOpen                               bool
 	focus                                        string
 }
@@ -226,11 +228,12 @@ func (u *UI) runJob(fn func() error, apply func(), readState bool) {
 		u.post(next)
 	}()
 }
-func (u *UI) submitSubscription(id string, back bool, save func() (int, error)) {
+func (u *UI) submitSubscription(id string, back bool, save func(*profile.ImportReport) (int, error)) {
+	var report profile.ImportReport
 	var count int
 	u.submit(func() error {
 		var err error
-		count, err = save()
+		count, err = save(&report)
 		if err != nil && id != "" {
 			return fmt.Errorf("订阅更新失败，未保存本次更改。\n%w", err)
 		}
@@ -249,10 +252,14 @@ func (u *UI) submitSubscription(id string, back bool, save func() (int, error)) 
 				}
 			}
 			if total > count {
-				msg += fmt.Sprintf("\n另保留 %d 个仍在使用的节点。", total-count)
+				if report.Skipped > 0 {
+					msg += fmt.Sprintf("\n另保留 %d 个原有节点。", total-count)
+				} else {
+					msg += fmt.Sprintf("\n另保留 %d 个仍在使用的节点。", total-count)
+				}
 			}
 		}
-		u.popup = &popup{kind: "message", title: "提示", link: msg, messageClass: "success", previous: u.popup}
+		u.popup = &popup{kind: "message", title: "提示", link: msg, messageClass: "success", importIssues: report.Summary(), previous: u.popup}
 	})
 }
 
@@ -288,7 +295,7 @@ func (u *UI) drain() {
 					u.err = next.err.Error()
 				} else {
 					if next.state != nil {
-						if !reflect.DeepEqual(u.state.Config.Subscriptions, next.state.Config.Subscriptions) {
+						if !slices.Equal(u.state.Config.Subscriptions, next.state.Config.Subscriptions) {
 							// A password-only rotation is invisible in a masked node.
 							// Refresh local probe state for this subscription only.
 							updated := make(map[string]string, len(next.state.Config.Subscriptions))
@@ -319,27 +326,7 @@ func (u *UI) drain() {
 						if before.Settings.Port != after.Settings.Port && u.field("port").Text() == strconv.Itoa(before.Settings.Port) {
 							u.field("port").SetText(strconv.Itoa(after.Settings.Port))
 						}
-						if !reflect.DeepEqual(before.Nodes, after.Nodes) || !reflect.DeepEqual(before.Subscriptions, after.Subscriptions) {
-							if len(u.delays) > 0 {
-								active := make(map[string]int64, min(len(u.delays), len(after.Nodes)))
-								for _, n := range after.Nodes {
-									if ms, ok := u.delays[n.ID]; ok {
-										active[n.ID] = ms
-									}
-								}
-								u.delays = active
-							}
-							if u.page == "home" && u.editor == "" && u.detail == "" {
-								u.nodesDirty = true
-							} else {
-								u.render()
-							}
-						}
-						if !reflect.DeepEqual(before.Files, after.Files) || !reflect.DeepEqual(before.Rules, after.Rules) || !reflect.DeepEqual(before.PolicyGroups, after.PolicyGroups) {
-							if u.page != "home" {
-								u.render()
-							}
-						}
+						u.refreshConfig(before)
 					}
 					beforePage, beforeEditor, beforeDetail := u.page, u.editor, u.detail
 					if next.apply != nil {
@@ -357,11 +344,54 @@ func (u *UI) drain() {
 	}
 }
 
+// Only rebuild screens that render the changed collections.
+func (u *UI) refreshConfig(before profile.Config) {
+	after := u.state.Config
+	nodes := !slices.Equal(before.Subscriptions, after.Subscriptions) || !reflect.DeepEqual(before.Nodes, after.Nodes)
+	if nodes && len(u.delays) > 0 {
+		active := make(map[string]int64, min(len(u.delays), len(after.Nodes)))
+		for _, n := range after.Nodes {
+			if ms, ok := u.delays[n.ID]; ok {
+				active[n.ID] = ms
+			}
+		}
+		u.delays = active
+	}
+	if u.editor != "" {
+		if nodes && u.editor == "dns-settings" {
+			u.render()
+		}
+		return
+	}
+	if u.page == "home" && nodes {
+		u.nodesDirty = true
+	}
+	if u.page != "config" && u.page != "rules" {
+		return
+	}
+	policies := nodes || !reflect.DeepEqual(before.PolicyGroups, after.PolicyGroups)
+	switch {
+	case u.page == "rules":
+		if policies || !slices.Equal(before.Rules, after.Rules) {
+			u.render()
+		}
+	case u.detail == "routing-groups":
+		if policies {
+			u.render()
+		}
+	case u.detail == "" || u.detail == "routing-control":
+		if !slices.Equal(before.Files, after.Files) || u.detail == "routing-control" && policies {
+			u.render()
+		}
+	}
+}
+
 type screen struct {
 	page, editor, detail, fileID, result string
 	draft                                profile.Node
 	rule                                 profile.Rule
 	fields                               map[string]string
+	position                             scrollPosition
 }
 
 func (u *UI) pushScreen() {
@@ -369,7 +399,7 @@ func (u *UI) pushScreen() {
 	for key, value := range u.fields {
 		f[key] = value.Text()
 	}
-	u.history = append(u.history, screen{u.page, u.editor, u.detail, u.fileID, u.result, u.draft.Clone(), u.rule, f})
+	u.history = append(u.history, screen{u.page, u.editor, u.detail, u.fileID, u.result, u.draft.Clone(), u.rule, f, u.view.scrollPosition()})
 }
 func (u *UI) back() {
 	if u.busy {
@@ -398,7 +428,7 @@ func (u *UI) back() {
 	}
 	u.err = ""
 	u.notice, u.noticeClass = "", ""
-	u.resetScroll = true
+	u.scrollTarget = &last.position
 	u.render()
 }
 func (u *UI) navigate(page string) {
@@ -413,7 +443,7 @@ func (u *UI) navigate(page string) {
 	u.confirm = nil
 	u.err = ""
 	u.notice, u.noticeClass = "", ""
-	u.resetScroll = true
+	u.scrollTarget = &scrollPosition{}
 	u.render()
 }
 func (u *UI) openDetail(detail string) {
@@ -423,7 +453,7 @@ func (u *UI) openDetail(detail string) {
 	u.detail = detail
 	u.editor = ""
 	u.result = ""
-	u.resetScroll = true
+	u.scrollTarget = &scrollPosition{}
 	u.render()
 }
 func (u *UI) openEditor(kind string) {
@@ -433,7 +463,7 @@ func (u *UI) openEditor(kind string) {
 	u.editor = kind
 	u.confirm = nil
 	u.err = ""
-	u.resetScroll = true
+	u.scrollTarget = &scrollPosition{}
 	u.render()
 }
 func (u *UI) clearEditor() {
@@ -557,7 +587,7 @@ func (u *UI) saveEditor() {
 				}
 			}
 			sub := profile.Subscription{ID: u.draft.ID, Name: name, URL: address, UDP: u.field("subUDP").Text(), Insecure: u.field("subInsecure").Text(), FastOpen: u.field("subFastOpen").Text(), MaxNodes: maximum, UserAgent: u.field("subUA").Text(), Password: u.field("subPassword").Text(), Filter: u.field("subFilter").Text(), KeepRules: u.field("subKeepRules").Text() == "true", UseAppProxy: u.field("subProxy").Text() == "true"}
-			u.submitSubscription(sub.ID, true, func() (int, error) { return u.backend.SaveSubscriptionOptions(sub) })
+			u.submitSubscription(sub.ID, true, func(r *profile.ImportReport) (int, error) { return u.backend.SaveSubscriptionOptions(sub, r) })
 			return
 		}
 		n := u.draft.Clone()
@@ -631,17 +661,31 @@ func (u *UI) saveEditor() {
 			address := strings.TrimSpace(u.field("nodeImportURL").Text())
 			keepRules := u.field("nodeImportRules").Text() == "true"
 			sub := profile.Subscription{URL: address, KeepRules: keepRules, UseAppProxy: u.field("nodeImportProxy").Text() == "true", UserAgent: u.field("nodeImportUA").Text()}
-			u.submitSubscription("", true, func() (int, error) { return u.backend.ImportSubscriptionOptions(sub) })
+			u.submitSubscription("", true, func(r *profile.ImportReport) (int, error) { return u.backend.ImportSubscriptionOptions(sub, r) })
 			return
 		}
 		content := u.field("content").Text()
 		if u.field("nodeImportMethod").Text() == "file" {
 			content = u.field("nodeImportPath").Text()
 		}
-		fn = func() error { _, err := u.backend.Import(content); return err }
+		var report profile.ImportReport
+		var count int
+		u.submit(func() error {
+			var err error
+			count, err = u.backend.Import(content, &report)
+			return err
+		}, func() {
+			u.back()
+			if report.Skipped > 0 {
+				u.popup = &popup{kind: "message", title: "导入完成", link: fmt.Sprintf("成功导入 %d 个节点。", count), messageClass: "success", importIssues: report.Summary(), previous: u.popup}
+			}
+		})
+		return
 	case "subscription":
 		name, url := u.field("subName").Text(), u.field("subURL").Text()
-		u.submitSubscription("", true, func() (int, error) { return u.backend.SaveSubscription(name, url) })
+		u.submitSubscription("", true, func(r *profile.ImportReport) (int, error) {
+			return u.backend.SaveSubscriptionOptions(profile.Subscription{Name: name, URL: url}, r)
+		})
 		return
 	case "config-file", "config-import":
 		id, name, content := u.fileID, u.field("fileName").Text(), u.field("fileContent").Text()
@@ -731,12 +775,7 @@ func (u *UI) deleteConfirmed() {
 		}
 		u.confirm = nil
 		u.notice, u.noticeClass = "", ""
-		if u.page == "home" && u.editor == "" && u.detail == "" {
-			u.nodesDirty = true
-			u.notify()
-		} else {
-			u.render()
-		}
+		u.notify()
 	})
 }
 func (u *UI) connect() {
@@ -809,6 +848,6 @@ func (u *UI) openPage(page string) {
 	u.page = page
 	u.detail = ""
 	u.editor = ""
-	u.resetScroll = true
+	u.scrollTarget = &scrollPosition{}
 	u.render()
 }
