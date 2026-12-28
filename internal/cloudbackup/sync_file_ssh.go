@@ -10,7 +10,6 @@ import (
 	"net"
 	"os"
 	"path"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -19,29 +18,86 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 )
 
+// SSHHostKeyCheck stops the handshake before login. Only the interactive test can request approval.
+type SSHHostKeyCheck struct {
+	Address, Fingerprint string
+	line, previous       string
+}
+
+func (h *SSHHostKeyCheck) Error() string {
+	if h.Changed() {
+		return "SSH服务器密钥已变更，请在同步服务中测试连接并核对新密钥"
+	}
+	return "请在同步服务中测试连接并确认服务器身份"
+}
+
+func (h *SSHHostKeyCheck) Matches(p Target) bool {
+	return h != nil && (p.Kind == "SSH" || p.Kind == "SFTP") && h.Address == p.fileServerAddress()
+}
+
+func (h *SSHHostKeyCheck) Changed() bool { return h.previous != "" }
+
 func syncSSHHostKey(p Target) (ssh.HostKeyCallback, error) {
-	if p.HostKey != "" {
-		return func(_ string, _ net.Addr, key ssh.PublicKey) error {
-			if ssh.FingerprintSHA256(key) != p.HostKey {
-				return errors.New("SSH主机指纹与保存值不符")
-			}
-			return nil
-		}, nil
+	check, err := knownhosts.New(p.KnownHostsFile)
+	if errors.Is(err, os.ErrNotExist) {
+		check, err = knownhosts.New()
 	}
-	home, err := os.UserHomeDir()
 	if err != nil {
-		return nil, err
-	}
-	check, err := knownhosts.New(filepath.Join(home, ".ssh", "known_hosts"))
-	if err != nil {
-		return nil, errors.New("请填写SSH主机指纹，或将主机加入本机known_hosts")
+		return nil, errors.New("无法读取应用的SSH主机密钥文件")
 	}
 	return func(host string, addr net.Addr, key ssh.PublicKey) error {
-		if err := check(host, addr, key); err != nil {
-			return errors.New("SSH主机不在本机known_hosts中，或主机密钥已变更")
+		err := check(host, addr, key)
+		if err == nil {
+			return nil
 		}
-		return nil
+		mismatch, ok := errors.AsType[*knownhosts.KeyError](err)
+		if !ok {
+			// Never allow a revoked key or an invalid certificate to be approved.
+			return errors.New("SSH服务器身份验证失败")
+		}
+		h := &SSHHostKeyCheck{
+			Address: host, Fingerprint: ssh.FingerprintSHA256(key),
+			line: knownhosts.Line([]string{host}, key),
+		}
+		if len(mismatch.Want) != 0 {
+			h.previous = knownhosts.Line([]string{host}, mismatch.Want[0].Key)
+		}
+		return h
 	}, nil
+}
+
+// UpdatedKnownHosts replaces only the exact host and key shown for confirmation.
+func (h *SSHHostKeyCheck) UpdatedKnownHosts(p Target) ([]byte, error) {
+	stale := errors.New("SSH主机记录已变更，请重新测试连接")
+	if !h.Matches(p) || h.line == "" {
+		return nil, stale
+	}
+	data, err := os.ReadFile(p.KnownHostsFile)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, errors.New("无法读取应用的SSH主机密钥文件")
+	}
+	name := knownhosts.Normalize(h.Address)
+	var out bytes.Buffer
+	found := false
+	for line := range bytes.SplitAfterSeq(data, []byte{'\n'}) {
+		fields := bytes.Fields(line)
+		if len(fields) == 0 || string(fields[0]) != name {
+			out.Write(line)
+			continue
+		}
+		if found || string(bytes.TrimSpace(line)) != h.previous {
+			return nil, stale
+		}
+		found = true
+	}
+	if found != h.Changed() {
+		return nil, stale
+	}
+	if out.Len() > 0 && out.Bytes()[out.Len()-1] != '\n' {
+		out.WriteByte('\n')
+	}
+	out.WriteString(h.line + "\n")
+	return out.Bytes(), nil
 }
 
 // Mobile pickers return temporary copies. Keep the key with its passphrase in secure storage.
@@ -113,6 +169,9 @@ func connectSyncSSH(ctx context.Context, p Target, secret string, dial syncFileD
 	if err != nil {
 		stop()
 		_ = wire.Close()
+		if host, ok := errors.AsType[*SSHHostKeyCheck](err); ok {
+			return nil, host
+		}
 		return nil, err
 	}
 	_ = wire.SetDeadline(time.Time{})

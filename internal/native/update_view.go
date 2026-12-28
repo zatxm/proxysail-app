@@ -48,7 +48,7 @@ func (v *nativeView) appUpdateSection() {
 	check := v.backupIconButton("refresh", "检查更新", false, func() { u.checkAppUpdate(false) })
 	v.updateCheck = check
 	restart := v.button("重启", "backup-dialog-action no-icon", false, false, u.restartAfterUpdate)
-	status := v.label("", "help wrap")
+	status := v.label("", "help wrap error")
 	status.pointer.FontSize(13)
 	status.setExpand(true)
 	folder := v.backupIconButton("folder", "打开下载文件夹", false, func() {
@@ -108,7 +108,9 @@ func (v *nativeView) showUpdateDialog(p *popup) {
 			help.pointer.FillWidth()
 			v.pack(body, help)
 		} else if unavailable {
-			v.pack(body, message("适用于此设备的安装包暂不可下载，请稍后重试。"))
+			warning := message("适用于此设备的安装包暂不可下载，请稍后重试。")
+			warning.setClasses("error")
+			v.pack(body, warning)
 			action = "查看版本说明"
 		} else if v.mobile && strings.HasSuffix(p.release.Asset.Name, ".ipa") {
 			v.pack(body, message("确认后下载并校验已签名的IPA。请按原安装方式完成更新。"))
@@ -202,7 +204,7 @@ func (v *nativeView) showUpdateNotice(message string) {
 		n.cancel()
 	}
 	text := v.translate(message)
-	n.text.Padding(0, min(16, float32(utf8.RuneCountInString(text)+2)), 0, 0).SetText(text)
+	n.text.TextColor(proxysailTheme(v.theme).Danger).Padding(0, min(16, float32(utf8.RuneCountInString(text)+2)), 0, 0).SetText(text)
 	n.layer.Hidden(false)
 	if v.window != nil {
 		n.cancel = v.window.After(4*time.Second, func() {

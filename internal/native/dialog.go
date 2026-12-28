@@ -18,6 +18,7 @@ type popup struct {
 	networkLog                             *traffic.Entry
 	routingRule                            routing.Rule
 	kind, title, link, bitmap, qrError     string
+	messageClass                           string
 	deletion                               *deletion
 	previous                               *popup
 	release                                desktop.AppRelease
@@ -170,7 +171,7 @@ func (v *nativeView) syncPopup() {
 			width, height := 600, 580
 			if p.kind == "message" {
 				width, height = 520, 0
-				v.pack(box, v.dataLabel(v.translate(p.link), "node-name"))
+				v.pack(box, v.dataLabel(v.translate(p.link), "node-name "+p.messageClass))
 				footer = v.box("", true, 10, false, v.button("确认", "primary icon-check dialog-dismiss", false, false, u.closePopup))
 				footer.pointer.Justify(ui.End)
 			} else if p.kind == "confirm" {
@@ -297,7 +298,7 @@ func (v *nativeView) syncPopup() {
 					preview = string(link[:37]) + "…"
 				}
 				link := v.box("share-link", true, 0, true, v.dataLabel(preview, "share-link-preview"))
-				copied := v.label("", "help")
+				copied := v.label("", "help success")
 				copyLink := v.button("复制链接", "primary icon-copy", false, false, func() {
 					copyClipboard(p.link)
 					copied.setText("已复制")

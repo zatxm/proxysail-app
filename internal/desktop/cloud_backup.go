@@ -137,6 +137,7 @@ func (a *App) SetSyncCategories(categories []string) error {
 
 type SyncTargetOptions struct {
 	Authorization *SyncAuthorization
+	TrustHost     *cloudbackup.SSHHostKeyCheck
 	UseGitHubCLI  bool
 }
 
@@ -279,7 +280,7 @@ func (a *App) SaveSyncTarget(ctx context.Context, target cloudbackup.Target, sec
 func sameSyncAccount(old, target cloudbackup.Target) bool {
 	if target.FileServer() {
 		return old.Kind == target.Kind && old.Endpoint == target.Endpoint && old.Port == target.Port &&
-			old.User == target.User && old.KeyFile == target.KeyFile && old.HostKey == target.HostKey
+			old.User == target.User && old.KeyFile == target.KeyFile
 	}
 	resourceChanged := old.URL != target.URL && target.Kind != "GitHub Gist" && target.Kind != "Gitee"
 	return old.Kind == target.Kind && old.User == target.User && old.API == target.API &&
@@ -295,6 +296,7 @@ func (auth *SyncAuthorization) credential(target cloudbackup.Target) (string, st
 }
 
 func (a *App) proxySyncTarget(target cloudbackup.Target) (cloudbackup.Target, error) {
+	target.KnownHostsFile = filepath.Join(filepath.Dir(a.path), "known_hosts")
 	address, err := a.connectedProxyURL(target.UseAppProxy)
 	return target.ThroughAppProxy(address), err
 }
@@ -332,6 +334,17 @@ func (a *App) ProbeSyncTarget(ctx context.Context, target cloudbackup.Target, se
 	routed, err := a.proxySyncTarget(target)
 	if err != nil {
 		return err
+	}
+	if options.TrustHost != nil {
+		a.syncMu.Lock()
+		data, err := options.TrustHost.UpdatedKnownHosts(routed)
+		if err == nil {
+			err = writePrivateFile(routed.KnownHostsFile, data)
+		}
+		a.syncMu.Unlock()
+		if err != nil {
+			return err
+		}
 	}
 	return routed.Probe(ctx, secret)
 }
@@ -545,7 +558,7 @@ func (a *App) RestoreEncryptedBackup(path, pass string) error {
 	return a.applyBackupRecords(prefs.Filter(records), current, true)
 }
 
-func (a *App) RunBackupSync(ctx context.Context, id, action, pass, secret string) error {
+func (a *App) RunBackupSync(ctx context.Context, id, action, pass string) error {
 	a.syncMu.Lock()
 	defer a.syncMu.Unlock()
 	prefs, err := a.SyncPreferences()
@@ -570,11 +583,9 @@ func (a *App) RunBackupSync(ctx context.Context, id, action, pass, secret string
 	if err != nil {
 		return err
 	}
-	if secret == "" {
-		secret, err = cloudbackup.ReadSecret(target.KeyRef)
-		if err != nil {
-			return err
-		}
+	secret, err := cloudbackup.ReadSecret(target.KeyRef)
+	if err != nil {
+		return err
 	}
 	if action == "test" {
 		return target.Probe(ctx, secret)

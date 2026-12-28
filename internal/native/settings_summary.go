@@ -32,8 +32,7 @@ func (v *nativeView) formRow(title string, control *widget, trailing ...*widget)
 		return v.box("", true, 12, false, append([]*widget{v.label(title, "node-name"), control}, trailing...)...)
 	}
 	if control.kind == "select" || (control.kind == "entry" || control.kind == "text") && !control.readonly {
-		control.fieldTitle = title
-		control.localizeFieldTitle()
+		control.setFieldTitle(title)
 		if len(trailing) == 0 {
 			if control.kind != "text" {
 				control.setExpand(false)

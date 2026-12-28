@@ -674,7 +674,7 @@ func (v *nativeView) homeNodeRow(n profile.Node, last, local bool) (row, delay *
 	}
 	offline := v.button("节点连通性测试失败", "link icon-only icon-unreachable danger", false, false, func() {
 		if u.status.Connected && u.status.ActiveNode == n.ID && u.connectedProbeError != "" {
-			u.popup = &popup{kind: "message", title: "节点连通性测试失败", link: u.connectedProbeError}
+			u.popup = &popup{kind: "message", title: "节点连通性测试失败", link: u.connectedProbeError, messageClass: "error"}
 			u.notify()
 		}
 	})

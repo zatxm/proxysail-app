@@ -16,7 +16,7 @@ func TestSubscriptionResultFeedback(t *testing.T) {
 	u := testUI(t)
 	u.submitSubscription("test", false, func() (int, error) { return 12, nil })
 	waitJob(t, u)
-	if u.popup == nil || !strings.Contains(u.popup.link, "订阅更新成功，收到 12 个节点") {
+	if u.popup == nil || u.popup.messageClass != "success" || !strings.Contains(u.popup.link, "订阅更新成功，收到 12 个节点") {
 		t.Fatal("no explicit update result")
 	}
 	u.popup = nil
@@ -27,7 +27,7 @@ func TestSubscriptionResultFeedback(t *testing.T) {
 	}
 	u.submitSubscription("", true, func() (int, error) { return 1, nil })
 	waitJob(t, u)
-	if u.err != "" || u.popup == nil || !strings.Contains(u.popup.link, "订阅添加成功") {
+	if u.err != "" || u.popup == nil || u.popup.messageClass != "success" || !strings.Contains(u.popup.link, "订阅添加成功") {
 		t.Fatal("result lost after navigating back")
 	}
 }

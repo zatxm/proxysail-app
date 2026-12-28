@@ -193,6 +193,20 @@ func (w *widget) style() {
 	case is("dialog-title"):
 		e.FontSize(w.font(19)).Bold()
 	}
+	if w.kind == "label" {
+		switch {
+		case is("error"):
+			e.TextColor(t.Danger)
+		case is("success"):
+			if darkColor(t.Background) {
+				e.TextColor(ui.RGB(74, 222, 128))
+			} else {
+				e.TextColor(ui.RGB(21, 128, 61))
+			}
+		case is("feedback"):
+			e.TextColor(t.Text)
+		}
+	}
 	if is("compact") {
 		e.Width(110)
 	}

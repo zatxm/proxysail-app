@@ -680,6 +680,10 @@ func (w *widget) localizeOptions() {
 	}
 }
 
+func (w *widget) setFieldTitle(title string) {
+	w.fieldTitle = title
+	w.localizeFieldTitle()
+}
 func (w *widget) localizeFieldTitle() {
 	if w.fieldTitle != "" {
 		w.content.FloatingLabel(w.view.translate(w.fieldTitle))

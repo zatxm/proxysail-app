@@ -66,7 +66,7 @@ func (v *nativeView) generalPage() {
 				[]option{{"", "自动"}, {"wayland", "Wayland"}, {"x11", "X11"}},
 				func(value string) {
 					u.saveGeneral(func(s *profile.Settings) { s.Display = value }, func() {
-						u.notice = "窗口系统将在重启后生效。"
+						u.notice, u.noticeClass = "窗口系统将在重启后生效。", ""
 					})
 				})
 			rows = append(rows, v.generalRow("layers", "窗口系统", display))

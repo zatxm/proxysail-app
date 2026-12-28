@@ -1,10 +1,14 @@
 package native
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/zalando/go-keyring"
+	"github.com/zatxm/fego/v26/ui"
 	"github.com/zatxm/proxysail-app/internal/cloudbackup"
+	"github.com/zatxm/proxysail-app/internal/desktop"
 	"github.com/zatxm/proxysail-app/internal/profile"
 )
 
@@ -101,10 +105,74 @@ func TestNativeWindowBackups(t *testing.T) {
 	if !hasClass(button("修改").classes, "backup-icon") || !hasClass(button("更多").classes, "backup-icon") {
 		t.Fatal("the sync service row is missing the SshSail actions")
 	}
+	button("立即同步").click()
+	v.flush()
+	if u.popup == nil || u.popup.kind != "backup-password" || v.inputs["backup.password"] == nil {
+		t.Fatal("a missing backup password must still be requested")
+	}
+	for id, input := range v.inputs {
+		if input.visible && id != "backup.password" {
+			t.Fatalf("unexpected input %q in backup password prompt", id)
+		}
+	}
+	u.closePopup()
+	v.flush()
 	u.changeSettings(func(s *profile.Settings) { s.Language = "en" })
 	waitJob(t, u)
 	v.flush()
 	assertEnglishWidgets(t, v)
+}
+
+func TestCloudActionsWithoutStoredLoginSecret(t *testing.T) {
+	keyring.MockInit()
+	u := testUI(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	target := cloudbackup.Target{Kind: "WebDAV", URL: server.URL + "/backup.psbak"}
+	if err := u.backend.SaveSyncTarget(t.Context(), target, "", "backup-password", desktop.SyncTargetOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	u.reloadSyncPreferences()
+	target = u.syncPrefs.Active()
+	u.cloudAction(target, "test")
+	waitJob(t, u)
+	if u.popup != nil || u.syncTests[target.ID].class != "success" {
+		t.Fatal("testing should use the configured service directly", u.syncTests[target.ID].status)
+	}
+	u.cloudAction(target, "overwrite")
+	if u.confirm == nil || u.syncBusy {
+		t.Fatal("overwrite must require confirmation")
+	}
+	u.confirm.run()
+	waitJob(t, u)
+	if u.popup != nil || u.syncClass != "success" {
+		t.Fatal("overwrite should proceed after confirmation", u.syncStatus)
+	}
+}
+
+func checkSyncSecretLayout(t *testing.T, v *nativeView, title string) {
+	t.Helper()
+	v.tester.Step()
+	field := v.inputs["sync.secret"]
+	if field.fieldTitle != title || v.inputs["sync.hostKey"] != nil {
+		t.Fatalf("unexpected sync fields for %s", title)
+	}
+	for _, c := range v.controls {
+		if c.widget.parent == field.parent && c.widget.text == "显示密码" {
+			eye, row := c.widget.pointer.Bounds(), field.parent.pointer.Bounds()
+			if eye.W == 0 || eye.X+eye.W < row.X+row.W-8 || eye.X+eye.W > row.X+row.W {
+				t.Fatalf("%s eye is not at the right edge: eye=%v row=%v", title, eye, row)
+			}
+			return
+		}
+	}
+	t.Fatalf("missing password eye for %s", title)
 }
 
 func TestSyncServiceFormMatchesProviderLayout(t *testing.T) {
@@ -149,8 +217,33 @@ func TestSyncServiceFormMatchesProviderLayout(t *testing.T) {
 	if v.popupRoot != panel || u.err != "" {
 		t.Fatal("invalid service should show feedback inline")
 	}
+	var feedback *widget
+	for _, w := range v.widgets {
+		if w.visible && hasClass(w.classes, "feedback") {
+			feedback = w
+			break
+		}
+	}
+	if feedback == nil || !hasClass(feedback.classes, "error") {
+		t.Fatal("invalid settings should show a red error")
+	}
+	dav := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusMultiStatus)
+	}))
+	defer dav.Close()
+	input("endpoint", "服务器地址").edit(dav.URL)
+	v.inputs["sync.http"].click()
+	button("测试连接").click()
+	waitJob(t, u)
+	v.flush()
+	if !feedback.visible || feedback.text != "连接成功" || !hasClass(feedback.classes, "success") {
+		t.Fatal("a successful probe should replace the error with green feedback", feedback.text)
+	}
 	kind.edit("S3")
 	v.tester.Step()
+	if feedback.visible || hasClass(feedback.classes, "success") {
+		t.Fatal("changing service should reset the previous result")
+	}
 	if v.popupRoot != panel || v.inputs["sync.kind"] != kind || button("保存") != save {
 		t.Fatal("changing service replaced the dialog or its footer")
 	}
@@ -202,16 +295,20 @@ func TestSyncServiceFormMatchesProviderLayout(t *testing.T) {
 		if input("port", "端口").nativeText() != port {
 			t.Fatalf("%s has the wrong default port", service)
 		}
+		checkSyncSecretLayout(t, v, "密码")
 		if service != "FTP" {
-			input("hostKey", "SSH主机指纹")
-			input("auth", "认证方式").edit("key")
+			auth := input("auth", "认证方式")
+			if input("user", "用户名").pointer.Bounds().Y != auth.pointer.Bounds().Y {
+				t.Fatal("username and SSH authentication should share a row")
+			}
+			auth.edit("key")
 			key := input("keyFile", "私钥文件")
 			if requireFilePicker(t, v, "选择私钥文件").parent != key.parent {
 				t.Fatal("private key picker must stay inside the key input")
 			}
-			input("secret", "私钥口令")
-		} else {
-			input("secret", "密码")
+			checkSyncSecretLayout(t, v, "私钥口令")
+			input("auth", "认证方式").edit("password")
+			checkSyncSecretLayout(t, v, "密码")
 		}
 	}
 	kind.edit("S3")
@@ -253,6 +350,7 @@ func TestMobileSettingsParity(t *testing.T) {
 	}
 	defer v.dispose()
 	v.mobile, v.compact = true, true
+	v.tester = ui.NewDocumentTester(v.doc, 360, 640)
 	v.render()
 	u.editSyncTarget(cloudbackup.Target{})
 	v.flush()
@@ -277,8 +375,12 @@ func TestMobileSettingsParity(t *testing.T) {
 			}
 		}
 		if k == "SFTP" || k == "SSH" {
+			checkSyncSecretLayout(t, v, "密码")
 			input("sync.auth").edit("key")
-			input("sync.keyFile")
+			if requireFilePicker(t, v, "选择私钥文件").parent != input("sync.keyFile").parent {
+				t.Fatal("mobile picker must stay inside the private key field")
+			}
+			checkSyncSecretLayout(t, v, "私钥口令")
 		}
 	}
 	u.closePopup()

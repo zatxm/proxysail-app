@@ -12,19 +12,21 @@ import (
 func (f *syncForm) fileServerFields(input func(string, string, string) *widget, p cloudbackup.Target) []*widget {
 	v, u := f.v, f.v.ui
 	u.field("sync.port").SetText(strconv.Itoa(p.FileServerPort()))
-	u.field("sync.hostKey").SetText(p.HostKey)
 	u.field("sync.keyFile").SetText(p.KeyFile)
-	address := f.pair(input("endpoint", "主机地址", "server.example.com"), input("port", "端口", strconv.Itoa(p.FileServerPort())))
+	port := input("port", "端口", strconv.Itoa(p.FileServerPort()))
+	address := f.pair(input("endpoint", "主机地址", "server.example.com"), port)
+	if !v.mobile {
+		port.setExpand(false)
+		port.pointer.Width(112)
+	}
 	user := input("user", "用户名", "")
 	secret := f.secret("secret", "密码", p.KeyRef, "")
-	fields := []*widget{address, user}
 	if p.Kind == "FTP" {
-		return append(fields, secret, f.hint("FTP会明文传输登录凭据。备份文件在本机加密。"))
+		return []*widget{address, user, secret, f.hint("FTP会明文传输登录凭据。备份文件在本机加密。")}
 	}
-	hostKey := input("hostKey", "SSH主机指纹", "SHA256:…")
-	fields = append(fields, hostKey, f.hint("请从服务器管理员获取SSH主机指纹。留空时使用本机known_hosts验证。"))
-	keyFile := v.formRow("私钥文件", v.input("sync.keyFile", "", false, false, v.mobile))
+	keyFile := input("keyFile", "私钥文件", "")
 	if v.mobile {
+		keyFile.pointer.ReadOnly(true)
 		if p.KeyFile == cloudbackup.DeviceSSHKey {
 			keyFile.setValue(v.translate("已保存"))
 		}
@@ -43,7 +45,7 @@ func (f *syncForm) fileServerFields(input func(string, string, string) *widget, 
 				if v.mobile {
 					raw, err := cloudbackup.ReadSSHKeyFile(file)
 					if err != nil {
-						f.feedback(err.Error(), true)
+						f.feedback(err.Error(), "error")
 						return
 					}
 					f.mobileKey = string(raw)
@@ -68,7 +70,7 @@ func (f *syncForm) fileServerFields(input func(string, string, string) *widget, 
 		if key {
 			label = "私钥口令"
 		}
-		v.formRow(label, v.inputs["sync.secret"])
+		v.inputs["sync.secret"].setFieldTitle(label)
 	}
 	auth := v.selectWidget(selected, []option{{"password", "密码"}, {"key", "私钥"}}, false, func(value string) {
 		u.field("sync.secret").SetText("")
@@ -77,5 +79,5 @@ func (f *syncForm) fileServerFields(input func(string, string, string) *widget, 
 	})
 	v.inputs["sync.auth"] = auth
 	setAuthentication(selected)
-	return append(fields, v.formRow("认证方式", auth), keyRow, secret)
+	return []*widget{address, f.pair(user, v.formRow("认证方式", auth)), keyRow, secret}
 }

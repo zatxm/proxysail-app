@@ -28,6 +28,8 @@ type syncForm struct {
 	ctx                       context.Context
 	original, target          cloudbackup.Target
 	scroll, fields, msg, save *widget
+	trust                     *widget
+	pending                   *cloudbackup.SSHHostKeyCheck
 	auth                      *desktop.SyncAuthorization
 	shownPassword, mobileKey  string
 }
@@ -49,7 +51,8 @@ func (v *nativeView) syncTargetFields(ctx context.Context, box *widget) {
 	v.pack(f.scroll, f.fields)
 	f.msg = v.label("", "wrap")
 	f.msg.pointer.FillWidth()
-	test := v.button("测试连接", "backup-dialog-action no-icon", false, false, f.test)
+	f.trust = v.button("信任并连接", "backup-dialog-action no-icon", false, false, func() { f.test(f.pending) })
+	test := v.button("测试连接", "backup-dialog-action no-icon", false, false, func() { f.test(nil) })
 	f.save = v.button("保存", "backup-dialog-action primary no-icon", false, false, f.submit)
 	cancel := v.button("取消", "backup-dialog-action no-icon", false, false, u.closePopup)
 	var footer *widget
@@ -60,7 +63,7 @@ func (v *nativeView) syncTargetFields(ctx context.Context, box *widget) {
 		footer = v.box("", true, 8, false, test, v.spacer(), cancel, f.save)
 	}
 	footer.pointer.FillWidth()
-	v.pack(box, v.formRow("同步服务", kind), f.scroll, f.msg, footer)
+	v.pack(box, v.formRow("同步服务", kind), f.scroll, f.msg, f.trust, footer)
 	f.show(f.original.Kind)
 }
 
@@ -106,6 +109,8 @@ func (f *syncForm) show(kind string) {
 	switch kind {
 	case "SSH", "SFTP", "FTP":
 		fields = f.fileServerFields(input, p)
+		f.resetAuthorizationOnChange("endpoint")
+		f.resetAuthorizationOnChange("port")
 		pair := f.pair(input("directory", "远程目录", "proxysail"), input("file", "文件名", path.Base(defaults.File)))
 		fields = append(fields, pair, pass)
 	case "WebDAV":
@@ -158,7 +163,7 @@ func (f *syncForm) show(kind string) {
 	proxy := v.formSwitch("sync.proxy", "代理")
 	f.resetAuthorizationOnChange("proxy")
 	v.pack(f.fields, proxy)
-	f.feedback("", false)
+	f.feedback("", "")
 	f.save.update = func() {
 		label := "保存"
 		if f.stopping() {
@@ -188,7 +193,7 @@ func (f *syncForm) secret(key, label, ref, hint string) *widget {
 				return err
 			}, func(err error) {
 				if err != nil {
-					f.feedback("无法读取已保存的凭据", true)
+					f.feedback("无法读取已保存的凭据", "error")
 					return
 				}
 				f.shownPassword = value
@@ -245,13 +250,12 @@ func (f *syncForm) driveFields(input func(string, string, string) *widget, p clo
 	}
 	state := v.label("", "help")
 	state.update = func() {
-		label := "尚未授权"
+		label, class := "尚未授权", "help"
 		if f.auth != nil || p.KeyRef != "" && p.User == f.read("user") && p.URL == f.read("url") && f.read("secret") == "" {
-			label = "已授权"
+			label, class = "已授权", "help success"
 		}
-		if state.text != label {
-			state.setText(label)
-		}
+		state.setClasses(class)
+		state.setText(label)
 	}
 	for _, key := range []string{"user", "secret", "url"} {
 		f.resetAuthorizationOnChange(key)
@@ -267,7 +271,7 @@ func (f *syncForm) resetAuthorizationOnChange(key string) {
 		field.event = func(event, value string) {
 			original(event, value)
 			f.auth = nil
-			f.feedback("", false)
+			f.feedback("", "")
 		}
 	}
 }
@@ -291,9 +295,7 @@ func (f *syncForm) draft() (cloudbackup.Target, string, desktop.SyncTargetOption
 		if err != nil || p.Port < 1 || p.Port > 65535 {
 			return p, "", options, errors.New("端口须为1到65535")
 		}
-		p.HostKey = ""
 		if p.Kind != "FTP" {
-			p.HostKey = f.read("hostKey")
 			p.KeyFile = ""
 			if f.v.inputs["sync.auth"].value == "key" {
 				p.KeyFile = f.read("keyFile")
@@ -302,7 +304,7 @@ func (f *syncForm) draft() (cloudbackup.Target, string, desktop.SyncTargetOption
 					switch {
 					case f.mobileKey != "":
 						secret = f.mobileKey + "\x00" + secret
-					case f.target.KeyFile != p.KeyFile || f.target.KeyRef == "" || secret != "" || p.Endpoint != f.target.Endpoint || p.User != f.target.User || p.Port != f.target.FileServerPort() || p.HostKey != f.target.HostKey:
+					case f.target.KeyFile != p.KeyFile || f.target.KeyRef == "" || secret != "" || p.Endpoint != f.target.Endpoint || p.User != f.target.User || p.Port != f.target.FileServerPort():
 						return p, "", options, errors.New("请选择私钥文件")
 					}
 				}
@@ -336,13 +338,11 @@ func (f *syncForm) draft() (cloudbackup.Target, string, desktop.SyncTargetOption
 	return p, secret, options, nil
 }
 
-func (f *syncForm) feedback(text string, failed bool) {
-	color := proxysailTheme(f.v.theme).Text
-	if failed {
-		color = proxysailTheme(f.v.theme).Danger
-	}
+func (f *syncForm) feedback(text, class string) {
+	f.pending = nil
+	f.trust.setVisible(false)
+	f.msg.setClasses("wrap feedback " + class)
 	f.msg.setText(text)
-	f.msg.pointer.TextColor(color)
 	f.msg.setVisible(text != "")
 }
 
@@ -361,24 +361,40 @@ func (f *syncForm) run(timeout time.Duration, work func(context.Context) error, 
 	})
 }
 
-func (f *syncForm) test() {
+func (f *syncForm) test(approval *cloudbackup.SSHHostKeyCheck) {
 	p, secret, options, err := f.draft()
+	options.TrustHost = approval
 	if err == nil {
 		err = f.validateCredentials(p, secret, options)
 	}
 	if err != nil {
-		f.feedback(err.Error(), true)
+		f.feedback(err.Error(), "error")
 		return
 	}
-	f.feedback("", false)
+	f.feedback("", "")
 	f.run(30*time.Second, func(ctx context.Context) error {
 		return f.v.ui.backend.ProbeSyncTarget(ctx, p, secret, options)
 	}, func(err error) {
-		if err != nil {
-			f.feedback(fmt.Sprintf(f.v.translate("连接失败：%s"), f.v.translate(err.Error())), true)
+		if host, ok := errors.AsType[*cloudbackup.SSHHostKeyCheck](err); ok {
+			current, _, _, draftErr := f.draft()
+			if draftErr != nil || !host.Matches(current) {
+				return
+			}
+			message, action, class := "首次连接，请核对服务器密钥。", "信任并连接", ""
+			if host.Changed() {
+				message, action, class = "服务器密钥已变更。请先通过服务器控制台核对新密钥。", "已核对，信任新密钥", "error"
+			}
+			f.feedback(f.v.translate(message)+"\n"+host.Address+"\n"+host.Fingerprint, class)
+			f.pending = host
+			f.trust.setText(action)
+			f.trust.setVisible(true)
 			return
 		}
-		f.feedback("连接成功", false)
+		if err != nil {
+			f.feedback(fmt.Sprintf(f.v.translate("连接失败：%s"), f.v.translate(err.Error())), "error")
+			return
+		}
+		f.feedback("连接成功", "success")
 	})
 }
 
@@ -388,18 +404,18 @@ func (f *syncForm) createSnippet() {
 		err = f.validateCredentials(p, secret, options)
 	}
 	if err != nil {
-		f.feedback(err.Error(), true)
+		f.feedback(err.Error(), "error")
 		return
 	}
 	var id string
-	f.feedback("", false)
+	f.feedback("", "")
 	f.run(30*time.Second, func(ctx context.Context) error {
 		var err error
 		id, err = f.v.ui.backend.CreateSyncSnippet(ctx, p, secret, options)
 		return err
 	}, func(err error) {
 		if err != nil {
-			f.feedback(err.Error(), true)
+			f.feedback(err.Error(), "error")
 			return
 		}
 		f.v.ui.field("sync.url").SetText(id)
@@ -410,22 +426,22 @@ func (f *syncForm) createSnippet() {
 func (f *syncForm) authorize() {
 	p, secret, _, err := f.draft()
 	if err != nil {
-		f.feedback(err.Error(), true)
+		f.feedback(err.Error(), "error")
 		return
 	}
 	var auth *desktop.SyncAuthorization
-	f.feedback("请在浏览器中完成授权", false)
+	f.feedback("请在浏览器中完成授权", "")
 	f.run(3*time.Minute, func(ctx context.Context) error {
 		var err error
 		auth, err = f.v.ui.backend.AuthorizeSyncTarget(ctx, p, secret)
 		return err
 	}, func(err error) {
 		if err != nil {
-			f.feedback(err.Error(), true)
+			f.feedback(err.Error(), "error")
 			return
 		}
 		f.auth = auth
-		f.feedback("授权成功，保存后生效", false)
+		f.feedback("授权成功，保存后生效", "success")
 	})
 }
 
@@ -451,14 +467,14 @@ func (f *syncForm) submit() {
 		err = f.validateCredentials(p, secret, options)
 	}
 	if err != nil && !stop {
-		f.feedback(err.Error(), true)
+		f.feedback(err.Error(), "error")
 		return
 	}
 	password := u.field("sync.password").Text()
 	if password == f.shownPassword {
 		password = ""
 	}
-	f.feedback("", false)
+	f.feedback("", "")
 	f.run(3*time.Minute, func(ctx context.Context) error {
 		if stop {
 			return u.backend.ConfigureSync(p.ID, "stop", false)
@@ -466,7 +482,7 @@ func (f *syncForm) submit() {
 		return u.backend.SaveSyncTarget(ctx, p, secret, password, options)
 	}, func(err error) {
 		if err != nil {
-			f.feedback(err.Error(), true)
+			f.feedback(err.Error(), "error")
 			return
 		}
 		u.closePopup()

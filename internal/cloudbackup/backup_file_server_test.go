@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/pem"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -26,7 +27,87 @@ import (
 	"github.com/goccy/go-json"
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
 )
+
+func TestSyncSSHAppKnownHosts(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	p := sshSyncFixture(t, t.TempDir(), "SFTP").Defaults()
+	// A matching system key must not authorize the first app connection.
+	dir := filepath.Join(home, ".ssh")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	system := filepath.Join(dir, "known_hosts")
+	if err := os.Rename(p.KnownHostsFile, system); err != nil {
+		t.Fatal(err)
+	}
+	expected, err := os.ReadFile(system)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(changed bool) *SSHHostKeyCheck {
+		t.Helper()
+		err := p.Probe(t.Context(), "test-only")
+		host, ok := errors.AsType[*SSHHostKeyCheck](err)
+		if !ok || host.Changed() != changed || !host.Matches(p) {
+			t.Fatalf("expected SSH host confirmation (changed=%t), got %v", changed, err)
+		}
+		return host
+	}
+	approve := func(host *SSHHostKeyCheck) {
+		t.Helper()
+		data, err := host.UpdatedKnownHosts(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p.KnownHostsFile, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.Probe(t.Context(), "test-only"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := check(false)
+	other := p
+	other.Port++
+	if _, err := first.UpdatedKnownHosts(other); err == nil {
+		t.Fatal("approval applied to a different port")
+	}
+	approve(first)
+	// A changed system file has no effect on either protocol.
+	if err := os.WriteFile(system, []byte("@revoked "+string(expected)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p.Kind = "SSH"
+	if err := p.Probe(t.Context(), "test-only"); err != nil {
+		t.Fatal(err)
+	}
+	peer := sshSyncFixture(t, t.TempDir(), "SFTP")
+	unrelated, err := os.ReadFile(peer.KnownHostsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := bytes.Replace(unrelated, []byte(knownhosts.Normalize(peer.fileServerAddress())), []byte(knownhosts.Normalize(p.fileServerAddress())), 1)
+	if err := os.WriteFile(p.KnownHostsFile, append(bytes.Clone(unrelated), stale...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.UpdatedKnownHosts(p); err == nil {
+		t.Fatal("stale confirmation replaced a newer host key")
+	}
+	approve(check(true))
+	if got, err := os.ReadFile(p.KnownHostsFile); err != nil || !bytes.Equal(got, append(bytes.Clone(unrelated), expected...)) {
+		t.Fatal("rotation should replace only the selected server key", err)
+	}
+	if err := os.WriteFile(p.KnownHostsFile, []byte("@revoked "+string(expected)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Probe(t.Context(), "test-only"); err == nil || errors.As(err, &first) {
+		t.Fatalf("revoked key must not offer approval: %v", err)
+	}
+}
 
 func TestFileServerBackupRoundTrip(t *testing.T) {
 	for _, kind := range []string{"SSH", "SFTP", "FTP"} {
@@ -51,9 +132,9 @@ func TestFileServerBackupRoundTrip(t *testing.T) {
 				}
 				if kind != "FTP" {
 					other := p
-					other.HostKey = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+					other.KnownHostsFile = filepath.Join(t.TempDir(), "known_hosts")
 					if err := other.Probe(t.Context(), secret); err == nil {
-						t.Fatal("accepted wrong SSH host fingerprint")
+						t.Fatal("accepted untrusted SSH server")
 					}
 					if kind == "SSH" {
 						other = p
@@ -312,8 +393,13 @@ func sshSyncFixture(t *testing.T, root, kind string, identities ...ssh.PublicKey
 			})
 		}
 	}()
-	return Target{Kind: kind, Endpoint: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port, User: "demo",
-		HostKey: ssh.FingerprintSHA256(signer.PublicKey())}
+	p := Target{Kind: kind, Endpoint: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port, User: "demo",
+		KnownHostsFile: filepath.Join(t.TempDir(), "known_hosts")}
+	line := knownhosts.Line([]string{p.fileServerAddress()}, signer.PublicKey())
+	if err := os.WriteFile(p.KnownHostsFile, []byte(line+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
 func serveBackupSession(ctx context.Context, root string, subsystem bool, ch ssh.Channel, requests <-chan *ssh.Request) {
 	defer ch.Close()

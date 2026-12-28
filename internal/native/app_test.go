@@ -31,11 +31,11 @@ func testUIWithLogger(t *testing.T, dir string, logger *zap.Logger, logs *deskto
 func waitJob(t *testing.T, u *UI) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
-	for (u.busy || u.testing || u.logPending) && time.Now().Before(deadline) {
+	for (u.busy || u.testing || u.logPending || u.syncBusy) && time.Now().Before(deadline) {
 		u.drain()
 		time.Sleep(time.Millisecond)
 	}
-	if u.busy || u.testing || u.logPending {
+	if u.busy || u.testing || u.logPending || u.syncBusy {
 		t.Fatal("UI job did not finish")
 	}
 }

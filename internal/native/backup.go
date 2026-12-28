@@ -66,7 +66,7 @@ func (v *nativeView) backupSection(title string, content *widget, actions ...*wi
 
 func (v *nativeView) backupSecretField(key, title, placeholder string, reveal func()) *widget {
 	field := v.input(key, placeholder, false, true, false)
-	v.formRow(title, field)
+	field.setFieldTitle(title)
 	field.setExpand(true)
 	var eye *widget
 	show := false

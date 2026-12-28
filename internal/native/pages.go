@@ -116,7 +116,7 @@ func (v *nativeView) configPage() {
 			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 			defer cancel()
 			return u.backend.UpdateRuleData(ctx)
-		}, func() { u.notice = "规则库已更新" })
+		}, func() { u.notice, u.noticeClass = "规则库已更新", "success" })
 	})
 	summary := v.dataLabel("", "help node-title rule-update-summary")
 	summary.update = func() {
@@ -178,7 +178,7 @@ func (v *nativeView) configPage() {
 			entries := []menuEntry{
 				{"分流控制", func() { u.openRoutingFile(f) }},
 				{"复制", func() {
-					u.submit(func() error { return u.backend.CopyConfigFile(f.ID) }, func() { u.notice = ""; u.render() })
+					u.submit(func() error { return u.backend.CopyConfigFile(f.ID) }, func() { u.notice, u.noticeClass = "", ""; u.render() })
 				}},
 				{"导出", func() { u.exportData("config", f.ID) }},
 			}
@@ -289,7 +289,7 @@ func (u *UI) changeSettingsThen(change func(*profile.Settings), applied func()) 
 	}
 	s := u.state.Config.Settings
 	change(&s)
-	notice := u.notice
+	notice, class := u.notice, u.noticeClass
 	u.savingSettings = true
 	u.submit(func() error { return u.backend.SaveSettings(s) }, func() {
 		u.state.Config.Settings = s
@@ -297,7 +297,7 @@ func (u *UI) changeSettingsThen(change func(*profile.Settings), applied func()) 
 			applied()
 		}
 	})
-	u.notice = notice
+	u.notice, u.noticeClass = notice, class
 }
 func (v *nativeView) settingsPage() {
 	if v.ui.detail == "backups" {

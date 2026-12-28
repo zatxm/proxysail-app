@@ -109,7 +109,7 @@ func (u *UI) maintain(now time.Time, status desktop.Status) {
 			u.subscriptionRunning = false
 			if len(failed) > 0 {
 				maps.Copy(u.subscriptionRetry, failed)
-				u.notice = fmt.Sprintf("%d 个订阅更新失败，原节点已保留", len(failed))
+				u.notice, u.noticeClass = fmt.Sprintf("%d 个订阅更新失败，原节点已保留", len(failed)), "error"
 			}
 			if len(failed) < len(due) {
 				if u.version.Load() != version {

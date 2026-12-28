@@ -24,9 +24,8 @@ func (u *UI) reloadSyncPreferences() {
 }
 
 type syncProbe struct {
-	target cloudbackup.Target
-	status string
-	failed bool
+	target        cloudbackup.Target
+	status, class string
 }
 
 func (v *nativeView) cloudBackupPage() {
@@ -51,7 +50,7 @@ func (v *nativeView) cloudBackupPage() {
 			u.backupPassword("enable-auto", active.ID, "")
 			return
 		}
-		u.setAutoSync(active, "", "", on)
+		u.setAutoSync(active, "", on)
 	})
 	v.controls[len(v.controls)-1].disabled = !ready
 	hint := v.label("开启后立即同步，应用运行期间每5分钟同步一次。", "wrap")
@@ -62,8 +61,8 @@ func (v *nativeView) cloudBackupPage() {
 
 	syncInfo := v.box("", false, 4, true, v.label("同步操作", ""))
 	if u.syncStatus != "" {
-		status := v.label(u.syncStatus, "wrap")
-		status.pointer.Muted().FontSize(13)
+		status := v.label(u.syncStatus, "help wrap "+u.syncClass)
+		status.pointer.FontSize(13)
 		v.pack(syncInfo, status)
 	}
 	action := func(icon, label, mode string) *widget {
@@ -132,11 +131,7 @@ func (v *nativeView) syncServiceRow(target cloudbackup.Target) *widget {
 	address.pointer.Muted()
 	info := v.box("", false, 4, true, title, address)
 	if probe := u.syncTests[target.ID]; probe.target == target && probe.status != "" {
-		status := v.label(probe.status, "wrap")
-		if probe.failed {
-			status.pointer.TextColor(proxysailTheme(v.theme).Danger)
-		}
-		v.pack(info, status)
+		v.pack(info, v.label(probe.status, "wrap "+probe.class))
 	}
 	edit := v.backupIconButton("edit", "修改", u.syncBusy, func() { u.editSyncTarget(target) })
 	var more *widget
@@ -176,12 +171,12 @@ func (u *UI) saveSyncPreferences(save func() error) {
 	u.submit(save, u.reloadSyncPreferences)
 }
 
-func (u *UI) setAutoSync(target cloudbackup.Target, password, secret string, enabled bool) {
+func (u *UI) setAutoSync(target cloudbackup.Target, password string, enabled bool) {
 	u.submit(func() error {
 		if password != "" {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 			defer cancel()
-			if err := u.backend.SaveSyncTarget(ctx, target, secret, password, desktop.SyncTargetOptions{}); err != nil {
+			if err := u.backend.SaveSyncTarget(ctx, target, "", password, desktop.SyncTargetOptions{}); err != nil {
 				return err
 			}
 		}
@@ -196,7 +191,7 @@ func (u *UI) setAutoSync(target cloudbackup.Target, password, secret string, ena
 }
 
 func (u *UI) clearBackupSecrets() {
-	for _, name := range []string{"sync.secret", "sync.password", "backup.password", "backup.confirm", "backup.secret"} {
+	for _, name := range []string{"sync.secret", "sync.password", "backup.password", "backup.confirm"} {
 		if field := u.fields[name]; field != nil {
 			field.SetText("")
 		}
@@ -206,13 +201,11 @@ func (u *UI) clearBackupSecrets() {
 func (u *UI) backupPassword(action, id, path string) {
 	u.clearBackupSecrets()
 	title := "备份密码"
-	if action == "export" {
-		title = "导出加密备份"
-	}
-	if action == "import" {
-		title = "恢复备份"
-	}
 	switch action {
+	case "export":
+		title = "导出加密备份"
+	case "import":
+		title = "恢复备份"
 	case "sync":
 		title = "立即同步"
 	case "restore":
@@ -221,10 +214,6 @@ func (u *UI) backupPassword(action, id, path string) {
 		title = "覆盖云端备份"
 	case "upload":
 		title = "备份"
-	case "test":
-		title = "测试连接"
-	case "create-snippet":
-		title = "创建私密代码片段"
 	case "enable-auto":
 		title = "自动同步"
 	}
@@ -235,33 +224,19 @@ func (u *UI) backupPassword(action, id, path string) {
 func (v *nativeView) backupPasswordFields(box *widget) {
 	u := v.ui
 	p := u.popup
-	needsPassword := p.backupAction != "test" && p.backupAction != "create-snippet"
-	if needsPassword {
-		if p.backupTarget == "" {
-			v.pack(box, v.field("backup.password", "备份密码", "至少8个字符", true))
-		} else {
-			v.pack(box, v.backupSecretField("backup.password", "备份密码", "至少8个字符", nil))
-		}
+	if p.backupTarget == "" {
+		v.pack(box, v.field("backup.password", "备份密码", "至少8个字符", true))
+	} else {
+		v.pack(box, v.backupSecretField("backup.password", "备份密码", "至少8个字符", nil))
 	}
 	if p.backupAction == "export" {
 		v.pack(box, v.field("backup.confirm", "再次输入密码", "", true))
 	}
-	var target cloudbackup.Target
-	for _, service := range u.syncPrefs.Targets {
-		if service.ID == p.backupTarget {
-			target = service
-			break
-		}
-	}
-	if target.ID != "" && target.KeyRef == "" {
-		v.pack(box, v.backupSecretField("backup.secret", "访问凭据", "可选", nil))
-	}
-	feedback := v.label("", "wrap")
-	feedback.pointer.TextColor(proxysailTheme(v.theme).Danger)
+	feedback := v.label("", "wrap error")
 	feedback.setVisible(false)
 	confirm := func() {
-		pass, secret := u.field("backup.password").Text(), u.field("backup.secret").Text()
-		if needsPassword && target.PassRef == "" && len([]rune(pass)) < 8 {
+		pass := u.field("backup.password").Text()
+		if len([]rune(pass)) < 8 {
 			feedback.setText("备份密码至少需要8个字符")
 			feedback.setVisible(true)
 			return
@@ -274,7 +249,7 @@ func (v *nativeView) backupPasswordFields(box *widget) {
 		u.closePopup()
 		switch p.backupAction {
 		case "enable-auto":
-			u.setAutoSync(target, pass, secret, true)
+			u.setAutoSync(u.syncPrefs.Active(), pass, true)
 		case "export":
 			u.saveFile(func(dir string) (string, error) { return u.backend.ExportEncryptedBackup(dir, pass) })
 		case "import":
@@ -283,10 +258,10 @@ func (v *nativeView) backupPasswordFields(box *widget) {
 			}}
 			u.notify()
 		default:
-			u.startCloudSync(p.backupTarget, p.backupAction, pass, secret)
+			u.startCloudSync(p.backupTarget, p.backupAction, pass)
 		}
 	}
-	for _, key := range []string{"backup.password", "backup.confirm", "backup.secret"} {
+	for _, key := range []string{"backup.password", "backup.confirm"} {
 		if field := v.inputs[key]; field != nil {
 			field.pointer.OnSubmit(confirm)
 		}
@@ -299,11 +274,11 @@ func (v *nativeView) backupPasswordFields(box *widget) {
 func (u *UI) cloudAction(target cloudbackup.Target, action string) {
 	run := func() {
 		needsPassword := action != "test" && action != "create-snippet"
-		if needsPassword && target.PassRef == "" || target.KeyRef == "" {
+		if needsPassword && target.PassRef == "" {
 			u.backupPassword(action, target.ID, "")
 			return
 		}
-		u.startCloudSync(target.ID, action, "", "")
+		u.startCloudSync(target.ID, action, "")
 	}
 	switch action {
 	case "overwrite", "restore", "upload":
@@ -320,7 +295,7 @@ func (u *UI) cloudAction(target cloudbackup.Target, action string) {
 	}
 }
 
-func (u *UI) startCloudSync(id, action, pass, secret string) {
+func (u *UI) startCloudSync(id, action, pass string) {
 	if u.syncBusy || u.busy {
 		return
 	}
@@ -339,7 +314,7 @@ func (u *UI) startCloudSync(id, action, pass, secret string) {
 		}
 		delete(u.syncTests, id)
 	} else {
-		u.syncStatus = "正在同步…"
+		u.syncStatus, u.syncClass = "正在同步…", ""
 	}
 	if u.page == "settings" && u.detail == "backups" {
 		u.render()
@@ -355,7 +330,7 @@ func (u *UI) startCloudSync(id, action, pass, secret string) {
 			case <-ctx.Done():
 			}
 		}()
-		err := u.backend.RunBackupSync(ctx, id, action, pass, secret)
+		err := u.backend.RunBackupSync(ctx, id, action, pass)
 		var state func()
 		if err == nil && (action == "restore" || action == "sync" || action == "auto") {
 			next := u.backend.GetState()
@@ -375,15 +350,15 @@ func (u *UI) startCloudSync(id, action, pass, secret string) {
 		u.post(update{background: true, apply: func() {
 			u.syncBusy = false
 			if action == "test" {
-				status := "连接成功"
+				status, class := "连接成功", "success"
 				if err != nil {
-					status = fmt.Sprintf("连接失败：%s", err)
+					status, class = fmt.Sprintf("连接失败：%s", err), "error"
 				}
-				u.syncTests[id] = syncProbe{testTarget, status, err != nil}
+				u.syncTests[id] = syncProbe{testTarget, status, class}
 			} else {
-				u.syncStatus = "同步完成"
+				u.syncStatus, u.syncClass = "同步完成", "success"
 				if err != nil {
-					u.syncStatus = fmt.Sprintf("同步失败：%s", err)
+					u.syncStatus, u.syncClass = fmt.Sprintf("同步失败：%s", err), "error"
 					if action != "auto" {
 						u.err = u.syncStatus
 					}
@@ -403,7 +378,7 @@ func (u *UI) tickCloudSync(now time.Time) {
 		return
 	}
 	u.nextCloudSync = now.Add(5 * time.Minute)
-	u.startCloudSync(p.ActiveID, "auto", "", "")
+	u.startCloudSync(p.ActiveID, "auto", "")
 }
 
 func (u *UI) runCloudSync() {

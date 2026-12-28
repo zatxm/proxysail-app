@@ -6,7 +6,7 @@ func (v *nativeView) dismissBanner(index int) {
 	case 0:
 		v.ui.err = ""
 	case 1:
-		v.ui.notice = ""
+		v.ui.notice, v.ui.noticeClass = "", ""
 		v.ui.testNotice = ""
 	case 2:
 		v.dismissedCoreError = v.ui.status.Error
@@ -24,23 +24,23 @@ func (v *nativeView) refreshBanners() {
 	if u.status.Error == "" {
 		v.dismissedCoreError = ""
 	}
-	text, title := "", "提示"
+	text, title, class := "", "提示", "error"
 	if u.err != "" {
 		text, title = u.err, "操作失败"
 		u.err = ""
 	} else if u.notice != "" {
-		text = u.notice
-		u.notice = ""
+		text, class = u.notice, u.noticeClass
+		u.notice, u.noticeClass = "", ""
 	} else if u.status.Error != "" && u.status.Error != v.dismissedCoreError {
 		text, title = u.status.Error, "连接失败"
 		v.dismissedCoreError = u.status.Error
 	}
 	if text != "" {
-		if u.popup != nil && u.popup.kind == "message" && u.popup.title == title {
+		if u.popup != nil && u.popup.kind == "message" && u.popup.title == title && u.popup.messageClass == class {
 			u.popup.link += "\n" + text
 			v.popupShown = nil
 		} else {
-			u.popup = &popup{kind: "message", title: title, link: text, previous: u.popup}
+			u.popup = &popup{kind: "message", title: title, link: text, messageClass: class, previous: u.popup}
 		}
 	}
 }

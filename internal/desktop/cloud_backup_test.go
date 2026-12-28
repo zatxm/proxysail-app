@@ -19,6 +19,30 @@ import (
 	"github.com/zatxm/proxysail-app/internal/ruledata"
 )
 
+func TestSSHSyncUsesAppKnownHosts(t *testing.T) {
+	a := testApp(t)
+	for _, kind := range []string{"SSH", "SFTP"} {
+		target := cloudbackup.Target{Kind: kind, Endpoint: "sync.example", User: "demo", KnownHostsFile: "other-file"}
+		if err := a.SaveSyncTarget(t.Context(), target, "", "", SyncTargetOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		prefs, err := a.SyncPreferences()
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved := prefs.Targets[len(prefs.Targets)-1]
+		if saved.KnownHostsFile != "" {
+			t.Fatal("trust path persisted in sync settings")
+		}
+		for _, p := range []cloudbackup.Target{target, saved} {
+			routed, err := a.proxySyncTarget(p)
+			if err != nil || routed.KnownHostsFile != filepath.Join(filepath.Dir(a.path), "known_hosts") {
+				t.Fatalf("%s should use the app data directory: %v", kind, err)
+			}
+		}
+	}
+}
+
 func TestEncryptedBackupRoundTrip(t *testing.T) {
 	a := seedBackupApp(t)
 	preset := profile.WindowSize{Width: 1280, Height: 720}
@@ -277,7 +301,7 @@ func TestWebDAVSyncPreservesUncheckedDataAndDetectsConflicts(t *testing.T) {
 		}, "access-key", "backup-password", SyncTargetOptions{}); err != nil {
 			t.Fatal(err)
 		}
-		if err := app.RunBackupSync(t.Context(), "", "test", "", ""); err != nil {
+		if err := app.RunBackupSync(t.Context(), "", "test", ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -291,7 +315,7 @@ func TestWebDAVSyncPreservesUncheckedDataAndDetectsConflicts(t *testing.T) {
 	}
 	syncApp := func(app *App) {
 		t.Helper()
-		if err := app.RunBackupSync(t.Context(), "", "sync", "", ""); err != nil {
+		if err := app.RunBackupSync(t.Context(), "", "sync", ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -316,7 +340,7 @@ func TestWebDAVSyncPreservesUncheckedDataAndDetectsConflicts(t *testing.T) {
 	if err := b.SetSyncCategories([]string{"nodes", "settings"}); err != nil {
 		t.Fatal(err)
 	}
-	err := b.RunBackupSync(t.Context(), "", "sync", "", "")
+	err := b.RunBackupSync(t.Context(), "", "sync", "")
 	if err == nil || !strings.Contains(err.Error(), "同步冲突") {
 		t.Fatalf("unsynced local preferences should conflict, got %v", err)
 	}
@@ -326,7 +350,7 @@ func TestWebDAVSyncPreservesUncheckedDataAndDetectsConflicts(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("selective sync or conflict unexpectedly wrote remote data %d times", count)
 	}
-	if err := b.RunBackupSync(t.Context(), "", "restore", "", ""); err != nil {
+	if err := b.RunBackupSync(t.Context(), "", "restore", ""); err != nil {
 		t.Fatal(err)
 	}
 	if cfg := b.GetState().Config; cfg.Settings.Appearance != "dark" || cfg.Settings.WindowPreset != remotePreset || cfg.Settings.Port != localPort {

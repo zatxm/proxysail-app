@@ -131,7 +131,7 @@ func BaselineName(p Target) string {
 		p.ID, p.Kind, p.URL, p.Endpoint, p.Bucket, p.File, p.User, p.Region, p.Account, p.API,
 	}
 	if p.FileServer() {
-		parts = append(parts, p.fileServerAddress(), p.HostKey)
+		parts = append(parts, p.fileServerAddress())
 	}
 	return "sync-" + shaText([]byte(strings.Join(parts, "\x00")))[:32] + ".psbak"
 }

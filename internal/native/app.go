@@ -53,7 +53,7 @@ type UI struct {
 	syncPrefs                                    cloudbackup.Preferences
 	syncDraft                                    cloudbackup.Target
 	syncBusy                                     bool
-	syncStatus                                   string
+	syncStatus, syncClass                        string
 	syncAction, syncTarget                       string
 	syncTests                                    map[string]syncProbe
 	nextCloudSync                                time.Time
@@ -91,7 +91,7 @@ type UI struct {
 	testing                                      bool
 	testNotice                                   string
 	savingSettings                               bool
-	err, notice                                  string
+	err, notice, noticeClass                     string
 	fields                                       map[string]*field
 	delays                                       map[string]int64
 	connectedProbe                               context.CancelFunc
@@ -214,7 +214,7 @@ func (u *UI) runJob(fn func() error, apply func(), readState bool) {
 	u.notify()
 	u.version.Add(1)
 	u.err = ""
-	u.notice = ""
+	u.notice, u.noticeClass = "", ""
 	go func() {
 		err := fn()
 		next := update{job: true, err: err, apply: apply}
@@ -252,7 +252,7 @@ func (u *UI) submitSubscription(id string, back bool, save func() (int, error)) 
 				msg += fmt.Sprintf("\n另保留 %d 个仍在使用的节点。", total-count)
 			}
 		}
-		u.popup = &popup{kind: "message", title: "提示", link: msg, previous: u.popup}
+		u.popup = &popup{kind: "message", title: "提示", link: msg, messageClass: "success", previous: u.popup}
 	})
 }
 
@@ -346,7 +346,7 @@ func (u *UI) drain() {
 						next.apply()
 					}
 					if beforePage != u.page || beforeEditor != u.editor || beforeDetail != u.detail {
-						u.notice = ""
+						u.notice, u.noticeClass = "", ""
 					}
 				}
 			}
@@ -397,7 +397,7 @@ func (u *UI) back() {
 		u.field("port").SetText(strconv.Itoa(u.state.Config.Settings.Port))
 	}
 	u.err = ""
-	u.notice = ""
+	u.notice, u.noticeClass = "", ""
 	u.resetScroll = true
 	u.render()
 }
@@ -412,7 +412,7 @@ func (u *UI) navigate(page string) {
 	u.page = page
 	u.confirm = nil
 	u.err = ""
-	u.notice = ""
+	u.notice, u.noticeClass = "", ""
 	u.resetScroll = true
 	u.render()
 }
@@ -730,7 +730,7 @@ func (u *UI) deleteConfirmed() {
 			delete(u.delays, id)
 		}
 		u.confirm = nil
-		u.notice = ""
+		u.notice, u.noticeClass = "", ""
 		if u.page == "home" && u.editor == "" && u.detail == "" {
 			u.nodesDirty = true
 			u.notify()

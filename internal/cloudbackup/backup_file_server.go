@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -52,11 +51,8 @@ func (p Target) validateFileServer() error {
 	if !validRemoteFile(p.File) {
 		return errors.New("请输入有效的远程文件路径")
 	}
-	if p.Kind != "FTP" && p.HostKey != "" {
-		sum, err := base64.RawStdEncoding.DecodeString(strings.TrimPrefix(p.HostKey, "SHA256:"))
-		if !strings.HasPrefix(p.HostKey, "SHA256:") || err != nil || len(sum) != sha256.Size {
-			return errors.New("请输入有效的SSH主机SHA256指纹")
-		}
+	if p.Kind != "FTP" && strings.ContainsAny(host, ",*!|") {
+		return errors.New("请输入主机名或IP地址")
 	}
 	return nil
 }

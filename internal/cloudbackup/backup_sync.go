@@ -31,7 +31,7 @@ type Target struct {
 	API                                      string `json:",omitempty"`
 	AllowHTTP                                bool   `json:",omitempty"`
 	Port                                     int    `json:",omitempty"`
-	HostKey                                  string `json:",omitempty"`
+	KnownHostsFile                           string `json:"-"`
 	KeyFile                                  string `json:",omitempty"`
 	appProxy                                 *url.URL
 	appRoute                                 bool

@@ -60,7 +60,7 @@ func (u *UI) openDNS() {
 func (u *UI) resetDNSDefaults() {
 	u.fillDNS(profile.DefaultDNS())
 	u.err = ""
-	u.notice = ""
+	u.notice, u.noticeClass = "", ""
 	u.render()
 }
 func (u *UI) saveDNS() {
@@ -106,7 +106,11 @@ func (u *UI) saveDNS() {
 	}
 	settings.DNS = &s
 	u.savingSettings = true
-	u.submit(func() error { return u.backend.SaveSettings(settings) }, func() { u.state.Config.Settings = settings; u.back(); u.notice = "DNS设置已保存" })
+	u.submit(func() error { return u.backend.SaveSettings(settings) }, func() {
+		u.state.Config.Settings = settings
+		u.back()
+		u.notice, u.noticeClass = "DNS设置已保存", "success"
+	})
 }
 func (v *nativeView) dnsSwitch(title, key string) *widget {
 	u := v.ui

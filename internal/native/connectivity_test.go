@@ -94,7 +94,7 @@ func TestNativeWindowConnectivityAndFeedback(t *testing.T) {
 	u.submit(func() error { return errors.New("failure fixture") }, nil)
 	waitJob(t, u)
 	pump()
-	if u.popup == nil || u.popup.kind != "message" || u.popup.link != "failure fixture" {
+	if u.popup == nil || u.popup.kind != "message" || u.popup.messageClass != "error" || u.popup.link != "failure fixture" {
 		t.Fatal("failure modal")
 	}
 	u.closePopup()

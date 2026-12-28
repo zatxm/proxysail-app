@@ -69,7 +69,7 @@ func (u *UI) saveFile(export func(string) (string, error)) {
 			}
 			var saved string
 			u.submit(func() error { var err error; saved, err = export(directory); return err },
-				func() { u.notice = "已导出到：\n" + saved })
+				func() { u.notice, u.noticeClass = "已导出到：\n"+saved, "success" })
 		})
 		return
 	}
