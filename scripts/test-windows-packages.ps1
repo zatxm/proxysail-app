@@ -59,6 +59,9 @@ try {
     foreach ($file in @("$install/proxysail-core.exe", "$env:ProgramFiles/ProxySail/TUN/wintun.dll", "$env:ProgramFiles/ProxySail/TUN/proxysail-tun-worker.exe")) {
         if (!(Test-Path $file -PathType Leaf)) { throw "Missing installed file: $file" }
     }
+    $env:PROXYSAIL_CORE_TEST_BINARY = Join-Path $install 'proxysail-core.exe'
+    go test -mod=readonly -count=1 -timeout=2m ./internal/childproc ./internal/coreipc
+    if ($LASTEXITCODE) { throw 'Installed backend test failed' }
     Test-Launch $install $data
 
     $original = Join-Path $temp 'Portable original'

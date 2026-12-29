@@ -34,43 +34,50 @@ env:
   MOBILE_VERSION: ${{ inputs.tag || 'v1.0.0' }}
 
 jobs:
-  tests:
-    name: Go tests
+  prepare:
     runs-on: ubuntu-24.04
+    env:
+      HAS_ANDROID_SIGNING_KEY: ${{ secrets.PROXYSAIL_ANDROID_KEYSTORE_BASE64 != '' }}
     outputs:
       build: ${{ steps.version.outputs.build }}
+      signing: ${{ env.HAS_ANDROID_SIGNING_KEY }}
     steps:
-      - uses: actions/checkout@v6
+      - &checkout
+        uses: actions/checkout@v6
         with:
           ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
       - id: version
         name: Set a build number shared by automatic and manual releases
         run: |
           [[ "$MOBILE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           # Workflow run counters restart when splitting platforms. Count seconds since 2020 UTC.
           echo "build=$(( $(git log -1 --format=%ct) - 1577836800 ))" >> "$GITHUB_OUTPUT"
+
+  tests:
+    name: Go tests
+    needs: [prepare, android-release]
+    # PRs and verification runs skip publishing but still run both test jobs.
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - *checkout
+      - &setup-go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
       - run: CGO_ENABLED=0 go test -mod=readonly -p 1 ./...
 
   android:
-    needs: tests
+    name: Test Android on emulator
+    needs: [prepare, android-release]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
     runs-on: ubuntu-24.04
     env:
-      PROXYSAIL_BUILD_NUMBER: ${{ needs.tests.outputs.build }}
-      HAS_ANDROID_SIGNING_KEY: ${{ secrets.PROXYSAIL_ANDROID_KEYSTORE_BASE64 != '' }}
-    outputs:
-      signing: ${{ env.HAS_ANDROID_SIGNING_KEY }}
+      PROXYSAIL_BUILD_NUMBER: ${{ needs.prepare.outputs.build }}
     steps:
-      - uses: actions/checkout@v6
-        with:
-          ref: ${{ inputs.ref || github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
+      - *checkout
+      - *setup-go
       - &setup-java
         uses: actions/setup-java@v5
         with:
@@ -113,8 +120,8 @@ jobs:
 
   android-release:
     name: Publish Android ${{ matrix.abi }}
-    needs: [tests, android]
-    if: inputs.publish && needs.android.outputs.signing == 'true'
+    needs: prepare
+    if: inputs.publish && needs.prepare.outputs.signing == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -125,17 +132,12 @@ jobs:
           - { arch: arm64, abi: arm64 }
           - { arch: amd64, abi: x86_64 }
     env:
-      PROXYSAIL_BUILD_NUMBER: ${{ needs.tests.outputs.build }}
+      PROXYSAIL_BUILD_NUMBER: ${{ needs.prepare.outputs.build }}
       ANDROID_ARCH: ${{ matrix.arch }}
       APK_ABI: ${{ matrix.abi }}
     steps:
-      - uses: actions/checkout@v6
-        with:
-          ref: ${{ inputs.ref || github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
+      - *checkout
+      - *setup-go
       - *setup-java
       - *setup-android
       - *install-android-tools

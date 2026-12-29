@@ -35,8 +35,12 @@ env:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      app_version: ${{ steps.version.outputs.app_version }}
     steps:
-      - uses: actions/checkout@v6
+      - &checkout
+        uses: actions/checkout@v6
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
@@ -45,13 +49,16 @@ jobs:
           go-version-file: go.mod
           cache-dependency-path: go.sum
       - name: Validate release version
+        id: version
         run: |
           [[ "$RELEASE_TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]
-          echo "PROXYSAIL_VERSION=${BASH_REMATCH[1]}" >> "$GITHUB_ENV"
+          echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+          app_version=$(TZ=Asia/Shanghai git log -1 --format=%cd --date=format-local:%y.%m%d.%H%M%S)
+          [[ "$app_version" =~ ^[0-9]{2}\.[0-9]{4}\.[0-9]{6}$ ]]
+          echo "app_version=$app_version" >> "$GITHUB_OUTPUT"
       - name: Build application
         run: |
           bash scripts/notices.sh
-          TZ=Asia/Shanghai git log -1 --format=%cd --date=format-local:%y.%m%d.%H%M%S > build/app-version.txt
           case "$PLATFORM" in
             Linux) target=linux; suffix= ;;
             Windows) target=windows; suffix=.exe ;;
@@ -60,6 +67,8 @@ jobs:
           bash scripts/build-release.sh "$target" "$ARCH" "build/bin/ProxySail$suffix"
       - name: Prepare Windows driver and portable archive
         if: inputs.platform == 'Windows'
+        env:
+          PROXYSAIL_VERSION: ${{ steps.version.outputs.version }}
         run: bash scripts/package-windows.sh "$ARCH" "$PROXYSAIL_VERSION"
       - uses: actions/upload-artifact@v6
         with:
@@ -68,30 +77,23 @@ jobs:
           if-no-files-found: error
 
   package:
-    name: Package and test ${{ inputs.platform }}/${{ inputs.arch }}
+    name: Package ${{ inputs.platform }}/${{ inputs.arch }}
     needs: build
     runs-on: ${{ inputs.runner }}
+    env:
+      PROXYSAIL_VERSION: ${{ needs.build.outputs.version }}
     steps:
-      - uses: actions/checkout@v6
-        with:
-          ref: ${{ inputs.ref }}
-          persist-credentials: false
+      - *checkout
       - uses: actions/download-artifact@v7
         with:
           name: binary-${{ inputs.platform }}-${{ inputs.arch }}
           path: build/
       - shell: bash
-        run: |
-          echo "PROXYSAIL_VERSION=${RELEASE_TAG#v}" >> "$GITHUB_ENV"
-          read -r app_version < build/app-version.txt
-          [[ "$app_version" =~ ^[0-9]{2}\.[0-9]{4}\.[0-9]{6}$ ]]
-          echo "PROXYSAIL_APP_VERSION=$app_version" >> "$GITHUB_ENV"
-          mkdir -p dist
+        run: mkdir -p dist
       - name: Package Linux
         if: inputs.platform == 'Linux'
         run: |
           chmod +x build/bin/ProxySail build/bin/proxysail-core build/bin/proxysail-tun-worker
-          test "$(build/bin/ProxySail --version)" = "$PROXYSAIL_APP_VERSION"
           mv build/bin/ProxySail build/bin/proxysail
           PROXYSAIL_PACKAGE_PREBUILT=1 bash scripts/package-linux.sh
           case "$ARCH" in
@@ -104,20 +106,6 @@ jobs:
           tar -xzf "$nfpm_archive" -C "$RUNNER_TEMP" nfpm
           "$RUNNER_TEMP/nfpm" package --config packaging/linux/nfpm.yaml --packager rpm --target "dist/proxysail-$PROXYSAIL_VERSION-1.$machine.rpm"
           "$RUNNER_TEMP/nfpm" package --config packaging/linux/nfpm.yaml --packager archlinux --target "dist/proxysail-$PROXYSAIL_VERSION-1-$machine.pkg.tar.zst"
-      - name: Test Linux installers
-        if: inputs.platform == 'Linux'
-        run: bash scripts/test-linux-installers.sh "$ARCH" "$PROXYSAIL_VERSION" "$PROXYSAIL_APP_VERSION"
-      - uses: actions/setup-go@v6
-        if: inputs.platform == 'Windows'
-        with:
-          go-version-file: go.mod
-          cache: false
-      - name: Test background helpers on Windows
-        if: inputs.platform == 'Windows'
-        shell: pwsh
-        run: |
-          $env:PROXYSAIL_CORE_TEST_BINARY = (Resolve-Path 'build/bin/proxysail-core.exe').Path
-          go test -mod=readonly -count=1 -timeout=2m ./internal/childproc ./internal/coreipc
       - name: Package Windows
         if: inputs.platform == 'Windows'
         shell: pwsh
@@ -137,33 +125,12 @@ jobs:
           $iscc = Join-Path $compiler 'ISCC.exe'
           & $iscc "/DVersion=$env:PROXYSAIL_VERSION" "/DArchitecture=$arch" "/DCPU=$env:CPU" packaging/windows/proxysail.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Test Windows setup and portable archive
-        if: inputs.platform == 'Windows'
-        shell: pwsh
-        env:
-          CPU: ${{ inputs.arch }}
-        run: |
-          $name = "ProxySail-$env:PROXYSAIL_VERSION-windows-$env:CPU"
-          ./scripts/test-windows-packages.ps1 -Setup "dist/$name-setup.exe" -Portable "build/$name-portable.zip" -Arch $env:CPU -Version $env:PROXYSAIL_APP_VERSION
-          Move-Item -LiteralPath "build/$name-portable.zip" -Destination dist/
+          Move-Item -LiteralPath "build/ProxySail-$env:PROXYSAIL_VERSION-windows-$env:CPU-portable.zip" -Destination dist/
       - name: Package macOS
         if: inputs.platform == 'macOS'
         run: |
           chmod +x build/bin/ProxySail build/bin/proxysail-core build/bin/proxysail-tun-worker
-          test "$(build/bin/ProxySail --version)" = "$PROXYSAIL_APP_VERSION"
           bash packaging/macos/package.sh "$ARCH"
-      - name: Test macOS installer
-        if: inputs.platform == 'macOS'
-        run: |
-          if [[ $ARCH == amd64 ]]; then machine=x86_64; else machine=arm64; fi
-          test "$(uname -m)" = "$machine"
-          sudo installer -pkg "dist/ProxySail-$PROXYSAIL_VERSION-macos-$ARCH.pkg" -target /
-          app=/Applications/ProxySail.app
-          codesign --verify --strict "$app"
-          test "$(lipo -archs "$app/Contents/MacOS/ProxySail")" = "$machine"
-          test -x "$app/Contents/MacOS/proxysail-core"
-          test -x /Library/PrivilegedHelperTools/org.proxysail.tun
-          test "$("$app/Contents/MacOS/ProxySail" --version)" = "$PROXYSAIL_APP_VERSION"
       - uses: actions/upload-artifact@v6
         with:
           name: installers-${{ inputs.platform }}-${{ inputs.arch }}
@@ -184,11 +151,12 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v7
+      - &download-installers
+        uses: actions/download-artifact@v7
         with:
           name: installers-${{ inputs.platform }}-${{ inputs.arch }}
           path: dist
-      - name: Upload only this target's tested installers
+      - name: Upload this target's installers
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -222,3 +190,44 @@ jobs:
     uses: ./.github/workflows/release-checksums.yml
     with:
       tag: ${{ inputs.tag }}
+
+  test:
+    name: Test ${{ inputs.platform }}/${{ inputs.arch }}
+    needs: [build, package, publish]
+    # The publish job is skipped in verify-only runs.
+    if: ${{ !cancelled() && needs.package.result == 'success' }}
+    runs-on: ${{ inputs.runner }}
+    env:
+      PROXYSAIL_VERSION: ${{ needs.build.outputs.version }}
+      PROXYSAIL_APP_VERSION: ${{ needs.build.outputs.app_version }}
+    steps:
+      - *checkout
+      - *download-installers
+      - name: Test Linux installers
+        if: inputs.platform == 'Linux'
+        run: bash scripts/test-linux-installers.sh "$ARCH" "$PROXYSAIL_VERSION" "$PROXYSAIL_APP_VERSION"
+      - uses: actions/setup-go@v6
+        if: inputs.platform == 'Windows'
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Test Windows setup and portable archive
+        if: inputs.platform == 'Windows'
+        shell: pwsh
+        env:
+          CPU: ${{ inputs.arch }}
+        run: |
+          $name = "ProxySail-$env:PROXYSAIL_VERSION-windows-$env:CPU"
+          ./scripts/test-windows-packages.ps1 -Setup "dist/$name-setup.exe" -Portable "dist/$name-portable.zip" -Arch $env:CPU -Version $env:PROXYSAIL_APP_VERSION
+      - name: Test macOS installer
+        if: inputs.platform == 'macOS'
+        run: |
+          if [[ $ARCH == amd64 ]]; then machine=x86_64; else machine=arm64; fi
+          test "$(uname -m)" = "$machine"
+          sudo installer -pkg "dist/ProxySail-$PROXYSAIL_VERSION-macos-$ARCH.pkg" -target /
+          app=/Applications/ProxySail.app
+          codesign --verify --strict "$app"
+          test "$(lipo -archs "$app/Contents/MacOS/ProxySail")" = "$machine"
+          test -x "$app/Contents/MacOS/proxysail-core"
+          test -x /Library/PrivilegedHelperTools/org.proxysail.tun
+          test "$("$app/Contents/MacOS/ProxySail" --version)" = "$PROXYSAIL_APP_VERSION"

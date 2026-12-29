@@ -61,11 +61,6 @@ jobs:
           persist-credentials: false
       - id: source
         run: echo "ref=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-      - name: Test application
-        run: go test -mod=readonly ./...
 
   prepare-release:
     needs: prepare
@@ -151,3 +146,18 @@ jobs:
       ref: ${{ needs.prepare.outputs.ref }}
       publish: ${{ !inputs.verify_only }}
     secrets: inherit
+
+  tests:
+    name: Go tests
+    needs: [prepare, linux, windows, macos]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && inputs.platform != 'android' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: go test -mod=readonly ./...
