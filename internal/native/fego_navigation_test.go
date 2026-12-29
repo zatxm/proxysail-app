@@ -167,9 +167,12 @@ func TestFegoHomeUsesViewport(t *testing.T) {
 	for _, size := range []struct {
 		width, height int
 		mobile        bool
-	}{{1160, 800, false}, {minWindowWidth, minWindowHeight, false}, {800, 560, false}, {390, 620, true}} {
+	}{{1160, 800, false}, {minWindowWidth, minWindowHeight, false}, {800, 560, false}, {390, 620, true}, {320, 640, true}} {
 		t.Run(fmt.Sprintf("%dx%d", size.width, size.height), func(t *testing.T) {
 			u := testUI(t)
+			if size.width == 320 {
+				u.state.Config.Settings.Language = "en"
+			}
 			u.state.Config.Subscriptions = []profile.Subscription{{ID: "feed", Name: "Feed"}}
 			u.expanded["feed"] = true
 			for i := range pageSize + 18 {
@@ -197,6 +200,11 @@ func TestFegoHomeUsesViewport(t *testing.T) {
 			v.tester.Width, v.tester.Height = size.width, size.height
 			v.tester.Send(fego.Event{Kind: fego.Resize})
 			checkHomeAlignment(t, v)
+			more := homeMore(t, v).pointer.Bounds()
+			field := v.inputs["search"].parent.pointer.Bounds()
+			if more.X+more.W > field.X+field.W {
+				t.Fatalf("toolbar actions clipped: more=%v search=%v", more, field)
+			}
 			scroll := v.nodeScroll.pointer.Bounds()
 			nodes := v.nodeContainer.pointer.Bounds()
 			if scroll.X+scroll.W-(nodes.X+nodes.W) < scrollbarGutter {
@@ -339,7 +347,7 @@ func TestNavigationFillsCorners(t *testing.T) {
 		u.view = v
 		v.buildRoot()
 		defer v.dispose()
-		for _, theme := range []string{"apricot", "dark"} {
+		for _, theme := range []string{"warm-paper", "dark"} {
 			u.state.Config.Settings.Appearance = theme
 			v.applyTheme()
 			v.render()

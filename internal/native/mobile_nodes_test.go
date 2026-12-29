@@ -14,8 +14,8 @@ func TestExpandSubscriptionScrollAndCollapse(t *testing.T) {
 		t.Run(fmt.Sprintf("mobile=%t", mobile), func(t *testing.T) {
 			u := testUI(t)
 			c := &u.state.Config
-			c.Settings.Appearance = "apricot"
-			c.Subscriptions = []profile.Subscription{{ID: "feed", Name: "Feed"}}
+			c.Settings.Appearance = "quiet-light"
+			c.Subscriptions = []profile.Subscription{{ID: "feed", Name: "Feed", TotalBytes: 100000000000}}
 			c.Nodes = []profile.Node{{ID: "local", Name: "Local", Type: "ss"}}
 			c.Selected = "local"
 			for i := range 216 {
@@ -33,10 +33,18 @@ func TestExpandSubscriptionScrollAndCollapse(t *testing.T) {
 			}
 			v.tester.Send(fego.Event{Kind: fego.Resize})
 			var feed *widget
+			var counts []float32
 			for _, w := range v.widgets {
+				if hasClass(w.classes, "node-count") {
+					b := w.pointer.Bounds()
+					counts = append(counts, b.X+b.W/2)
+				}
 				if w.text == "Feed" && hasClass(w.classes, "disclosure") {
 					feed = w
 				}
+			}
+			if len(counts) != 2 || counts[0] != counts[1] {
+				t.Fatalf("local and subscription counts must align: %v", counts)
 			}
 			if feed == nil {
 				t.Fatal("missing subscription")

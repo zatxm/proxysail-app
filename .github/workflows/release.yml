@@ -15,7 +15,7 @@ on:
       platform:
         description: Platform to package
         type: choice
-        options: [all, linux, windows, macos, android, ios]
+        options: [all, linux, windows, macos, android]
         default: all
       verify_only:
         description: Build and test without publishing
@@ -140,14 +140,13 @@ jobs:
       ref: ${{ needs.prepare.outputs.ref }}
       publish: ${{ !inputs.verify_only }}
 
-  mobile:
-    if: github.event_name == 'workflow_dispatch' && contains(fromJSON('["all","android","ios"]'), inputs.platform)
+  android:
+    if: github.event_name == 'workflow_dispatch' && (inputs.platform == 'all' || inputs.platform == 'android')
     needs: [prepare, prepare-release]
     permissions:
       contents: write
     uses: ./.github/workflows/mobile.yml
     with:
-      platform: ${{ inputs.platform }}
       tag: ${{ inputs.tag }}
       ref: ${{ needs.prepare.outputs.ref }}
       publish: ${{ !inputs.verify_only }}

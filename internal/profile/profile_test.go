@@ -41,6 +41,20 @@ func TestImport(t *testing.T) {
 	}
 }
 
+func TestUnavailableThemeFallsBackWhenLoading(t *testing.T) {
+	c := Default()
+	c.Settings.Appearance = "unknown"
+	if c.Settings.Validate() == nil {
+		t.Fatal("cannot select an unknown theme")
+	}
+	if err := c.ValidateSnapshot(); err != nil {
+		t.Fatal(err)
+	}
+	if c.Settings.Appearance != Default().Settings.Appearance {
+		t.Fatalf("unexpected fallback theme %q", c.Settings.Appearance)
+	}
+}
+
 func TestLoadMigratesLegacyAutoSelectToSelectedGroup(t *testing.T) {
 	c := Default()
 	c.Settings.LegacyAutoSelect = true

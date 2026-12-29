@@ -67,10 +67,13 @@ func TestPhoneThemeChoices(t *testing.T) {
 			break
 		}
 	}
-	if theme == nil || len(theme.options) != 20 || len(themeColors) != 20 {
+	if theme == nil || len(theme.options) != 12 || len(themeColors) != len(theme.options) {
 		t.Fatal("missing or duplicate theme choices")
 	}
-	for _, opt := range theme.options {
+	for i, opt := range theme.options {
+		if darkColor(proxysailTheme(opt.value).Background) != (i%2 == 1) {
+			t.Fatalf("expected light/dark pairs, got %s at index %d", opt.value, i)
+		}
 		if i18n.Text("en", opt.label) == opt.label {
 			t.Fatalf("missing translation for %s", opt.label)
 		}

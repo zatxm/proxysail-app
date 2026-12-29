@@ -134,6 +134,10 @@ func (w *widget) style() {
 		e.Padding(0, scrollbarGutter, 0, 0)
 	case is("editor-content"):
 		e.Padding(0, 14, 0, 0)
+	case is("node-group-header"):
+		e.Padding(3, 16).Clip()
+	case is("node-count"):
+		e.Center().MinWidth(38).Padding(3, 8).Background(t.Raised).Radius(11)
 	case is("group-row"):
 		e.MinHeight(62).Padding(9, 16).Clip()
 	case is("routing-file-row") || is("home-node-row"):
@@ -286,6 +290,9 @@ func (w *widget) style() {
 		}
 		if is("row-button") {
 			fg = t.Text
+		}
+		if is("disclosure-open") {
+			w.buttonCaption.Bold()
 		}
 		if !w.enabled && !w.loading {
 			fg, w.iconColor = t.Muted, t.Muted

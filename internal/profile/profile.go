@@ -530,6 +530,10 @@ func (c *Config) ValidateSnapshot() error {
 	c.Settings.TestMethod = ""
 	c.Settings.SpeedURLs = nil
 	c.Settings.TestURLs = nil
+	// An unavailable theme must not prevent startup or restoring a backup.
+	if c.Settings.Appearance != "" && !appearance.Valid(c.Settings.Appearance) {
+		c.Settings.Appearance = ""
+	}
 	// Normalize limits accepted by earlier releases without rewriting the profile on disk.
 	if d := c.Settings.DNS; d != nil {
 		if d.Timeout > 30 && d.Timeout <= 60 {

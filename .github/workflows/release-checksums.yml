@@ -25,7 +25,7 @@ jobs:
         run: |
           release_id=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" --jq .id)
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$release_id/assets" --jq '
-            .[] | select(.state == "uploaded" and (.name | test("^(proxysail[-_]|ProxySail-).+\\.(apk|ipa|deb|rpm|pkg|tar\\.gz|pkg\\.tar\\.zst|exe|zip)$")))
+            .[] | select(.state == "uploaded" and (.name | test("^(proxysail[-_]|ProxySail-).+\\.(apk|deb|rpm|pkg|tar\\.gz|pkg\\.tar\\.zst|exe|zip)$")))
             | select(.digest != null and (.digest | test("^sha256:[a-f0-9]{64}$")))
             | "\(.digest | sub("^sha256:"; ""))  \(.name)"
           ' | LC_ALL=C sort -k2 > SHA256SUMS

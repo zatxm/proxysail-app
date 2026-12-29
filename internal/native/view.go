@@ -150,7 +150,10 @@ func (v *nativeView) selectField(title, current string, options []option, change
 }
 func (v *nativeView) icon(name string) *widget { return v.create("icon", props{text: name}) }
 
-const pageGap = 22
+const (
+	pageGap = 22
+	homeGap = 14
+)
 
 func (v *nativeView) buildRoot() {
 	u := v.ui
@@ -269,8 +272,10 @@ func (v *nativeView) render() {
 	homeNodes := u.page == "home" && u.editor == "" && u.detail == ""
 	if homeNodes {
 		v.main.setClasses("main home")
+		v.body.pointer.Gap(homeGap)
 	} else {
 		v.main.setClasses("main")
+		v.body.pointer.Gap(pageGap)
 	}
 	customRules := u.page == "rules" && u.editor == ""
 	routingControl := u.detail == "routing-control" && u.editor == ""
@@ -492,10 +497,15 @@ func (v *nativeView) home() {
 	connection := v.box("", true, 6, false, v.connection, v.power)
 	route := v.selectWidget(u.state.Config.Settings.Mode, modes, true, func(mode string) { blurFocus(); u.settings(mode) })
 	v.routing = route
-	route.setClasses("compact")
-	routing := v.box("", true, 6, false, v.label("代理", "field-label toolbar-label"), route)
-	settings := v.box("", true, 14, false, connection, routing)
-	if !v.mobile {
+	settings := v.box("", true, 14, true, connection)
+	if v.mobile {
+		settings.pointer.Gap(8)
+		route.setExpand(true)
+		route.setFieldTitle("代理")
+		v.pack(settings, route)
+	} else {
+		route.setClasses("compact")
+		v.pack(settings, v.box("", true, 6, false, v.label("代理", "field-label toolbar-label"), route))
 		addToggle := func(title, hint string, get func(*profile.Settings) *bool) {
 			button := v.settingToggle(title, func() bool { return *get(&u.state.Config.Settings) }, func(on bool) {
 				u.changeSettings(func(s *profile.Settings) { *get(s) = on })
@@ -522,17 +532,18 @@ func (v *nativeView) home() {
 		}
 		return append(entries, menuEntry{"导入", u.importNodes})
 	})
-	nodeToolbar := v.box("home-toolbar", true, 4, false, settings, v.spacer(), addButton, more)
+	nodeToolbar := v.box("home-toolbar", true, 4, false, settings, addButton, more)
 	searchField := v.searchBox("search", "搜索节点", func() {
 		u.scrollTarget = &scrollPosition{}
 		u.nodesDirty = true
 		u.notify()
 	})
+	v.inputs["search"].setPlaceholder("搜索节点")
 	v.nodeContainer = v.box("", false, nodeGroupGap, false)
 	v.nodeScroll = v.create("scroll", props{classes: "scroll-gutter", expand: true})
 	v.pack(v.nodeScroll, v.nodeContainer)
 	// Reserve the same gutter above the list even when all groups are collapsed.
-	fixed := v.box("scroll-gutter", false, pageGap, false, nodeToolbar, searchField)
+	fixed := v.box("scroll-gutter", false, homeGap, false, nodeToolbar, searchField)
 	v.nodeViewport = v.box("", false, 0, true, v.nodeScroll)
 	v.pack(v.body, fixed, v.nodeViewport)
 	v.renderNodes()
@@ -653,24 +664,39 @@ func (v *nativeView) buildNodeCards(entries []mobileNodeEntry) {
 
 func (v *nativeView) homeGroupHeader(g profile.Subscription, count int, expanded bool) *widget {
 	u := v.ui
-	title := plainNodeName(g.Name)
-	if info := subscriptionSummary(g, time.Now()); info != "" {
-		title += "\n" + info
+	kind := "row-button disclosure wrap"
+	if expanded {
+		kind += " disclosure-open"
 	}
-	groupButton := v.button(title, func() string {
-		if expanded {
-			return "row-button disclosure disclosure-open wrap"
-		}
-		return "row-button disclosure wrap"
-	}(), false, false, func() { u.expanded[g.ID] = !u.expanded[g.ID]; u.nodesDirty = true; u.notify() })
+	groupButton := v.button(plainNodeName(g.Name), kind, false, false, func() { u.expanded[g.ID] = !u.expanded[g.ID]; u.nodesDirty = true; u.notify() })
 	groupButton.raw = g.ID != ""
 	groupButton.localize()
+	groupButton.pointer.Children(groupButton.activityIcon)
+	if v.mobile {
+		groupButton.pointer.Gap(11)
+	} else {
+		icon := "rss"
+		if g.ID == "" {
+			icon = "folder"
+		}
+		groupButton.pointer.Append(ui.Canvas(18, 18, func(p *ui.Painter) { groupButton.paintLineIcon(p, icon) }))
+	}
+	caption := groupButton.buttonCaption
+	if info := subscriptionSummary(g, time.Now()); info != "" {
+		caption = ui.Column(caption, ui.WrappedText(info).FontSize(groupButton.font(12)).Muted()).Gap(2).Grow(1)
+	}
+	groupButton.pointer.Append(caption)
 	auto := v.icon("auto")
 	auto.setTooltip("已开启自动选择")
 	auto.update = func() { auto.setVisible(u.state.Config.Settings.AutoSelectEnabled(g.ID)) }
 	auto.update()
-	header := v.box("group-row", true, 8, false, groupButton, v.label(fmt.Sprintf("%d 个", count), "help inline-text"), auto)
-	if g.ID != "" {
+	badge := v.box("node-count", true, 0, false, v.label(strconv.Itoa(count), "help"))
+	badge.setTooltip(fmt.Sprintf("%d 个", count))
+	header := v.box("group-row node-group-header", true, 8, false, groupButton, auto, badge)
+	test := func() { u.testGroupNodes(g.ID) }
+	if g.ID == "" {
+		v.pack(header, v.button("延迟测试", "link icon-only icon-test", false, false, test))
+	} else {
 		v.pack(header, v.button("更新订阅", "link icon-only icon-refresh", true, false, func() {
 			u.submitSubscription(g.ID, false, func(r *profile.ImportReport) (int, error) { return u.backend.RefreshSubscription(g.ID, r) })
 		}))
@@ -682,7 +708,7 @@ func (v *nativeView) homeGroupHeader(g profile.Subscription, count int, expanded
 		}
 		entries := []menuEntry{{autoLabel, func() { u.toggleAutoSelect(g.ID) }}}
 		if count != 0 {
-			entries = append(entries, menuEntry{"延迟测试", func() { u.testGroupNodes(g.ID) }})
+			entries = append(entries, menuEntry{"延迟测试", test})
 		}
 		if g.ID == "" {
 			return append(entries, menuEntry{"删除节点", func() { u.confirm = &deletion{kind: "localnodes"}; u.notify() }})
@@ -730,6 +756,10 @@ func (v *nativeView) homeNodeRow(n profile.Node, last, local bool) (row, delay *
 		delay.setText(text)
 	}
 	row = v.box("node-row home-node-row", true, 8, false)
+	if !v.mobile {
+		// Align flagged node names with the group title after the two header icons.
+		row.content.Padding(11, 16, 11, 37)
+	}
 	if code := profile.NodeFlagCountry(n.Flag); code != "" {
 		v.pack(row, v.countryIcon(code))
 	}

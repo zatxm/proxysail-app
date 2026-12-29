@@ -1,11 +1,11 @@
-name: Build mobile apps
+name: Build Android APKs
 
 on:
   pull_request:
     paths:
       - 'cmd/**'
       - 'internal/**'
-      - 'mobile/**'
+      - 'mobile/android/**'
       - 'packaging/**'
       - 'scripts/build-mobile.sh'
       - 'scripts/test-android.py'
@@ -13,13 +13,9 @@ on:
       - 'go.sum'
       - '.github/workflows/mobile.yml'
       - '.github/workflows/release-android.yml'
-      - '.github/workflows/release-ios.yml'
   workflow_dispatch:
   workflow_call:
     inputs:
-      platform:
-        type: string
-        required: true
       tag:
         type: string
         required: true
@@ -60,7 +56,6 @@ jobs:
       - run: CGO_ENABLED=0 go test -mod=readonly -p 1 ./...
 
   android:
-    if: inputs.platform != 'ios'
     needs: tests
     runs-on: ubuntu-24.04
     env:
@@ -176,123 +171,6 @@ jobs:
   android-checksums:
     needs: android-release
     if: ${{ !cancelled() && inputs.publish && needs.android-release.result != 'skipped' }}
-    permissions:
-      contents: write
-    uses: ./.github/workflows/release-checksums.yml
-    with:
-      tag: ${{ inputs.tag }}
-
-  ios:
-    if: inputs.platform != 'android'
-    needs: tests
-    runs-on: macos-26
-    outputs:
-      package: ${{ steps.sign.outputs.package || steps.unsigned.outputs.package }}
-    env:
-      PROXYSAIL_BUILD_NUMBER: ${{ needs.tests.outputs.build }}
-      HAS_IOS_SIGNING_KEY: ${{ secrets.PROXYSAIL_IOS_P12_BASE64 != '' }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          ref: ${{ inputs.ref || github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-      - name: Build iOS app and start it on an iPhone simulator
-        run: |
-          set -euo pipefail
-          export PROXYSAIL_VERSION="${MOBILE_VERSION#v}"
-          APPLE_SDK=iphonesimulator bash scripts/build-mobile.sh ios dist/ProxySail-iOS-Simulator.ipa
-          unzip -q dist/ProxySail-iOS-Simulator.ipa -d "$RUNNER_TEMP/proxysail-simulator"
-          device=$(xcrun simctl list devices available -j | python3 -c '
-          import json, sys
-          devices = json.load(sys.stdin)["devices"]
-          print(next(d["udid"] for runtime in sorted(devices, reverse=True) if "iOS" in runtime for d in devices[runtime] if d["isAvailable"] and d["name"].startswith("iPhone")))
-          ')
-          xcrun simctl boot "$device"
-          trap 'xcrun simctl shutdown "$device" || true' EXIT
-          xcrun simctl bootstatus "$device" -b
-          xcrun simctl install "$device" "$RUNNER_TEMP/proxysail-simulator/Payload/ProxySail.app"
-          xcrun simctl launch "$device" org.proxysail.mobile
-          data=$(xcrun simctl get_app_container "$device" org.proxysail.mobile data)
-          for _ in {1..20}; do
-            if test -s "$data/Library/Application Support/proxysail/config.json"; then break; fi
-            sleep 1
-          done
-          test -s "$data/Library/Application Support/proxysail/config.json"
-          xcrun simctl io "$device" screenshot dist/iPhone-Simulator.png
-      - name: Build signed iPhone release
-        id: sign
-        if: (inputs.publish || (github.event_name == 'workflow_dispatch' && !inputs.tag)) && env.HAS_IOS_SIGNING_KEY == 'true'
-        env:
-          RELEASE_IOS_CERT: ${{ secrets.PROXYSAIL_IOS_P12_BASE64 }}
-          IOS_CERT_PASSWORD: ${{ secrets.PROXYSAIL_IOS_P12_PASSWORD }}
-          IOS_APP_PROFILE_BASE64: ${{ secrets.PROXYSAIL_IOS_APP_PROFILE_BASE64 }}
-          IOS_TUNNEL_PROFILE_BASE64: ${{ secrets.PROXYSAIL_IOS_TUNNEL_PROFILE_BASE64 }}
-          PROXYSAIL_MOBILE_ID: ${{ vars.PROXYSAIL_IOS_BUNDLE_ID || 'org.proxysail.mobile' }}
-        run: |
-          set -euo pipefail
-          export PROXYSAIL_VERSION="${MOBILE_VERSION#v}"
-          export IOS_APP_PROFILE="$RUNNER_TEMP/proxysail-app.mobileprovision"
-          export IOS_TUNNEL_PROFILE="$RUNNER_TEMP/proxysail-tunnel.mobileprovision"
-          cert="$RUNNER_TEMP/proxysail.p12"
-          keychain="$RUNNER_TEMP/proxysail-signing.keychain-db"
-          trap 'security delete-keychain "$keychain" || true; rm -f "$cert" "$IOS_APP_PROFILE" "$IOS_TUNNEL_PROFILE"' EXIT
-          umask 077
-          printf '%s' "$RELEASE_IOS_CERT" | base64 -D > "$cert"
-          printf '%s' "$IOS_APP_PROFILE_BASE64" | base64 -D > "$IOS_APP_PROFILE"
-          printf '%s' "$IOS_TUNNEL_PROFILE_BASE64" | base64 -D > "$IOS_TUNNEL_PROFILE"
-          password=$(openssl rand -hex 20)
-          security create-keychain -p "$password" "$keychain"
-          security unlock-keychain -p "$password" "$keychain"
-          security list-keychains -d user -s "$keychain"
-          security import "$cert" -P "$IOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain"
-          IOS_IDENTITY=$(security find-identity -p codesigning -v "$keychain" | awk '$1 == "1)" { print $2; exit }')
-          export IOS_IDENTITY
-          package="dist/ProxySail-$PROXYSAIL_VERSION-iOS.ipa"
-          APPLE_SDK=iphoneos bash scripts/build-mobile.sh ios "$package"
-          echo "package=$package" >> "$GITHUB_OUTPUT"
-      - name: Build unsigned iPhone IPA
-        id: unsigned
-        if: steps.sign.outcome == 'skipped'
-        env:
-          PROXYSAIL_MOBILE_ID: ${{ vars.PROXYSAIL_IOS_BUNDLE_ID || 'org.proxysail.mobile' }}
-        run: |
-          set -euo pipefail
-          export PROXYSAIL_VERSION="${MOBILE_VERSION#v}"
-          package="dist/ProxySail-$PROXYSAIL_VERSION-iOS-unsigned.ipa"
-          APPLE_SDK=iphoneos IOS_UNSIGNED=1 bash scripts/build-mobile.sh ios "$package"
-          echo "package=$package" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v6
-        with:
-          name: proxysail-ios
-          path: |
-            dist/*.ipa
-            dist/iPhone-Simulator.png
-          if-no-files-found: error
-
-  publish-ios:
-    name: Publish iOS
-    needs: ios
-    if: inputs.publish && needs.ios.outputs.package != ''
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v7
-        with:
-          name: proxysail-ios
-          path: dist
-      - name: Attach IPA to the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PACKAGE: ${{ needs.ios.outputs.package }}
-        run: gh release upload "$MOBILE_VERSION" "$PACKAGE" --repo "$GITHUB_REPOSITORY" --clobber
-
-  ios-checksums:
-    needs: publish-ios
     permissions:
       contents: write
     uses: ./.github/workflows/release-checksums.yml

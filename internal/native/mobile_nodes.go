@@ -8,7 +8,7 @@ import (
 	"github.com/zatxm/proxysail-app/internal/profile"
 )
 
-const nodeGroupGap = 18
+const nodeGroupGap = 10
 
 type mobileNodeEntry struct {
 	group       *profile.Subscription
@@ -157,7 +157,7 @@ func (v *nativeView) containsWidget(w *widget) bool {
 func (v *nativeView) refreshMobileNodeRow(row visibleNodeRow) {
 	u := v.ui
 	for _, w := range row.widgets {
-		w.setLoading(u.busy && w.id == u.busyControl)
+		w.setLoading(u.busy && w.id == u.busyControl || u.testing && w.id == u.testControl)
 		if w.update != nil && !u.busy {
 			w.update()
 		}
