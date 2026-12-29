@@ -137,7 +137,8 @@ func (w *widget) style() {
 	case is("node-group-header"):
 		e.Padding(3, 16).Clip()
 	case is("node-count"):
-		e.Center().MinWidth(38).Padding(3, 8).Background(t.Raised).Radius(11)
+		// Reserve the same column for all groups, up to the six-digit node limit.
+		e.Center().Width(56).Padding(3, 0).Background(t.Raised).Radius(11)
 	case is("group-row"):
 		e.MinHeight(62).Padding(9, 16).Clip()
 	case is("routing-file-row") || is("home-node-row"):

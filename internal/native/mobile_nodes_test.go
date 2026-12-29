@@ -6,8 +6,35 @@ import (
 	"testing"
 
 	"github.com/zatxm/fego/v26"
+	"github.com/zatxm/fego/v26/ui"
 	"github.com/zatxm/proxysail-app/internal/profile"
 )
+
+func TestHomeCountColumnFitsLargestSubscription(t *testing.T) {
+	v := &nativeView{ui: testUI(t), widgets: map[int]*widget{}}
+	local := v.homeGroupHeader(profile.Subscription{Name: "Local"}, 1, false)
+	feed := v.homeGroupHeader(profile.Subscription{ID: "feed", Name: "Feed"}, profile.MaxNodes, false)
+	tester := ui.NewTester(ui.Column(local.pointer, feed.pointer), 640, 320)
+	defer tester.Close()
+	for _, scale := range []float32{1, 1.25, 1.5, 2} {
+		tester.Scale = scale
+		tester.Send(fego.Event{Kind: fego.Resize})
+		var widths []float32
+		for _, w := range v.widgets {
+			if w.parent == nil || !hasClass(w.parent.classes, "node-count") {
+				continue
+			}
+			label, badge := w.pointer.Bounds(), w.parent.pointer.Bounds()
+			if label.W == 0 || label.X < badge.X || label.X+label.W > badge.X+badge.W {
+				t.Fatalf("count outside badge at scale %g: %v in %v", scale, label, badge)
+			}
+			widths = append(widths, badge.W)
+		}
+		if len(widths) != 2 || widths[0] != widths[1] {
+			t.Fatalf("count column widths at scale %g: %v", scale, widths)
+		}
+	}
+}
 
 func TestExpandSubscriptionScrollAndCollapse(t *testing.T) {
 	for _, mobile := range []bool{false, true} {
