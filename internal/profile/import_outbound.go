@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -144,7 +145,8 @@ func (report *ImportReport) parseOutboundConfig(doc map[string]any, outbounds []
 	var nodes []Node
 	aliases := map[string]string{}
 	var groupDocs []any
-	if rules != nil {
+	pending := map[int]dialerRef{}
+	if rules != nil || slices.ContainsFunc(outbounds, func(item any) bool { o, _ := item.(map[string]any); return o["detour"] != nil }) {
 		for _, item := range outbounds {
 			o, ok := item.(map[string]any)
 			if !ok {
@@ -178,6 +180,12 @@ func (report *ImportReport) parseOutboundConfig(doc map[string]any, outbounds []
 				groupDocs = append(groupDocs, group)
 			}
 		}
+	}
+	if rules != nil && oversizedClashGroup(groupDocs) {
+		report.RulesSkipped = true
+		rules = nil
+	}
+	if rules != nil {
 		for _, item := range groupDocs {
 			g := item.(map[string]any)
 			members := mapList(g, "proxies")
@@ -210,7 +218,7 @@ func (report *ImportReport) parseOutboundConfig(doc map[string]any, outbounds []
 			continue
 		}
 		name := mapString(o, "tag")
-		if mapString(o, "protocol") != "" {
+		if mapString(o, "type") == "" && mapString(o, "protocol") != "" {
 			converted, err := report.parseV2Outbound(o, name, i+1)
 			if len(converted) == 0 {
 				report.exclude(name)
@@ -221,11 +229,18 @@ func (report *ImportReport) parseOutboundConfig(doc map[string]any, outbounds []
 			}
 			nodes = append(nodes, converted...)
 		} else {
+			via, _ := o["detour"].(string)
+			if via != "" {
+				delete(o, "detour")
+			}
 			node, err := parseSingOutbound(o, name)
 			if err != nil {
 				report.exclude(name)
 				report.Skip(fmt.Errorf("出站 %d：%w", i+1, err))
 				continue
+			}
+			if via != "" {
+				pending[len(nodes)] = dialerRef{i + 1, via}
 			}
 			nodes = append(nodes, node)
 		}
@@ -233,6 +248,7 @@ func (report *ImportReport) parseOutboundConfig(doc map[string]any, outbounds []
 			return nil, fmt.Errorf("一次最多导入 %d 个节点", limit)
 		}
 	}
+	nodes = report.resolveDialers(nodes, pending, groupDocs)
 	if len(nodes) == 0 {
 		if report.Skipped > 0 {
 			return nil, report.NoNodes()
@@ -367,17 +383,17 @@ func parseSingOutbound(o map[string]any, name string) (Node, error) {
 	if kind == "hysteria2" {
 		allowed = append(allowed, "server_ports", "hop_interval", "hop_interval_max")
 	}
-	if err := normalizeIdleMap(o, kind); err != nil {
+	if err := normalizeHysteriaMap(o, kind); err != nil {
 		return Node{}, err
 	}
-	if err := unsupportedKeys(o, allowed...); err != nil {
+	if kind == "hysteria" {
+		allowed = append(allowed, "protocol")
+	}
+	if err := normalizeIdleMap(o, kind); err != nil {
 		return Node{}, err
 	}
 	if _, ok := ProtocolByID(kind); !ok {
 		return Node{}, fmt.Errorf("不支持的出站类型 %s", kind)
-	}
-	if mapString(o, "detour") != "" {
-		return Node{}, errors.New("暂不支持导入带 detour 的出站")
 	}
 	server := mapString(o, "server")
 	port, _ := strconv.Atoi(mapString(o, "server_port"))
@@ -385,6 +401,20 @@ func parseSingOutbound(o map[string]any, name string) (Node, error) {
 		name = server
 	}
 	n := Node{ID: ID(), Type: kind, Name: name, Server: server, Port: port, Password: mapString(o, "password")}
+	if err := importLinkOptions(&n, func(key string) string {
+		v := mapString(o, key)
+		delete(o, key)
+		return v
+	}); err != nil {
+		return Node{}, err
+	}
+	if err := unsupportedKeys(o, allowed...); err != nil {
+		return Node{}, err
+	}
+	if kind == "hysteria" {
+		put(&n, "protocol", o["protocol"])
+		put(&n, "obfs", o["obfs"])
+	}
 	if tcp || udp {
 		n.UDPOnly = udp && !tcp
 		n.SetOption("udp", udp)

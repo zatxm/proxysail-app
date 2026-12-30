@@ -445,3 +445,71 @@ func TestImportExportNodeBundle(t *testing.T) {
 		t.Fatalf("mixed local and remote import: %d %v %+v", count, err, report)
 	}
 }
+
+func TestSubscriptionRefreshWithConvertedAliases(t *testing.T) {
+	a := testApp(t)
+	var updated atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if updated.Load() {
+			fmt.Fprint(w, "proxies: [{name: one, type: hysteria, server: 127.0.0.1, port: 443, auth_str: new, up: 11 Mbps, down: 55 Mbps, tls: true, sub_tag: batch, x-toolall-mihomo: true}]")
+			return
+		}
+		fmt.Fprint(w, "proxies: [{name: one, type: hysteria, server: 127.0.0.1, port: 443, auth-str: old}]")
+	}))
+	defer srv.Close()
+	var report profile.ImportReport
+	if count, err := a.Import(base64.StdEncoding.EncodeToString([]byte(srv.URL)), &report); err != nil || count != 1 || report.Summary() != "" {
+		t.Fatal(err, report.Summary())
+	}
+	before := a.GetState().Config
+	updated.Store(true)
+	if count, err := a.RefreshSubscription(before.Subscriptions[0].ID, &report); err != nil || count != 1 || report.Summary() != "" {
+		t.Fatal(err, report.Summary())
+	}
+	saved, err := profile.Load(a.path)
+	if err != nil || len(saved.Nodes) != 1 || saved.Nodes[0].ID != before.Nodes[0].ID || saved.Nodes[0].Password != "new" || saved.Nodes[0].TextOption("up") != "11" {
+		t.Fatal("refresh did not update the existing node", err)
+	}
+}
+
+func TestLargeClashFileImport(t *testing.T) {
+	a := testApp(t)
+	file := t.TempDir() + "/sub.yaml"
+	text := "#" + strings.Repeat("x", profile.MaxImport) + "\nproxies:\n" + strings.Repeat("  - {name: one, type: trojan, server: 127.0.0.1, port: 443, password: fixture}\n", 1001)
+	if err := os.WriteFile(file, []byte(text), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if count, err := a.Import(file); err != nil || count != 1001 {
+		t.Fatal("file import", count, err)
+	}
+}
+
+func TestProviderDialerSurvivesEdit(t *testing.T) {
+	a := testApp(t)
+	text := `proxy-providers:
+  sample:
+    type: inline
+    payload:
+      - {name: destination, type: trojan, server: 127.0.0.1, port: 443, password: fixture, dialer-proxy: hop}
+      - {name: hop, type: trojan, server: 127.0.0.1, port: 444, password: hop-secret}
+proxy-groups:
+  - {name: pick, type: select, use: [sample]}`
+	if count, err := a.Import(text); err != nil || count != 2 {
+		t.Fatal("import", count, err)
+	}
+	n := a.GetState().Config.Nodes[0]
+	if n.Dialer != nil {
+		t.Fatal("dialer credentials exposed in application state")
+	}
+	if _, err := a.ShareLink("node", n.ID); err == nil {
+		t.Fatal("unexpected standalone share")
+	}
+	n.Name = "edited"
+	if err := a.SaveNode(n); err != nil {
+		t.Fatal(err)
+	}
+	c, err := profile.Load(a.path)
+	if err != nil || c.Nodes[0].Dialer == nil || c.Nodes[0].Dialer.Nodes[0].Password != "hop-secret" {
+		t.Fatal("lost embedded hop", err)
+	}
+}

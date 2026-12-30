@@ -392,7 +392,7 @@ func (g PolicyGroup) Resolve(nodes []Node) (routing.Group, error) {
 		if !slices.Contains(def.Members, ref) {
 			def.Members = append(def.Members, ref)
 		}
-		if len(def.Members) > 200 {
+		if len(def.Members) > routing.MaxGroupMembers {
 			return def, fmt.Errorf("请选择1–200个测速节点")
 		}
 	}

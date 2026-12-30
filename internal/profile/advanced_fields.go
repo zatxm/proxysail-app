@@ -53,7 +53,7 @@ func advancedNodeFields(n Node) []Field {
 				keepalive.Kind = ""
 				obfs.Hint = "支持 AmneziaWG 3.1；S1–S4、H1–H4 和头部保护密钥必须与服务端一致。心跳间隔可填写范围。"
 			}
-			fields = append(fields, keepalive, textDefault("reserved", "保留位", "0,0,0"), obfs)
+			fields = append(fields, f("ipv6", "IPv6", false), boolean("remote-dns-resolve", "通过节点解析DNS", "false"), keepalive, textDefault("reserved", "保留位", "0,0,0"), obfs)
 			switch n.TextOption("obfs") {
 			case "xt_wgobfs":
 				fields = append(fields, withGroup("混淆设置", secret("obfs-password", "密码", false))...)

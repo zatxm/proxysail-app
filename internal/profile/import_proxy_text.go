@@ -270,6 +270,13 @@ func parseProxyTextNode(line string) (Node, error) {
 		n.Password = firstProxyValue(pos(0), firstProxyValue(password, options["psk"]))
 	}
 	n.Type = kind
+	if kind == "hysteria2" {
+		var err error
+		n.Password, err = importHysteriaAuth(kind, n.Password, false, func(key string) string { return options[strings.ToLower(key)] })
+		if err != nil {
+			return Node{}, err
+		}
+	}
 	if n.Name == "" {
 		n.Name = n.Server
 	}
@@ -296,7 +303,7 @@ func parseProxyTextNode(line string) (Node, error) {
 			options["client-fingerprint"] = name
 		}
 	}
-	if err := importLinkTLS(&n, func(key string) string { return options[strings.ToLower(key)] }); err != nil {
+	if err := importLinkOptions(&n, func(key string) string { return options[strings.ToLower(key)] }); err != nil {
 		return Node{}, err
 	}
 	copyOptions := map[string]string{

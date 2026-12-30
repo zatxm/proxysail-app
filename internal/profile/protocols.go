@@ -130,6 +130,16 @@ func cloneOption(value any) any {
 	}
 }
 func (n Node) Clone() Node {
+	if n.Dialer != nil {
+		d := *n.Dialer
+		d.Nodes = slices.Clone(d.Nodes)
+		for i, hop := range d.Nodes {
+			if hop.Dialer == nil {
+				d.Nodes[i] = hop.Clone()
+			}
+		}
+		n.Dialer = &d
+	}
 	if n.Options != nil {
 		n.Options = cloneOption(n.Options).(map[string]any)
 	}
@@ -198,6 +208,7 @@ func SecretOption(key string) bool {
 	return false
 }
 func (n Node) Masked() Node {
+	n.Dialer = nil
 	n.DialProxy = nil
 	n.TCP, n.TLS = nil, nil
 	original := n

@@ -330,6 +330,7 @@ func (a *App) SaveNode(n profile.Node) error {
 				}
 				if n.Kind() == old.Kind() {
 					// Opaque transport settings stay private and survive form edits.
+					n.Dialer = old.Dialer
 					incoming := n.Options
 					saved := old.Clone()
 					n.Options = saved.Options

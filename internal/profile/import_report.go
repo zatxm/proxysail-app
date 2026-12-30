@@ -57,6 +57,9 @@ func (r *ImportReport) Merge(prefix string, other ImportReport) {
 
 func (r ImportReport) Summary() string {
 	if r.Skipped == 0 {
+		if r.RulesSkipped {
+			return "策略组超过成员数量上限，未应用新分流规则。"
+		}
 		return ""
 	}
 	msg := fmt.Sprintf("已跳过 %d 项。\n%s", r.Skipped, strings.Join(r.Issues, "\n"))

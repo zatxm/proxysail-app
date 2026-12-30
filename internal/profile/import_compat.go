@@ -1,6 +1,7 @@
 package profile
 
 import (
+	"crypto/sha1"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -8,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const realityHybrid = "reality-opts.support-x25519mlkem768"
@@ -30,7 +32,15 @@ func importRealitySupport(n *Node, take func(string) string) error {
 	return nil
 }
 
-func importLinkTLS(n *Node, take func(string) string) error {
+func importLinkOptions(n *Node, take func(string) string) error {
+	// Converter metadata is not a connection option.
+	for _, key := range []string{"sub_tag", "sub-tag", "x-toolall-mihomo"} {
+		take(key)
+	}
+	n.Flag = CountryFlag(strings.ToLower(take("country")))
+	if n.Kind() == "vless" || n.Kind() == "vmess" {
+		put(n, "xudp", take("xudp"))
+	}
 	if err := importRealitySupport(n, take); err != nil {
 		return err
 	}
@@ -46,6 +56,14 @@ func importRealityMap(n *Node, options map[string]any) error {
 }
 
 func finishImportedNode(n *Node) error {
+	if n.Kind() == "vless" || n.Kind() == "vmess" {
+		// Xray custom IDs use UUIDv5 with the nil namespace, limited to 30 bytes.
+		if id, ok := n.Option("uuid").(string); ok && len(id) <= 30 && strings.TrimSpace(id) != "" && !strings.ContainsAny(id, "\r\n\x00") {
+			sum := sha1.Sum(append(make([]byte, 16), id...))
+			sum[6], sum[8] = sum[6]&0x0f|0x50, sum[8]&0x3f|0x80
+			n.SetOption("uuid", fmt.Sprintf("%x-%x-%x-%x-%x", sum[:4], sum[4:6], sum[6:8], sum[8:10], sum[10:16]))
+		}
+	}
 	if addr, err := netip.ParseAddr(strings.TrimSuffix(strings.TrimPrefix(n.Server, "["), "]")); err == nil && addr.Is6() {
 		n.Server = addr.String()
 	}
@@ -57,7 +75,7 @@ func finishImportedNode(n *Node) error {
 	if network := n.TextOption("network"); network != "" {
 		n.SetOption("network", importNetwork(network))
 	}
-	for _, key := range []string{"tls", "skip-cert-verify", "tfo", "udp", "mux", "disable-session-reuse", "udp-over-tcp", "udp-over-stream", "without-brook-protocol"} {
+	for _, key := range []string{"tls", "skip-cert-verify", "tfo", "udp", "mux", "disable-session-reuse", "udp-over-tcp", "udp-over-stream", "without-brook-protocol", "remote-dns-resolve"} {
 		if raw := n.TextOption(key); raw != "" {
 			if key == "tls" {
 				switch strings.ToLower(raw) {
@@ -91,11 +109,24 @@ func finishImportedNode(n *Node) error {
 			}
 		}
 	}
+	if raw := n.TextOption("xudp"); raw != "" {
+		on, err := importedBool(raw)
+		if err != nil {
+			return fmt.Errorf("xudp：%w", err)
+		}
+		if encoding := n.PacketEncoding(); encoding != "" && on != (encoding == "xudp") {
+			return errors.New("xudp 和 packet-encoding 设置不一致")
+		}
+		if on {
+			n.SetOption("packet-encoding", "xudp")
+		}
+		delete(n.Options, "xudp")
+	}
 	if encoding := n.PacketEncoding(); encoding != "" {
 		n.SetOption("packet-encoding", encoding)
 	}
-	if n.Kind() == "hysteria2" {
-		if err := normalizeImportedHysteria2(n); err != nil {
+	if n.Kind() == "hysteria" || n.Kind() == "hysteria2" {
+		if err := normalizeImportedHysteria(n); err != nil {
 			return err
 		}
 	}
@@ -114,23 +145,29 @@ func finishImportedNode(n *Node) error {
 	return n.Validate()
 }
 
-func normalizeImportedHysteria2(n *Node) error {
+func normalizeImportedHysteria(n *Node) error {
+	for _, key := range []string{"up", "down"} {
+		speed := strings.ToLower(strings.TrimSpace(n.TextOption(key)))
+		if speed == "" {
+			continue
+		}
+		speed = strings.TrimSpace(strings.TrimSuffix(speed, "mbps"))
+		if speed == "" {
+			return fmt.Errorf("%s 需使用整数 Mbps", key)
+		}
+		if n.Kind() == "hysteria2" && speed == "0" {
+			speed = "auto"
+		}
+		n.SetOption(key, speed)
+	}
+	if n.Kind() != "hysteria2" {
+		return nil
+	}
 	if ports := n.TextOption("ports"); ports != "" && n.Port == 0 {
 		// Some formats specify only the hopping ports. Node.Port is still used for display.
 		first, _, _ := strings.Cut(ports, ",")
 		first, _, _ = strings.Cut(strings.ReplaceAll(first, "-", ":"), ":")
 		n.Port, _ = strconv.Atoi(strings.TrimSpace(first))
-	}
-	for _, key := range []string{"up", "down"} {
-		if speed := n.TextOption(key); speed != "" && speed != "auto" {
-			speed = strings.TrimSpace(strings.TrimSuffix(strings.ToLower(speed), "mbps"))
-			if value, err := strconv.Atoi(speed); err != nil || value < 0 {
-				return errors.New("Hysteria2 带宽需使用整数 Mbps 或 auto")
-			} else if value == 0 {
-				speed = "auto"
-			}
-			n.SetOption(key, speed)
-		}
 	}
 	if raw := n.TextOption("hop-interval"); raw != "" {
 		low, high, rangeValue := strings.Cut(raw, "-")
@@ -276,7 +313,54 @@ func importedBool(raw string) (bool, error) {
 	}
 }
 
+// Clash and sing-box encode HY1 auth as Base64. In share links auth is plain text.
+func importHysteriaAuth(kind string, password string, encoded bool, take func(string) string) (string, error) {
+	for _, key := range []string{"password", "auth-str", "auth_str", "authStr", "auth"} {
+		value := take(key)
+		if value == "" {
+			continue
+		}
+		if key == "auth" && kind == "hysteria" && encoded {
+			raw, err := DecodeBase64(value)
+			if err != nil || !utf8.Valid(raw) {
+				return "", errors.New("Hysteria auth 需为 Base64 编码的文本")
+			}
+			value = string(raw)
+		}
+		if password != "" && password != value {
+			return "", errors.New("Hysteria 认证参数不一致")
+		}
+		password = value
+	}
+	return password, nil
+}
+
+func normalizeHysteriaMap(m map[string]any, kind string) error {
+	if kind != "hysteria" && kind != "hysteria2" {
+		return nil
+	}
+	for _, key := range []string{"password", "auth", "auth-str", "auth_str", "authStr"} {
+		switch m[key].(type) {
+		case nil, string, int, int64, uint64, float64:
+		default:
+			return errors.New("Hysteria 认证参数格式无效")
+		}
+	}
+	password, err := importHysteriaAuth(kind, "", true, func(key string) string {
+		v := mapString(m, key)
+		delete(m, key)
+		return v
+	})
+	if err == nil && password != "" {
+		m["password"] = password
+	}
+	return err
+}
+
 func normalizeClashOptions(m map[string]any, kind string) error {
+	if err := normalizeHysteriaMap(m, kind); err != nil {
+		return err
+	}
 	alias := func(key string, names ...string) {
 		for _, name := range names {
 			if m[key] == nil && m[name] != nil {
@@ -292,6 +376,13 @@ func normalizeClashOptions(m map[string]any, kind string) error {
 	alias("congestion-controller", "congestion-control", "congestion_control")
 	alias("udp-relay-mode", "udp_relay_mode")
 	alias("sni", "servername", "server-name", "server_name")
+	if kind == "wireguard" {
+		alias("remote-dns-resolve", "remote_dns_resolve")
+	}
+	if kind == "hysteria" || kind == "hysteria2" {
+		alias("up", "up-mbps", "up_mbps", "upmbps")
+		alias("down", "down-mbps", "down_mbps", "downmbps")
+	}
 	if kind == "brook" {
 		alias("udp-over-tcp", "udp_over_tcp", "udpovertcp")
 		alias("udp-over-stream", "udp_over_stream", "udpoverstream")
@@ -319,6 +410,10 @@ func normalizeClashOptions(m map[string]any, kind string) error {
 			return fmt.Errorf("tls：%w", err)
 		}
 		m["tls"] = b
+		// A generic exporter's tls switch cannot disable mandatory protocol TLS.
+		if NodeTLSEnabled(Node{Type: kind}) {
+			delete(m, "tls")
+		}
 	}
 	if v := mapObject(m, "smux"); v != nil {
 		b, err := importedBool(mapString(v, "enabled"))
@@ -356,13 +451,21 @@ func normalizeClashOptions(m map[string]any, kind string) error {
 }
 
 func importNetwork(network string) string {
-	switch strings.ToLower(network) {
+	// Some converters append the share link's fragment to the transport name.
+	network = strings.ToLower(strings.TrimSpace(network))
+	for _, sep := range []string{"#", "%23", "%2523"} {
+		if name, _, found := strings.Cut(network, sep); found && name != "" {
+			network = strings.TrimSpace(name)
+		}
+	}
+	network = strings.TrimSuffix(network, "`")
+	switch network {
 	case "websocket":
 		return "ws"
 	case "raw":
 		return "tcp"
 	}
-	return strings.ToLower(network)
+	return network
 }
 
 func normalizeIdleMap(m map[string]any, kind string) error {

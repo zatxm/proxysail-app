@@ -88,12 +88,7 @@ func (e *Engine) preparePolicies(ctx context.Context, c profile.Config, config m
 		target.DialProxy = &c.Settings.Proxy.Upstream
 		target.TCP, target.TLS = &c.Settings.TCP, &c.Settings.TLS
 		tag := "policy-node-" + target.ID
-		out := coreOutbound(target)
-		if c.Settings.Proxy.Upstream.Enabled {
-			out["detour"] = "upstream"
-		}
-		out["tag"] = tag
-		outbounds = append(outbounds, out)
+		outbounds = appendNode(outbounds, target, tag, target.DialProxy)
 		resolved[key] = tag
 		resolved[policy] = tag
 		return tag, nil

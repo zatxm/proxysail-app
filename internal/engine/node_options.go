@@ -11,7 +11,7 @@ import (
 
 func nodeConnectionIssue(n profile.Node) error {
 	config := map[string]any{"route": map[string]any{"final": "proxy"}}
-	setOutbounds(config, appendUpstream([]any{coreOutbound(n)}, n.DialProxy))
+	setOutbounds(config, appendUpstream(appendNode(nil, n, "proxy", n.DialProxy), n.DialProxy))
 	raw, err := json.Marshal(config)
 	if err != nil {
 		return err

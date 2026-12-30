@@ -15,7 +15,8 @@ func probeConfig(n profile.Node, s profile.Settings) ([]byte, error) {
 	if err := n.Validate(); err != nil {
 		return nil, err
 	}
-	outbounds := appendUpstream([]any{coreOutbound(n), map[string]any{"type": "direct", "tag": "direct"}}, n.DialProxy)
+	outbounds := appendNode(nil, n, "proxy", n.DialProxy)
+	outbounds = appendUpstream(append(outbounds, map[string]any{"type": "direct", "tag": "direct"}), n.DialProxy)
 	dns := profile.EffectiveDNS(profile.Config{Settings: s}, false)
 	config := map[string]any{
 		"route": map[string]any{"final": "proxy", "default_domain_resolver": "bootstrap"},
@@ -26,6 +27,11 @@ func probeConfig(n profile.Node, s profile.Settings) ([]byte, error) {
 			"timeout":  (time.Duration(dns.Timeout) * time.Second).String(),
 		},
 		"log": map[string]any{"disabled": true},
+	}
+	if address := n.RemoteDNS(); address != "" {
+		settings := config["dns"].(map[string]any)
+		settings["servers"] = append(settings["servers"].([]any), dnsconfig.Server("dns-proxy", address, "proxy"))
+		settings["final"] = "dns-proxy"
 	}
 	setOutbounds(config, outbounds)
 	return json.Marshal(config)

@@ -676,7 +676,7 @@ func (u *UI) saveEditor() {
 			return err
 		}, func() {
 			u.back()
-			if report.Skipped > 0 {
+			if report.Skipped > 0 || report.RulesSkipped {
 				u.popup = &popup{kind: "message", title: "导入完成", link: fmt.Sprintf("成功导入 %d 个节点。", count), messageClass: "success", importIssues: report.Summary(), previous: u.popup}
 			}
 		})

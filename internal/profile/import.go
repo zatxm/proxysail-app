@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/goccy/go-json"
+	"maps"
 	"net"
 	"net/netip"
 	"net/url"
@@ -203,7 +204,7 @@ func ParseURI(raw string) (Node, error) {
 			}
 		case "wireguard", "amneziawg":
 			n.SetOption("private-key", user)
-		case "trojan", "hysteria2", "anytls", "snell", "shadowtls", "brook":
+		case "trojan", "hysteria", "hysteria2", "anytls", "snell", "shadowtls", "brook":
 			n.Password = user
 			if has {
 				n.Password = user + ":" + password
@@ -217,7 +218,7 @@ func ParseURI(raw string) (Node, error) {
 	if err != nil {
 		return Node{}, err
 	}
-	if err := importLinkTLS(&n, func(key string) string {
+	if err := importLinkOptions(&n, func(key string) string {
 		value := q.Get(key)
 		q.Del(key)
 		return value
@@ -270,7 +271,19 @@ func ParseURI(raw string) (Node, error) {
 	if kind == "snell" && n.Password == "" {
 		n.Password = q.Get("psk")
 	}
-	mapping := map[string]string{"sni": "sni", "peer": "sni", "allowInsecure": "skip-cert-verify", "insecure": "skip-cert-verify", "allow-insecure": "skip-cert-verify", "fp": "client-fingerprint", "fingerprint": "client-fingerprint", "pbk": "reality-opts.public-key", "sid": "reality-opts.short-id", "type": "network", "host": "transport-host", "path": "transport-path", "serviceName": "service-name", "flow": "flow", "alpn": "alpn", "publickey": "public-key", "public-key": "public-key", "private-key": "private-key", "presharedkey": "pre-shared-key", "pre-shared-key": "pre-shared-key", "address": "ip", "ip": "ip", "ipv6": "ipv6", "reserved": "reserved", "mtu": "mtu", "obfs": "obfs", "obfs-password": "obfs-password", "obfsParam": "obfs", "upmbps": "up", "downmbps": "down", "up": "up", "down": "down", "auth": "auth-str", "auth_str": "auth-str", "allow_insecure": "skip-cert-verify", "pinned_certchain_sha256": "pinned-certchain-sha256", "protocol": "protocol", "protocol-param": "protocol-param", "obfs-param": "obfs-param", "version": "version", "ports": "ports", "username": "username", "congestion_control": "congestion-controller", "congestion-controller": "congestion-controller", "udp_relay_mode": "udp-relay-mode", "udp-relay-mode": "udp-relay-mode", "ss-method": "ss-method", "ss-password": "ss-password", "psk": "psk", "transport": "transport", "multiplexing": "multiplexing", "key": "key", "aead-method": "aead-method", "table-type": "table-type", "http-mask": "http-mask", "uri": "uri", "cookie": "cookie", "authgroup": "authgroup"}
+	if kind == "hysteria" || kind == "hysteria2" {
+		preferURIQuery(q, "up", "upmbps", "up_mbps", "up-mbps")
+		preferURIQuery(q, "down", "downmbps", "down_mbps", "down-mbps")
+		n.Password, err = importHysteriaAuth(kind, n.Password, false, func(key string) string {
+			v := q.Get(key)
+			q.Del(key)
+			return v
+		})
+		if err != nil {
+			return Node{}, err
+		}
+	}
+	mapping := map[string]string{"sni": "sni", "peer": "sni", "allowInsecure": "skip-cert-verify", "insecure": "skip-cert-verify", "allow-insecure": "skip-cert-verify", "fp": "client-fingerprint", "fingerprint": "client-fingerprint", "pbk": "reality-opts.public-key", "sid": "reality-opts.short-id", "type": "network", "host": "transport-host", "path": "transport-path", "serviceName": "service-name", "flow": "flow", "alpn": "alpn", "publickey": "public-key", "public-key": "public-key", "private-key": "private-key", "presharedkey": "pre-shared-key", "pre-shared-key": "pre-shared-key", "address": "ip", "ip": "ip", "ipv6": "ipv6", "reserved": "reserved", "mtu": "mtu", "obfs": "obfs", "obfs-password": "obfs-password", "obfsParam": "obfs", "up": "up", "down": "down", "allow_insecure": "skip-cert-verify", "pinned_certchain_sha256": "pinned-certchain-sha256", "protocol": "protocol", "protocol-param": "protocol-param", "obfs-param": "obfs-param", "version": "version", "ports": "ports", "username": "username", "congestion_control": "congestion-controller", "congestion-controller": "congestion-controller", "udp_relay_mode": "udp-relay-mode", "udp-relay-mode": "udp-relay-mode", "ss-method": "ss-method", "ss-password": "ss-password", "psk": "psk", "transport": "transport", "multiplexing": "multiplexing", "key": "key", "aead-method": "aead-method", "table-type": "table-type", "http-mask": "http-mask", "uri": "uri", "cookie": "cookie", "authgroup": "authgroup"}
 	if kind == "shadowtls" && !q.Has("ss-method") && !q.Has("ss-password") {
 		for _, key := range []string{"host", "sni", "peer"} {
 			mapping[key] = "host"
@@ -364,9 +377,6 @@ func ParseURI(raw string) (Node, error) {
 	if n.Type == "hysteria" && q.Get("obfsParam") != "" {
 		n.SetOption("obfs", q.Get("obfsParam"))
 	}
-	if n.Type == "hysteria" && n.Password == "" {
-		n.Password = n.TextOption("auth-str")
-	}
 	err = finishImportedNode(&n)
 	return n, err
 }
@@ -455,7 +465,7 @@ func parseVMess(raw string) (Node, error) {
 	if n.Name == "" {
 		n.Name = n.Server
 	}
-	if err := importLinkTLS(&n, get); err != nil {
+	if err := importLinkOptions(&n, get); err != nil {
 		return Node{}, err
 	}
 	put(&n, "client-fingerprint", cmp.Or(get("fp"), get("client-fingerprint"), get("clientFingerprint"), get("client_fingerprint"), get("fingerprint")))
@@ -464,7 +474,7 @@ func parseVMess(raw string) (Node, error) {
 			n.SetOption(dest, value)
 		}
 	}
-	if encoding := firstProxyValue(get("packetEncoding"), get("packet-encoding")); encoding != "" {
+	if encoding := cmp.Or(get("packetEncoding"), get("packet-encoding"), get("packet_encoding")); encoding != "" {
 		n.SetOption("packet-encoding", encoding)
 	}
 	if get("net") == "grpc" {
@@ -525,10 +535,7 @@ func parseSSR(raw string) (Node, error) {
 	return n, n.Validate()
 }
 func ParseImport(content string) ([]Node, error) {
-	if len(content) > MaxImport {
-		return nil, errors.New("导入内容不能超过 2 MiB")
-	}
-	return new(ImportReport).parseImport(content, 1000, nil)
+	return new(ImportReport).parseImport(content, MaxNodes, nil)
 }
 
 // ParseImportWithRules keeps supported routing rules alongside imported local nodes.
@@ -537,11 +544,8 @@ func ParseImportWithRules(content, base string) ([]Node, string, error) {
 }
 
 func (report *ImportReport) ParseImportWithRules(content, base string) ([]Node, string, error) {
-	if len(content) > MaxImport {
-		return nil, "", errors.New("导入内容不能超过 2 MiB")
-	}
 	var rules []string
-	nodes, err := report.parseImport(content, 1000, &rules)
+	nodes, err := report.parseImport(content, MaxNodes, &rules)
 	if err != nil || len(rules) == 0 {
 		return nodes, "", err
 	}
@@ -625,6 +629,10 @@ func (report *ImportReport) parseStructured(content string, limit int, rules *[]
 		}
 		if servers, ok := value["servers"].([]any); ok && mapString(value, "version") == "1" {
 			return report.parseSIP008(servers, limit)
+		}
+		if rules != nil && oversizedClashGroup(mapList(value, "proxy-groups")) {
+			report.RulesSkipped = true
+			rules = nil
 		}
 		if rules != nil {
 			groupNames, err := clashGroups(value, rules)
@@ -777,16 +785,29 @@ func (report *ImportReport) parseStructured(content string, limit int, rules *[]
 		return nil, fmt.Errorf("订阅节点数量必须为 1–%d", limit)
 	}
 	var result []Node
+	pending := map[int]dialerRef{}
 	for i, item := range items {
+		m, _ := item.(map[string]any)
+		name, _ := m["dialer-proxy"].(string)
+		if name != "" {
+			delete(m, "dialer-proxy")
+		}
 		n, err := parseClashNode(item)
 		if err != nil {
-			if m, ok := item.(map[string]any); ok && rules != nil {
+			if rules != nil {
 				report.exclude(mapString(m, "name"))
 			}
 			report.Skip(fmt.Errorf("节点 %d：%w", i+1, err))
 			continue
 		}
+		if name != "" {
+			pending[len(result)] = dialerRef{i + 1, name}
+		}
 		result = append(result, n)
+	}
+	if len(pending) > 0 {
+		root, _ := doc.(map[string]any)
+		result = report.resolveDialers(result, pending, mapList(root, "proxy-groups"))
 	}
 	if len(result) == 0 {
 		return nil, report.NoNodes()
@@ -795,6 +816,9 @@ func (report *ImportReport) parseStructured(content string, limit int, rules *[]
 }
 
 func parseClashNode(item any) (Node, error) {
+	if link, ok := item.(string); ok {
+		return ParseURI(link)
+	}
 	m, ok := item.(map[string]any)
 	if !ok {
 		return Node{}, fmt.Errorf("格式错误")
@@ -812,7 +836,7 @@ func parseClashNode(item any) (Node, error) {
 		kind = "hysteria2"
 	}
 	n = Node{ID: ID(), Type: kind, Options: map[string]any{}}
-	if err := importLinkTLS(&n, func(key string) string {
+	if err := importLinkOptions(&n, func(key string) string {
 		value := mapString(m, key)
 		delete(m, key)
 		return value
@@ -822,7 +846,11 @@ func parseClashNode(item any) (Node, error) {
 	if err := normalizeClashOptions(m, kind); err != nil {
 		return Node{}, err
 	}
-	for key, value := range m {
+	for _, key := range slices.Sorted(maps.Keys(m)) {
+		value := m[key]
+		if value == nil {
+			continue
+		}
 		switch key {
 		case "name":
 			n.Name = mapString(m, "name")
@@ -877,7 +905,7 @@ func parseClashNode(item any) (Node, error) {
 				n.SetOption("tls", value)
 				continue
 			}
-			option := map[string]string{"servername": "sni", "server-name": "sni", "host": "transport-host", "path": "transport-path", "serviceName": "service-name", "grpc-service-name": "service-name", "alter-id": "alterId", "smux": "mux", "auth": "auth-str", "packet_encoding": "packet-encoding", "client_random_auth_key": "client-random-auth-key", "disable_session_reuse": "disable-session-reuse"}[key]
+			option := map[string]string{"servername": "sni", "server-name": "sni", "host": "transport-host", "path": "transport-path", "serviceName": "service-name", "grpc-service-name": "service-name", "alter-id": "alterId", "smux": "mux", "client_random_auth_key": "client-random-auth-key", "disable_session_reuse": "disable-session-reuse"}[key]
 			if option == "" {
 				option = key
 			}
@@ -959,8 +987,13 @@ func importClashNodeOptions(n *Node, values map[string]any) error {
 		if options == nil {
 			continue
 		}
-		n.SetOption(key, options)
 		expected := map[string]string{"ws-opts": "ws", "h2-opts": "h2", "http-opts": "http", "grpc-opts": "grpc", "httpupgrade-opts": "httpupgrade"}[key]
+		// Exporters often emit empty defaults for transports that are not selected.
+		if network := n.TextOption("network"); network != "" && network != expected &&
+			(len(options) == 0 || key == "ws-opts" && len(options) == 1 && options["path"] == "/") {
+			continue
+		}
+		n.SetOption(key, options)
 		if n.TextOption("network") == "" {
 			n.SetOption("network", expected)
 		}

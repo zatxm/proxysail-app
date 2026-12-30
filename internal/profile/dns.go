@@ -262,6 +262,15 @@ func (s DNSSettings) Validate() error {
 }
 
 // Explicit settings are retained; unsaved profiles use the same defaults as the UI.
+func (n Node) RemoteDNS() string {
+	if n.Kind() != "wireguard" || n.TextOption("remote-dns-resolve") != "true" {
+		return ""
+	}
+	// Core accepts one upstream address per DNS server.
+	first, _, _ := strings.Cut(n.TextOption("dns"), ",")
+	return strings.TrimSpace(first)
+}
+
 func EffectiveDNS(c Config, tun bool) DNSSettings {
 	if c.Settings.DNS != nil {
 		return *c.Settings.DNS

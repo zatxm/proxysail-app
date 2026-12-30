@@ -45,12 +45,21 @@ func (a *App) reportNodeProbeFailure(node profile.Node, upstream profile.Upstrea
 
 func safeProbeError(node profile.Node, upstream profile.UpstreamProxy, err error) string {
 	message := probeErrorURL.ReplaceAllString(err.Error(), "[URL]")
-	secrets := []string{node.Password, node.TextOption("username"), upstream.Username, upstream.Password}
-	if protocol, ok := profile.ProtocolByID(node.Kind()); ok {
-		for _, field := range protocol.Fields {
-			if field.Secret {
-				secrets = append(secrets, node.TextOption(field.Key))
+	secrets := []string{upstream.Username, upstream.Password}
+	collect := func(n profile.Node) {
+		secrets = append(secrets, n.Password, n.TextOption("username"), n.TextOption("uuid"))
+		if protocol, ok := profile.ProtocolByID(n.Kind()); ok {
+			for _, field := range protocol.Fields {
+				if field.Secret {
+					secrets = append(secrets, n.TextOption(field.Key))
+				}
 			}
+		}
+	}
+	collect(node)
+	if node.Dialer != nil {
+		for _, hop := range node.Dialer.Nodes {
+			collect(hop)
 		}
 	}
 	slices.SortFunc(secrets, func(a, b string) int { return len(b) - len(a) })

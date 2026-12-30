@@ -26,22 +26,16 @@ func buildConfig(c profile.Config, control, secret string, tunnel bool) map[stri
 	if c.Settings.Mode == "direct" {
 		selected = profile.Node{}
 	}
-	outbound := coreOutbound(selected)
-	if tfo := selected.Option("tfo"); tfo != nil {
-		outbound["tcp_fast_open"] = selected.TextOption("tfo") == "true"
-	}
 	outbounds := []any{map[string]any{"type": "direct", "tag": "direct"}}
 	if selected.ID != "" {
-		outbounds = append(outbounds, outbound)
+		outbounds = appendNode(outbounds, selected, "proxy", &c.Settings.Proxy.Upstream)
 	}
 	if c.Settings.DNS != nil && c.Settings.DNS.ProxyRoute == "node" {
 		for _, n := range c.Nodes {
 			if n.ID == c.Settings.DNS.ProxyNode {
 				n = n.Clone()
 				n.TCP, n.TLS = &c.Settings.TCP, &c.Settings.TLS
-				out := coreOutbound(n)
-				out["tag"] = "dns-node"
-				outbounds = append(outbounds, out)
+				outbounds = appendNode(outbounds, n, "dns-node", &c.Settings.Proxy.Upstream)
 				break
 			}
 		}

@@ -143,17 +143,8 @@ func (a *App) expandClashProviders(content string, parent profile.Subscription, 
 				continue
 			}
 			profile.NormalizeSS(&n)
-			entry := map[string]any{"type": n.Type, "name": n.Name, "server": n.Server, "port": n.Port, "password": n.Password}
-			for key, value := range n.Options {
-				entry[key] = value
-			}
-			if n.Method != "" {
-				entry["cipher"] = n.Method
-			}
-			if n.Plugin != "" {
-				entry["plugin"] = n.Plugin
-			}
-			proxies = append(proxies, entry)
+			// Retain the provider's normalized protocol settings and any dialer chain.
+			proxies = append(proxies, profile.URI(n))
 			members[name] = append(members[name], n.Name)
 		}
 	}

@@ -801,3 +801,67 @@ func TestImportCertificatePinAndRelativeWebSocketPath(t *testing.T) {
 		t.Fatal("missing certificate pin")
 	}
 }
+
+func TestClashWireGuardDialerAndDNS(t *testing.T) {
+	key := base64.StdEncoding.EncodeToString(append([]byte{1}, make([]byte, 31)...))
+	text := fmt.Sprintf(`proxies:
+  - {name: wg, type: wireguard, server: 192.0.2.2, port: 51820, public-key: '%[1]s', private-key: '%[1]s', ip: 10.0.0.2, ipv6: 'fd00::2', reserved: [1,2,3], dns: [192.0.2.53, 192.0.2.54], remote-dns-resolve: true, dialer-proxy: speed}
+  - {name: first, type: trojan, server: 192.0.2.3, port: 443, password: fixture, udp: true}
+  - {name: second, type: trojan, server: 192.0.2.4, port: 443, password: fixture, udp: true}
+proxy-groups:
+  - {name: speed, type: url-test, proxies: [first, second], url: https://example.com/, interval: 300, tolerance: 15, lazy: true}`, key)
+	nodes, _, err := profile.ParseSubscription(text, profile.Subscription{URL: "https://example.com", Name: "fixture", Filter: "^wg$"}, "[Rule]\n")
+	if err != nil || len(nodes) != 1 || nodes[0].Dialer == nil {
+		t.Fatal("missing filtered dependency", err)
+	}
+	n, err := profile.ParseURI(profile.URI(nodes[0]))
+	if err != nil || n.Dialer == nil || n.TextOption("dns") != "192.0.2.53,192.0.2.54" {
+		t.Fatal("lost dialer or DNS on export", err)
+	}
+	c := profile.Default()
+	c.Nodes, c.Selected, c.Settings.Mode = []profile.Node{n}, n.ID, "global"
+	normal, err := json.Marshal(BuildConfig(c, "127.0.0.1:9999", "fixture"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe, err := probeConfig(n, c.Settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range [][]byte{normal, probe} {
+		if err := proxysail.Check(context.Background(), raw); err != nil {
+			t.Fatal(err)
+		}
+		var v struct {
+			Endpoints []struct {
+				Detour  string
+				Address []string
+			}
+			Outbounds []struct {
+				Tag, Type, URL, Interval string
+				Tolerance                int
+				Outbounds                []string
+			}
+			DNS struct {
+				Servers []struct{ Tag, Server, Detour string }
+			}
+		}
+		if err := json.Unmarshal(raw, &v); err != nil || len(v.Endpoints) != 1 || v.Endpoints[0].Detour != "proxy-via" || len(v.Endpoints[0].Address) != 2 {
+			t.Fatal("lost endpoint", err)
+		}
+		var group, dns bool
+		for _, out := range v.Outbounds {
+			if out.Tag == "proxy-via" {
+				group = out.Type == "urltest" && out.URL == "https://example.com/" && out.Interval == "300s" && out.Tolerance == 15 && len(out.Outbounds) == 2
+			}
+		}
+		for _, s := range v.DNS.Servers {
+			if s.Tag == "dns-proxy" {
+				dns = s.Server == "192.0.2.53" && s.Detour == "proxy"
+			}
+		}
+		if !group || !dns {
+			t.Fatalf("group=%t remote DNS=%t", group, dns)
+		}
+	}
+}

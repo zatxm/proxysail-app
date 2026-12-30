@@ -21,7 +21,7 @@ func TestMixedSubscriptionKeepsValidNodes(t *testing.T) {
 		"{\"nodes\":[{\"type\":\"trojan\",\"name\":\"a\",\"server\":\"proxy.example\",\"port\":443,\"password\":\"fixture\"},{\"port\":\"bad\"},{\"type\":\"trojan\",\"name\":\"b\",\"server\":\"proxy.example\",\"port\":443,\"password\":\"fixture\"}]}",
 		"---\nversion: 1\nservers: [&good {server: proxy.example, server_port: 443, method: aes-256-gcm, password: fixture}, {}, *good]",
 		"outbounds: [&good {type: trojan, server: proxy.example, server_port: 443, password: fixture}, {type: bad}, *good]",
-		"outbounds: [{protocol: vless, settings: {vnext: [{address: proxy.example, port: 443, users: [{id: " + uuid + "}, {id: bad}, {id: " + uuid + "}]}]}}]",
+		"outbounds: [{protocol: vless, settings: {vnext: [{address: proxy.example, port: 443, users: [{id: " + uuid + "}, {id: invalid-id-longer-than-thirty-bytes}, {id: " + uuid + "}]}]}}]",
 	} {
 		nodes, err := ParseImport(body)
 		if err != nil || len(nodes) != 2 {

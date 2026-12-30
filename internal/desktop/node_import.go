@@ -99,8 +99,8 @@ func (a *App) Import(content string, reports ...*profile.ImportReport) (int, err
 			return a.importNodeBundle(content, report)
 		}
 	}
-	if len(content) > profile.MaxImport {
-		return 0, errors.New("导入内容不能超过 2 MiB")
+	if len(content) > profile.MaxSubscription {
+		return 0, errors.New("订阅内容不能超过 32 MiB")
 	}
 	content = decodeImportText(content)
 	var groups []importGroup
@@ -129,7 +129,7 @@ func (a *App) Import(content string, reports ...*profile.ImportReport) (int, err
 		return nil
 	}
 	structured := profile.IsProxyText(content) || strings.HasPrefix(content, "{") || strings.HasPrefix(content, "[") || strings.Contains(content, "proxies:") || strings.Contains(content, "outbounds:") || strings.Contains(content, "proxy-providers:")
-	if structured {
+	if structured || len(content) > profile.MaxImport {
 		local = append(local, content)
 	} else {
 		type inputLine struct {

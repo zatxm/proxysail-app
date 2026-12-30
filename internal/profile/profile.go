@@ -32,6 +32,7 @@ const MaxNodeNameBytes = 160
 var Methods = []string{"none", "table", "rc4", "rc4-md5", "rc4-md5-6", "salsa20", "chacha20", "chacha20-ietf", "aes-256-cfb", "aes-192-cfb", "aes-128-cfb", "aes-256-cfb1", "aes-192-cfb1", "aes-128-cfb1", "aes-256-cfb8", "aes-192-cfb8", "aes-128-cfb8", "aes-256-ctr", "aes-192-ctr", "aes-128-ctr", "bf-cfb", "camellia-128-cfb", "camellia-192-cfb", "camellia-256-cfb", "cast5-cfb", "des-cfb", "idea-cfb", "rc2-cfb", "seed-cfb", "aes-256-gcm", "aes-192-gcm", "aes-128-gcm", "chacha20-poly1305", "chacha20-ietf-poly1305", "xchacha20-ietf-poly1305", "2022-blake3-aes-256-gcm", "2022-blake3-aes-128-gcm", "2022-blake3-chacha20-poly1305"}
 
 type Node struct {
+	Dialer     *NodeDialer    `json:"dialer,omitempty"`
 	DialProxy  *UpstreamProxy `json:"-"`
 	TCP        *TCPSettings   `json:"-"`
 	TLS        *TLSSettings   `json:"-"`
@@ -193,6 +194,11 @@ func baseConfig() Config {
 }
 
 func (n Node) Validate() error {
+	if n.Dialer != nil {
+		if err := n.Dialer.validate(); err != nil {
+			return err
+		}
+	}
 	if strings.TrimSpace(n.Name) == "" || len(n.Name) > MaxNodeNameBytes {
 		return errors.New("节点名称不能为空，且不能超过 160 字节")
 	}
@@ -451,7 +457,7 @@ func parseSS(raw string) (Node, error) {
 }
 
 func URI(n Node) string {
-	if n.Kind() != "ss" || len(n.Options) > 0 {
+	if n.Kind() != "ss" || len(n.Options) > 0 || n.Dialer != nil {
 		return protocolURI(n)
 	}
 	user := base64.RawURLEncoding.EncodeToString([]byte(n.Method + ":" + n.Password))

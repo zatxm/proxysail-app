@@ -71,6 +71,20 @@ func Build(c profile.Config, tun bool, bootstrap string, domains []string) map[s
 	if s.Proxy == "auto" {
 		if hasProxy && c.Settings.Mode != "direct" {
 			s.Proxy = "https://1.1.1.1/dns-query"
+			target := c.Selected
+			if s.ProxyRoute == "node" {
+				target = s.ProxyNode
+			}
+			if s.ProxyRoute == "proxy" || s.ProxyRoute == "node" {
+				for _, n := range c.Nodes {
+					if n.ID == target {
+						if address := n.RemoteDNS(); address != "" {
+							s.Proxy = address
+						}
+						break
+					}
+				}
+			}
 		} else {
 			s.Proxy = "system"
 		}

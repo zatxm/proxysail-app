@@ -7,6 +7,8 @@ import (
 	"strings"
 )
 
+const MaxGroupMembers = 200
+
 type Group struct {
 	Line                      int
 	Name, Type, Selected, URL string
@@ -55,8 +57,7 @@ func parseGroup(text string) (Group, error) {
 			return g, fmt.Errorf("不支持的策略组参数%s", key)
 		}
 	}
-	u, err := url.Parse(g.URL)
-	if len(g.Members) == 0 || len(g.Members) > 200 || err != nil || u.Hostname() == "" || u.User != nil || u.Scheme != "http" && u.Scheme != "https" {
+	if len(g.Members) == 0 || len(g.Members) > MaxGroupMembers || !ValidTestURL(g.URL) {
 		return g, fmt.Errorf("策略组成员或测试URL无效")
 	}
 	if g.Selected != "" {
@@ -74,6 +75,12 @@ func parseGroup(text string) (Group, error) {
 	}
 	return g, nil
 }
+
+func ValidTestURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Hostname() != "" && u.User == nil && (u.Scheme == "http" || u.Scheme == "https")
+}
+
 func (g Group) Text() string {
 	text := g.Name + " = " + g.Type + "," + strings.Join(g.Members, ",")
 	if g.Selected != "" && g.Type == "select" {

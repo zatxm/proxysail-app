@@ -9,6 +9,30 @@ import (
 	"github.com/zatxm/proxysail-app/internal/profile"
 )
 
+func appendNode(outbounds []any, n profile.Node, tag string, upstream *profile.UpstreamProxy) []any {
+	out := coreOutbound(n)
+	out["tag"] = tag
+	outbounds = append(outbounds, out)
+	if d := n.Dialer; d != nil {
+		members := make([]string, len(d.Nodes))
+		for i, member := range d.Nodes {
+			member.TCP, member.TLS = n.TCP, n.TLS
+			members[i] = tag + "-via-" + strconv.Itoa(i)
+			outbounds = appendNode(outbounds, member, members[i], upstream)
+		}
+		if d.URL == "" {
+			out["detour"] = members[0]
+		} else {
+			out["detour"] = tag + "-via"
+			outbounds = append(outbounds, map[string]any{"type": "urltest", "tag": out["detour"], "outbounds": members,
+				"url": d.URL, "interval": strconv.Itoa(d.Interval) + "s", "tolerance": d.Tolerance})
+		}
+	} else if upstream != nil && upstream.Enabled {
+		out["detour"] = "upstream"
+	}
+	return outbounds
+}
+
 func appendUpstream(outbounds []any, p *profile.UpstreamProxy) []any {
 	if p == nil || !p.Enabled {
 		return outbounds
@@ -16,12 +40,6 @@ func appendUpstream(outbounds []any, p *profile.UpstreamProxy) []any {
 	kind := p.Type
 	if kind == "socks5" || kind == "" {
 		kind = "socks"
-	}
-	for _, raw := range outbounds {
-		out := raw.(map[string]any)
-		if out["tag"] != "direct" {
-			out["detour"] = "upstream"
-		}
 	}
 	return append(outbounds, map[string]any{"type": kind, "tag": "upstream", "server": p.Server, "server_port": p.Port, "username": p.Username, "password": p.Password})
 }
