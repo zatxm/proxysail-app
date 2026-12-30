@@ -115,7 +115,7 @@ func (v *nativeView) showUpdateDialog(p *popup) {
 		} else if v.mobile && strings.HasSuffix(p.release.Asset.Name, ".ipa") {
 			v.pack(body, message("确认后下载并校验已签名的IPA。请按原安装方式完成更新。"))
 		} else if v.mobile {
-			v.pack(body, message("确认后下载并校验安装包。保存后请打开安装包完成更新。"))
+			v.pack(body, message("确认后将自动下载、校验并安装更新。请按系统提示授权或确认安装。"))
 		}
 		if p.release.Page != "" && !unavailable {
 			buttons = append(buttons, v.backupIconButton("file-link", "查看版本说明", false, func() {

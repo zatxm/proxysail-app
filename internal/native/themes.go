@@ -27,13 +27,14 @@ func buildThemes() ([]option, map[string]ui.Theme) {
 				Text: rgb(p.Text), Muted: rgb(p.Muted), Border: rgb(p.Border), InputBorder: rgb(p.InputBorder),
 				Accent: rgb(p.Accent), AccentText: rgb(p.AccentText), Ring: rgb(p.Ring),
 			}
-			base := ui.Light
-			if darkColor(t.Background) {
-				base = ui.Dark
-			}
-			t.Chart, t.Danger = base.Chart, base.Danger
 		}
-		t.FontSize = 15
+		base := ui.Light
+		t.DialogBackdrop = ui.RGBA(t.Text.R, t.Text.G, t.Text.B, 76)
+		if darkColor(t.Background) {
+			base = ui.Dark
+			t.DialogBackdrop = ui.RGBA(0, 0, 0, 96)
+		}
+		t.Chart, t.Danger, t.FontSize = base.Chart, base.Danger, 15
 		colors[p.ID] = t
 	}
 	return options, colors

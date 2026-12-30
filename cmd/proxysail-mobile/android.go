@@ -9,6 +9,7 @@ int lbAndroidStart(int64_t request);
 int lbAndroidStop(int64_t request);
 int lbAndroidProtect(int64_t request, int fd);
 int lbAndroidOpen(const char *url);
+int lbAndroidInstall(const char *path, const char *version);
 int lbAndroidBackground(void);
 */
 import "C"
@@ -26,9 +27,30 @@ import (
 
 	"github.com/zatxm/proxysail-app/internal/corebackend"
 	"github.com/zatxm/proxysail-app/internal/coreipc"
+	appui "github.com/zatxm/proxysail-app/internal/native"
 	"github.com/zatxm/proxysail-app/internal/traffic"
 	"github.com/zatxm/proxysail-core/v26/native"
 )
+
+func init() {
+	appui.SetAndroidInstaller(installAPK)
+}
+
+func installAPK(path, version string) error {
+	file, tag := C.CString(path), C.CString(version)
+	defer C.free(unsafe.Pointer(file))
+	defer C.free(unsafe.Pointer(tag))
+	switch C.lbAndroidInstall(file, tag) {
+	case 1:
+		return nil
+	case 2:
+		return errors.New("请允许ProxySail安装应用后重试")
+	case 3:
+		return errors.New("安装包版本或签名不匹配")
+	default:
+		return errors.New("无法启动安装，请检查剩余空间和安装权限")
+	}
+}
 
 type vpnRequest struct {
 	options string

@@ -102,6 +102,38 @@ func checkUpdateSettings(t *testing.T, mobile bool) {
 	}
 }
 
+func TestAndroidUpdateRejectsUnverifiedAPKBeforeInstall(t *testing.T) {
+	u := testUI(t)
+	v, err := newView(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.dispose()
+	v.mobile = true
+	v.render()
+	previous := androidInstaller
+	t.Cleanup(func() { SetAndroidInstaller(previous) })
+	SetAndroidInstaller(func(path, version string) error {
+		t.Error("unverified APK reached the installer")
+		return nil
+	})
+	u.installAppRelease(desktop.AppRelease{
+		Tag:   "v26.1230.120002",
+		Asset: desktop.UpdateAsset{Name: "ProxySail-26.1230.120002-Android-arm64.apk"},
+	})
+	if !u.updatingApp || u.fileDialogOpen || u.busy {
+		t.Fatal("Android update must use the installer flow without a save dialog")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for u.updatingApp && time.Now().Before(deadline) {
+		u.drain()
+		time.Sleep(time.Millisecond)
+	}
+	if u.updatingApp || u.appUpdateStatus == "" || u.failedUpdateDir != "" || u.updateInstalled {
+		t.Fatalf("invalid update should stop and report failure: %q", u.appUpdateStatus)
+	}
+}
+
 func TestAppUpdateProgressCanBeDismissed(t *testing.T) {
 	u := testUI(t)
 	v, err := newView(u)

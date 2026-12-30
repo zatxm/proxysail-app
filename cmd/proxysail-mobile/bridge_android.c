@@ -107,6 +107,19 @@ char *lbSecret(const char *ref, const char *value) {
     finish(env, attached, JNI_TRUE);
     return result;
 }
+int lbAndroidInstall(const char *path, const char *version) {
+    int attached = 0;
+    JNIEnv *env = getEnv(&attached);
+    if (env == NULL) return 0;
+    jmethodID method = (*env)->GetStaticMethodID(env, bridge, "installUpdate", "(Ljava/lang/String;Ljava/lang/String;)I");
+    jstring file = method ? (*env)->NewStringUTF(env, path) : NULL;
+    jstring tag = file ? (*env)->NewStringUTF(env, version) : NULL;
+    jint result = tag ? (*env)->CallStaticIntMethod(env, bridge, method, file, tag) : 0;
+    if (tag) (*env)->DeleteLocalRef(env, tag);
+    if (file) (*env)->DeleteLocalRef(env, file);
+    return finish(env, attached, JNI_TRUE) ? result : 0;
+}
+
 int lbAndroidOpen(const char *url) {
     int attached = 0;
     JNIEnv *env = getEnv(&attached);

@@ -49,12 +49,17 @@ func TestMessageDialogDismissalAndScrolling(t *testing.T) {
 			}
 
 			const note = "当前没有可用的更新。"
+			background := v.tester.Snapshot().RGBAAt(2, 2)
 			about := &popup{kind: "about", title: "关于"}
 			u.popup = about
 			u.notice = note
 			v.flush()
 			v.tester.Step()
 			message := find(note)
+			shade := v.tester.Snapshot().RGBAAt(2, 2)
+			if shade == background {
+				t.Fatal("dialog opened without a backdrop")
+			}
 			before := message.pointer.Bounds()
 			scroll(message)
 			if message.pointer.Bounds() != before {
@@ -63,6 +68,9 @@ func TestMessageDialogDismissalAndScrolling(t *testing.T) {
 			click(find("确认"))
 			if u.popup != about {
 				t.Fatal("confirm must dismiss the message and return to About")
+			}
+			if got := v.tester.Snapshot().RGBAAt(2, 2); got != shade {
+				t.Fatal("backdrop changed when returning to About", got, shade)
 			}
 
 			longNote := strings.Repeat("这是一条需要滚动查看的诊断信息。\n", 80)
@@ -88,6 +96,9 @@ func TestMessageDialogDismissalAndScrolling(t *testing.T) {
 			click(find("关闭弹窗"))
 			if u.popup != nil || v.doc.OverlayOpen() {
 				t.Fatal("close must dismiss the About dialog")
+			}
+			if got := v.tester.Snapshot().RGBAAt(2, 2); got != background {
+				t.Fatal("backdrop remained after closing About", got, background)
 			}
 		})
 	}

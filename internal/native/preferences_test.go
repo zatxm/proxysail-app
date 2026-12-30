@@ -71,8 +71,12 @@ func TestPhoneThemeChoices(t *testing.T) {
 		t.Fatal("missing or duplicate theme choices")
 	}
 	for i, opt := range theme.options {
-		if darkColor(proxysailTheme(opt.value).Background) != (i%2 == 1) {
+		colors := proxysailTheme(opt.value)
+		if darkColor(colors.Background) != (i%2 == 1) {
 			t.Fatalf("expected light/dark pairs, got %s at index %d", opt.value, i)
+		}
+		if a := colors.DialogBackdrop.A; a == 0 || a >= 128 {
+			t.Fatalf("%s needs a fixed backdrop lighter than the default, got %v", opt.value, colors.DialogBackdrop)
 		}
 		if i18n.Text("en", opt.label) == opt.label {
 			t.Fatalf("missing translation for %s", opt.label)

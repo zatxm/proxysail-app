@@ -1,16 +1,23 @@
 package org.proxysail.mobile;
 
 import android.app.Activity;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
 import android.content.Context;
-import android.database.Cursor;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageInstaller;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.net.Uri;
 import android.net.VpnService;
 import android.os.Build;
 import android.provider.OpenableColumns;
+import android.provider.Settings;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
+import android.widget.Toast;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -20,6 +27,10 @@ import java.io.OutputStream;
 import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
+import java.util.Arrays;
+import java.util.Locale;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -27,6 +38,8 @@ import javax.crypto.spec.GCMParameterSpec;
 
 public final class ProxySailBridge {
     private static final int VPN_PERMISSION = 118, PICK_FILE = 119, SAVE_FILE = 120, PICK_PHOTO = 121;
+    private static final int INSTALL_PERMISSION = 122;
+    private static volatile CountDownLatch installPermission;
     private static volatile WeakReference<Activity> activity = new WeakReference<>(null);
     private static volatile Context context;
     private static volatile long requested;
@@ -68,6 +81,11 @@ public final class ProxySailBridge {
     }
 
     public static void activityResult(int code, int result, Intent data) {
+        if (code == INSTALL_PERMISSION) {
+            CountDownLatch waiting = installPermission;
+            if (waiting != null) waiting.countDown();
+            return;
+        }
         if (code == PICK_FILE || code == SAVE_FILE || code == PICK_PHOTO) {
             String source = exportPath;
             exportPath = null;
@@ -164,8 +182,7 @@ public final class ProxySailBridge {
             }
             Intent intent = new Intent(path == null ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_CREATE_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
-            intent.setType(path == null ? "*/*" : path.endsWith(".apk")
-                    ? "application/vnd.android.package-archive" : "application/octet-stream");
+            intent.setType(path == null ? "*/*" : "application/octet-stream");
             if (path != null) intent.putExtra(Intent.EXTRA_TITLE, new File(path).getName());
             try {
                 host.startActivityForResult(intent, path == null ? PICK_FILE : SAVE_FILE);
@@ -219,6 +236,83 @@ public final class ProxySailBridge {
             limit -= n;
             if (limit < 0) throw new IOException("Import is too large");
             out.write(buffer, 0, n);
+        }
+    }
+
+    private static boolean allowInstall(Activity host) throws InterruptedException {
+        if (Build.VERSION.SDK_INT < 26 || host.getPackageManager().canRequestPackageInstalls()) return true;
+        CountDownLatch waiting = new CountDownLatch(1);
+        installPermission = waiting;
+        try {
+            host.runOnUiThread(() -> {
+                try {
+                    host.startActivityForResult(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:" + host.getPackageName())), INSTALL_PERMISSION);
+                } catch (RuntimeException unavailable) {
+                    waiting.countDown();
+                }
+            });
+            return waiting.await(5, TimeUnit.MINUTES) && host.getPackageManager().canRequestPackageInstalls();
+        } finally {
+            installPermission = null;
+        }
+    }
+
+    // Called on the Go download worker. The private APK is removed when this returns.
+    public static synchronized int installUpdate(String path, String version) throws Exception {
+        Activity host = activity.get();
+        if (host == null || host.isFinishing()) return 0;
+        PackageManager pm = host.getPackageManager();
+        String name = host.getPackageName();
+        PackageInfo current = pm.getPackageInfo(name, PackageManager.GET_SIGNATURES);
+        PackageInfo next = pm.getPackageArchiveInfo(path, PackageManager.GET_SIGNATURES);
+        if (next == null || !name.equals(next.packageName) || !version.equals(next.versionName)
+                || next.versionCode <= current.versionCode || next.signatures == null || next.signatures.length == 0
+                || !Arrays.equals(current.signatures, next.signatures)) return 3;
+        if (!allowInstall(host)) return 2;
+
+        PackageInstaller installer = pm.getPackageInstaller();
+        PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+        params.setAppPackageName(name);
+        if (Build.VERSION.SDK_INT >= 31) {
+            params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+        }
+        int id = installer.createSession(params);
+        try (PackageInstaller.Session session = installer.openSession(id)) {
+            long size = new File(path).length();
+            try (InputStream in = new FileInputStream(path); OutputStream out = session.openWrite("base.apk", 0, size)) {
+                transfer(in, out, size);
+                session.fsync(out);
+            }
+            int flags = Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0;
+            PendingIntent callback = PendingIntent.getBroadcast(host, id, new Intent(host, InstallResult.class), flags);
+            session.commit(callback.getIntentSender());
+            id = -1;
+            return 1;
+        } finally {
+            if (id >= 0) installer.abandonSession(id);
+        }
+    }
+
+    public static final class InstallResult extends BroadcastReceiver {
+        @Override public void onReceive(Context context, Intent intent) {
+            int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+            if (status == PackageInstaller.STATUS_SUCCESS) return;
+            if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
+                if (confirm != null) {
+                    try {
+                        context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                        return;
+                    } catch (RuntimeException unavailable) {
+                        int id = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1);
+                        if (id >= 0) context.getPackageManager().getPackageInstaller().abandonSession(id);
+                    }
+                }
+            }
+            boolean zh = "zh".equals(Locale.getDefault().getLanguage());
+            Toast.makeText(context, zh ? "未完成安装，请重新检查更新" : "Installation did not finish. Check for updates again.",
+                    Toast.LENGTH_LONG).show();
         }
     }
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/zatxm/proxysail-app/internal/appmeta"
@@ -17,6 +18,10 @@ const RestartAfterUpdateArg = "--restart-after-update"
 
 const appUpdateCheckHours = 6
 const appUpdateInterval = appUpdateCheckHours * time.Hour
+
+var androidInstaller func(path, version string) error
+
+func SetAndroidInstaller(install func(path, version string) error) { androidInstaller = install }
 
 func (u *UI) runAppUpdates() {
 	ticker := time.NewTicker(time.Minute)
@@ -115,19 +120,23 @@ func (u *UI) installAppRelease(release desktop.AppRelease) {
 	if u.updatingApp || u.updateInstalled || u.busy {
 		return
 	}
-	if u.view.mobile && release.Asset.Name != "" {
+	if u.view.mobile && strings.HasSuffix(release.Asset.Name, ".ipa") {
 		u.closePopup()
 		u.saveFile(func(dir string) (string, error) {
 			return u.backend.DownloadAppUpdate(context.Background(), release, dir, nil)
 		})
 		return
 	}
-	if !u.canInstallAppRelease(release) {
+	var installAPK func(path, version string) error
+	if u.view.mobile && strings.HasSuffix(release.Asset.Name, ".apk") {
+		installAPK = androidInstaller
+	}
+	if installAPK == nil && !u.canInstallAppRelease(release) {
 		u.closePopup()
 		u.openExternal(release.Page)
 		return
 	}
-	if u.view.window == nil {
+	if installAPK == nil && u.view.window == nil {
 		return
 	}
 	u.updatingApp, u.updatePercent, u.updateProgressHidden = true, 0, false
@@ -145,7 +154,7 @@ func (u *UI) installAppRelease(release desktop.AppRelease) {
 		}()
 		handedOff, failedDirectory, err := u.backend.InstallAppUpdate(ctx, release, func(percent int) {
 			u.post(update{background: true, apply: func() { u.updatePercent = percent }})
-		})
+		}, installAPK)
 		u.post(update{background: true, apply: func() {
 			u.updatingApp = false
 			u.clearFailedUpdate()
@@ -153,6 +162,9 @@ func (u *UI) installAppRelease(release desktop.AppRelease) {
 			if err != nil {
 				u.appUpdateStatus = fmt.Sprintf("更新失败：%s", err)
 				u.view.showUpdateNotice("更新失败，请在通用设置中查看。")
+				return
+			}
+			if installAPK != nil {
 				return
 			}
 			if handedOff {

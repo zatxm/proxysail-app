@@ -127,13 +127,8 @@ func (a *App) DownloadAppUpdate(ctx context.Context, release AppRelease, directo
 	return path, downloadAppUpdate(ctx, client, asset, path, progress)
 }
 
-// InstallAppUpdate verifies the package before installation. An installation error
-// returns the directory containing the verified package for manual recovery.
-func (a *App) InstallAppUpdate(ctx context.Context, release AppRelease, progress func(int)) (handedOff bool, failedDirectory string, err error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return false, "", err
-	}
+// InstallAppUpdate keeps the verified package for manual recovery on desktop only.
+func (a *App) InstallAppUpdate(ctx context.Context, release AppRelease, progress func(int), installAPK func(path, version string) error) (handedOff bool, failedDirectory string, err error) {
 	version := strings.TrimPrefix(release.Tag, "v")
 	directory, err := os.MkdirTemp("", "proxysail-update-*")
 	if err != nil {
@@ -149,6 +144,14 @@ func (a *App) InstallAppUpdate(ctx context.Context, release AppRelease, progress
 		return false, "", err
 	}
 	if err = ctx.Err(); err != nil {
+		return false, "", err
+	}
+	if installAPK != nil {
+		// Android copies the APK into an install session and controls the app lifecycle.
+		return false, "", installAPK(path, version)
+	}
+	exe, err := os.Executable()
+	if err != nil {
 		return false, "", err
 	}
 	if err = a.Disconnect(); err != nil {

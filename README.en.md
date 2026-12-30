@@ -68,7 +68,7 @@ Use **Data → Active connections** to search for and close connections. Monthly
 
 Open **Settings → General** to change the language and theme. On desktop you can also choose the startup window state and a resolution preset. A preset scales the content inside the window. On Linux, restart ProxySail after changing the window system.
 
-Use **App updates** to see your current version or check for updates. Automatic updates check when enabled, at startup, and every six hours while ProxySail is running. Connect to a node and turn on **Proxy** to check for updates and download installers over your current ProxySail connection. On Android, open the saved APK to install it. On iOS, if a signed IPA is available, use your original installation method to update.
+Use **App updates** to see your current version or check for updates. Automatic updates check when enabled, at startup, and every six hours while ProxySail is running. Connect to a node and turn on **Proxy** to check for updates and download installers over your current ProxySail connection. On Android, tap **Update** to download, verify and start installing the update. If prompted, allow ProxySail to install apps, then return and follow the system prompts. On iOS, if a signed IPA is available, use your original installation method to update.
 
 ## Backup and sync
 
