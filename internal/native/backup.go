@@ -95,12 +95,13 @@ func (v *nativeView) backupInputGroup(field, action *widget) *widget {
 	return group
 }
 
-func (v *nativeView) showBackupDialog(p *popup) {
+func (v *nativeView) buildBackupDialog(p *popup) {
 	service := p.kind == "sync-target"
 	body := v.box("", false, 10, service)
 	body.pointer.FillWidth()
-	ctx, cancel := context.WithCancel(context.Background())
 	if service {
+		ctx, cancel := context.WithCancel(context.Background())
+		v.popupLayer.cancel = cancel
 		v.syncTargetFields(ctx, body)
 	} else {
 		v.backupPasswordFields(body)
@@ -112,16 +113,6 @@ func (v *nativeView) showBackupDialog(p *popup) {
 	}
 	panel.content, body.parent = panel.pointer, panel
 	v.popupRoot = panel
-	v.doc.ShowDialogWithDismiss(panel.pointer, func() {
-		cancel()
-		u := v.ui
-		if u.popup == p {
-			u.clearBackupSecrets()
-			u.popup = p.previous
-			u.err = ""
-			u.notify()
-		}
-	})
 }
 
 func (v *nativeView) settingsSection(title string, content *widget, actions ...*widget) {

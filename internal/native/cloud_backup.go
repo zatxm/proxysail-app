@@ -248,17 +248,20 @@ func (v *nativeView) backupPasswordFields(box *widget) {
 			feedback.setVisible(true)
 			return
 		}
+		if p.backupAction == "import" {
+			u.openConfirmation(&deletion{kind: "backup-restore", prompt: "确定恢复选中的备份内容？", run: func() {
+				u.clearBackupSecrets()
+				u.submit(func() error { return u.backend.RestoreEncryptedBackup(p.backupPath, pass) }, func() { u.render() })
+			}})
+			u.notify()
+			return
+		}
 		u.closePopup()
 		switch p.backupAction {
 		case "enable-auto":
 			u.setAutoSync(u.syncPrefs.Active(), pass, true)
 		case "export":
 			u.saveFile(func(dir string) (string, error) { return u.backend.ExportEncryptedBackup(dir, pass) })
-		case "import":
-			u.confirm = &deletion{kind: "backup-restore", prompt: "确定恢复选中的备份内容？", run: func() {
-				u.submit(func() error { return u.backend.RestoreEncryptedBackup(p.backupPath, pass) }, func() { u.render() })
-			}}
-			u.notify()
 		default:
 			u.startCloudSync(p.backupTarget, p.backupAction, pass)
 		}

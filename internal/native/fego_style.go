@@ -59,7 +59,7 @@ func hasClass(classes, name string) bool {
 
 func usesLineButton(classes string) bool {
 	return hasClass(classes, "nav-item") || hasClass(classes, "row-button") ||
-		hasClass(classes, "icon-only") || hasClass(classes, "home-action") || hasClass(classes, "header-back") || hasClass(classes, "header-save")
+		hasClass(classes, "icon-only") || hasClass(classes, "home-action") || hasClass(classes, "header-back")
 }
 
 // lineButton reports buttons drawn as a line icon plus caption. Switches keep
@@ -111,6 +111,9 @@ func (w *widget) style() {
 		}
 	case is("header"):
 		e.Padding(14, 32, 10, 30).MinHeight(62)
+		if w.view.mobile {
+			e.Padding(8, 14).Gap(4)
+		}
 	case is("nav-item"):
 		w.iconColor = t.Text
 		if is("active") {
@@ -230,12 +233,17 @@ func (w *widget) style() {
 		size := float32(34)
 		if is("compact-icon") {
 			size = 28
+		} else if is("header-action") && w.view.mobile {
+			size = 40
 		} else if is("dialog-dismiss") && w.view.mobile {
 			size = 44
 		}
 		e.Size(size, size).Justify(ui.Center).Background(ui.Color{})
+		if is("header-action") {
+			e.Width(32)
+		}
 		switch {
-		case is("danger"):
+		case is("danger") || is("icon-delete"):
 			w.iconColor = t.Danger
 		case is("group-auto-select") && !is("auto-select-on"):
 			w.iconColor = t.Muted
@@ -525,10 +533,6 @@ func (w *widget) paintLineIcon(p *ui.Painter, icon string) {
 		line(-2.5, -2.5, 2.5, 2.5)
 		line(-2.5, 2.5, 2.5, -2.5)
 	case "delete":
-		c = proxysailTheme(w.view.theme).Danger
-		if !w.enabled {
-			c.A = 153
-		}
 		line(-7, -4, 7, -4)
 		path(pair(-5, -4), pair(-4, 7), pair(4, 7), pair(5, -4))
 		path(pair(-3, -4), pair(-3, -7), pair(3, -7), pair(3, -4))

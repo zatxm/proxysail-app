@@ -155,13 +155,37 @@ const (
 	homeGap = 14
 )
 
+func (u *UI) editorDeletion() (*deletion, string) {
+	switch u.editor {
+	case "node":
+		if u.draft.ID == "" {
+			break
+		}
+		if u.draft.Type == "subscribe" {
+			return &deletion{kind: "subscription", id: u.draft.ID, name: u.draft.Name}, "删除订阅"
+		}
+		return &deletion{kind: "node", id: u.draft.ID, name: u.draft.Name}, "删除节点"
+	case "config-file":
+		if f, ok := u.routingFile(); ok && f.ID != "" && f.ID != "default" && f.ID != u.state.Config.ActiveFile {
+			return &deletion{kind: "file", id: f.ID, name: f.Name}, "删除配置"
+		}
+	}
+	return nil, ""
+}
+
 func (v *nativeView) buildRoot() {
 	u := v.ui
 	v.title = v.label("首页", "toolbar-title")
 	v.back = v.button("返回", "header-back link", false, false, u.back)
-	v.save = v.button("保存", "header-save primary icon-check", true, false, u.saveEditor)
-	v.header = v.box("header", true, 16, false, v.back, v.title, v.spacer(), v.save)
+	v.deleteEditor = v.button("", "header-action icon-only icon-delete", true, false, func() {
+		u.confirm, _ = u.editorDeletion()
+		u.notify()
+	})
+	v.save = v.button("保存", "header-action icon-only icon-check", true, false, u.saveEditor)
+	actions := v.box("", true, 0, false, v.deleteEditor, v.save)
+	v.header = v.box("header", true, 16, false, v.back, v.title, v.spacer(), actions)
 	v.back.setVisible(false)
+	v.deleteEditor.setVisible(false)
 	v.save.setVisible(false)
 	sidebarClass := "sidebar"
 	if v.mobile {
@@ -281,7 +305,7 @@ func (v *nativeView) render() {
 	routingControl := u.detail == "routing-control" && u.editor == ""
 	v.setPageScroll(!(homeNodes || showLogs || customRules || routingControl))
 	v.body.setExpand(homeNodes || u.editor == "node" || u.editor == "config-file" || u.editor == "config-import" || u.editor == "import" || u.editor == "dns-settings" || u.detail == "routing-control" || u.detail == "network-logs" || u.detail == "dns-query" || u.detail == "routing-groups" || u.page == "rules")
-	v.controls = []control{{v.back, false, false}, {v.save, true, false}}
+	v.controls = []control{{v.back, false, false}, {v.deleteEditor, true, false}, {v.save, true, false}}
 	for _, row := range v.bannerRows {
 		for _, w := range v.widgets {
 			if w.parent == row && w.kind == "button" {
@@ -326,6 +350,9 @@ func (v *nativeView) render() {
 		}
 	}
 	v.title.setText(title)
+	remove, label := u.editorDeletion()
+	v.deleteEditor.setText(label)
+	v.deleteEditor.setVisible(remove != nil)
 	v.save.setVisible(u.editor != "" && u.editor != "config-view")
 	child := u.editor != "" || u.detail != "" || u.page == "config" || u.page == "rules" || u.page == "logs"
 	if u.page == "settings" && u.detail == "backups" && u.editor == "" {
@@ -497,15 +524,17 @@ func (v *nativeView) home() {
 	connection := v.box("", true, 6, false, v.connection, v.power)
 	route := v.selectWidget(u.state.Config.Settings.Mode, modes, true, func(mode string) { blurFocus(); u.settings(mode) })
 	v.routing = route
-	settings := v.box("", true, 14, true, connection)
+	// English labels need a second row on narrow phones.
+	stack := v.compactRouting && u.state.Config.Settings.Language == "en"
+	settings := v.box("", !stack, 14, true, connection)
 	if v.mobile {
 		settings.pointer.Gap(8)
-		route.setExpand(true)
-		route.setFieldTitle("代理")
-		v.pack(settings, route)
+		route.setClasses("fit")
 	} else {
 		route.setClasses("compact")
-		v.pack(settings, v.box("", true, 6, false, v.label("代理", "field-label toolbar-label"), route))
+	}
+	v.pack(settings, v.box("", true, 6, false, v.label("代理", "field-label toolbar-label"), route))
+	if !v.mobile {
 		addToggle := func(title, hint string, get func(*profile.Settings) *bool) {
 			button := v.settingToggle(title, func() bool { return *get(&u.state.Config.Settings) }, func(on bool) {
 				u.changeSettings(func(s *profile.Settings) { *get(s) = on })
@@ -924,18 +953,19 @@ func (v *nativeView) editor() *widget {
 	if u.editor == "dns-settings" {
 		class = "editor"
 	}
-	if u.editor == "node" {
+	if u.editor == "node" && !v.mobile {
 		class += " node-editor"
 	}
 	frame := v.box(class, false, 12, full)
 	box := frame
-	if u.editor == "node" || u.editor == "dns-settings" {
+	if u.editor == "dns-settings" {
+		v.pack(frame, v.dnsToolbar())
+	}
+	// Keep a single scrolling viewport on phones, even above a tall keyboard.
+	if !v.mobile && (u.editor == "node" || u.editor == "dns-settings") {
 		v.editorScroll = v.create("scroll", props{classes: "editor-scroll", expand: true})
 		box = v.box("editor-content", false, 12, false)
 		v.pack(v.editorScroll, box)
-		if u.editor == "dns-settings" {
-			v.pack(frame, v.dnsToolbar())
-		}
 		v.pack(frame, v.editorScroll)
 	}
 	switch u.editor {
@@ -1013,12 +1043,6 @@ func (v *nativeView) editor() *widget {
 	}
 	if u.editor != "node" {
 		v.pack(box, v.box("", true, 8, false, v.button("取消", "", false, false, u.back)))
-	} else if u.draft.ID != "" && u.draft.Type == "subscribe" {
-		id := u.draft.ID
-		v.pack(box, v.box("", true, 8, false, v.button("删除订阅", "danger", true, false, func() {
-			u.confirm = &deletion{kind: "subscription", id: id, name: u.draft.Name}
-			u.notify()
-		})))
 	}
 	return frame
 }

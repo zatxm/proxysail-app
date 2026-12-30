@@ -67,6 +67,7 @@ type control struct {
 }
 
 type nativeView struct {
+	popupLayer
 	flowList                                            *widget
 	lastWindow                                          windowState
 	tray                                                *fego.Tray
@@ -83,14 +84,14 @@ type nativeView struct {
 	next                                                int
 	shell, frame, scroll, main, body                    *widget
 	editorScroll                                        *widget
-	popupRoot, popupError                               *widget
+	modalBackdrop                                       *ui.Element
 	updateCheck                                         *widget
 	updateProgress                                      appUpdateProgress
 	updateNotice                                        appUpdateNotice
-	popupShown                                          *popup
 	bannerRows                                          [3]*widget
 	dismissedCoreError                                  string
 	title, alert, notice, coreError, back, header, save *widget
+	deleteEditor                                        *widget
 	nav                                                 map[string]*widget
 	controls                                            []control
 	inputs                                              map[string]*widget
@@ -155,7 +156,8 @@ func newView(u *UI) (*nativeView, error) {
 }
 func attachWindow(v *nativeView) {
 	overlays := ui.Column(v.buildUpdateNotice(), v.buildUpdateProgress()).AlignItems(ui.End).Gap(0)
-	v.doc = ui.View(ui.Stack(v.shell.pointer.Fill(), overlays).AlignItems(ui.End).Justify(ui.End).Fill())
+	v.modalBackdrop = ui.Stack().AlignItems(ui.Center).Justify(ui.Center).Fill().Padding(16).Hidden(true)
+	v.doc = ui.View(ui.Stack(v.shell.pointer.Fill(), overlays, v.modalBackdrop).AlignItems(ui.End).Justify(ui.End).Fill())
 }
 func Run(backend *desktop.App, logger *zap.Logger) error {
 	appID, title := "org.proxysail.desktop", appmeta.Name
@@ -501,6 +503,11 @@ func (v *nativeView) pack(parent *widget, children ...*widget) {
 	parent.content.Append(elements...)
 }
 func (v *nativeView) clear(parent *widget) {
+	v.forgetChildren(parent)
+	parent.content.Children()
+}
+
+func (v *nativeView) forgetChildren(parent *widget) {
 	ids := []int{}
 	for id, w := range v.widgets {
 		for p := w.parent; p != nil; p = p.parent {
@@ -526,10 +533,14 @@ func (v *nativeView) clear(parent *widget) {
 			delete(v.inputs, key)
 		}
 	}
-	parent.content.Children()
 }
 
 func (v *nativeView) dispose() {
+	for layer := &v.popupLayer; layer != nil; layer = layer.parent {
+		if layer.cancel != nil {
+			layer.cancel()
+		}
+	}
 	if v.tester != nil {
 		v.tester.Close()
 	}
@@ -773,9 +784,6 @@ func (w *widget) bounds() (int, int, int, int) {
 	r := w.pointer.Bounds()
 	return int(r.X), int(r.Y), int(r.W), int(r.H)
 }
-func openNativeDialog(w *widget, width, height int) {
-	w.view.doc.ShowDialog(w.pointer.Width(float32(width)).MaxHeight(float32(height)))
-}
 func fitNativeDialog() {
 	if active != nil && active.popupRoot != nil {
 		active.popupRoot.pointer.Refresh()
@@ -820,11 +828,15 @@ func (d eventView) Event(e fego.Event) {
 		v := d.v
 		v.captureWindowState()
 		scale := max(0.1, v.ui.state.Config.Settings.WindowPreset.FitScale(e.Width, e.Height, e.Scale))
-		compact := float32(e.Width)/scale < 940
+		width := float32(e.Width) / scale
+		compact := width < 940
 		changed := compact != v.compact
 		v.compact = compact
+		narrow := v.mobile && width < 370
+		toolbarChanged := narrow != v.compactRouting && v.routing != nil
+		v.compactRouting = narrow
 		u := v.ui
-		if v.window != nil && changed && (u.editor == "import" || u.editor == "" && u.detail == "" && u.page == "data") {
+		if toolbarChanged || v.window != nil && changed && (u.editor == "import" || u.editor == "" && u.detail == "" && u.page == "data") {
 			v.render()
 		}
 	}
@@ -834,7 +846,32 @@ func (d eventView) Event(e fego.Event) {
 		return
 	}
 	d.View.Event(e)
+	if d.v.mobile && e.Kind == fego.Resize {
+		d.v.revealFocusedInput()
+	}
 	d.v.pruneMobileNodeRows()
+}
+
+// The keyboard shrinks the window after Fego has already scrolled on focus.
+// Use the new layout, including a dialog's independently scrollable body.
+func (v *nativeView) revealFocusedInput() {
+	for _, w := range v.widgets {
+		if (w.kind != "entry" && w.kind != "text") || w.readonly || !w.pointer.ContainsFocus() {
+			continue
+		}
+		for p := w.parent; p != nil; p = p.parent {
+			if p.kind != "scroll" && (v.popupRoot == nil || p.parent != v.popupRoot) {
+				continue
+			}
+			r, b := w.pointer.Bounds(), p.pointer.Bounds()
+			if r.Y < b.Y {
+				p.scrollBy(r.Y - b.Y - 6)
+			} else if r.Y+r.H > b.Y+b.H {
+				p.scrollBy(min(r.Y-b.Y, r.Y+r.H-b.Y-b.H+6))
+			}
+		}
+		return
+	}
 }
 
 func (d eventView) Close() {
@@ -882,6 +919,8 @@ func (w *widget) scrollBy(delta float32) {
 	scale := float32(1)
 	if w.view.tester != nil {
 		scale = w.view.tester.Scale
+	} else if w.view.mobile && w.view.window != nil {
+		_, _, scale = w.view.window.Size()
 	} else if w.view.window != nil {
 		_, _, scale = (scaledWindow{w.view.window, w.view}).Size()
 	}

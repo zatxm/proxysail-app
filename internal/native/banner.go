@@ -37,9 +37,13 @@ func (v *nativeView) refreshBanners() {
 	}
 	if text != "" {
 		if u.popup != nil && u.popup.kind == "message" && u.popup.title == title && u.popup.messageClass == class {
-			u.popup.link += "\n" + text
-			v.popupShown = nil
+			next := *u.popup
+			next.link += "\n" + text
+			u.popup = &next
 		} else {
+			if u.popup != nil && v.popupShown != u.popup {
+				v.syncPopup()
+			}
 			u.popup = &popup{kind: "message", title: title, link: text, messageClass: class, previous: u.popup}
 		}
 	}

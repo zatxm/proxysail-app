@@ -81,7 +81,7 @@ func (v *nativeView) appUpdateSection() {
 	v.backupSection("应用更新", v.backupCard(autoRow, proxyRow, versionRow))
 }
 
-func (v *nativeView) showUpdateDialog(p *popup) {
+func (v *nativeView) buildUpdateDialog(p *popup) {
 	u := v.ui
 	message := func(text string) *widget {
 		w := v.label(text, "")
@@ -141,11 +141,6 @@ func (v *nativeView) showUpdateDialog(p *popup) {
 	panel.pointer = ui.Dialog(v.translate(p.title), body.pointer, actions...).Width(width)
 	panel.content, body.parent = panel.pointer, panel
 	v.popupRoot = panel
-	v.doc.ShowDialogWithDismiss(panel.pointer, func() {
-		if u.popup == p {
-			u.closePopup()
-		}
-	})
 }
 
 type appUpdateProgress struct {

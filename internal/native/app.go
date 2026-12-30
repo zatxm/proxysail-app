@@ -775,6 +775,10 @@ func (u *UI) deleteConfirmed() {
 		}
 		u.confirm = nil
 		u.notice, u.noticeClass = "", ""
+		if u.editor == "node" && u.draft.ID == d.id || u.editor == "config-file" && u.fileID == d.id {
+			u.back()
+			return
+		}
 		u.notify()
 	})
 }

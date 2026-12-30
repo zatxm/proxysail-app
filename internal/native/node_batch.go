@@ -73,8 +73,7 @@ func (v *nativeView) batchNodes(box *widget) {
 			}
 			run := func() { u.submit(func() error { return u.backend.ChangeNodes(ids, action) }, func() { u.popup = nil }) }
 			if action == "delete" {
-				u.popup = nil
-				u.confirm = &deletion{kind: "node", prompt: "确定删除勾选的节点？", run: run}
+				u.openConfirmation(&deletion{kind: "node", prompt: "确定删除勾选的节点？", run: run})
 				u.notify()
 			} else {
 				run()

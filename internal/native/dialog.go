@@ -2,6 +2,7 @@ package native
 
 import (
 	"runtime"
+	"slices"
 	"strings"
 
 	qrcode "github.com/skip2/go-qrcode"
@@ -23,6 +24,61 @@ type popup struct {
 	previous                               *popup
 	release                                desktop.AppRelease
 	backupAction, backupTarget, backupPath string
+}
+
+// Fego owns the active panel. Suspended panels keep their inputs, scroll
+// positions and service contexts until the user actually dismisses them.
+type popupLayer struct {
+	popupShown            *popup
+	popupRoot, popupError *widget
+	cancel                func()
+	parent                *popupLayer
+}
+
+func (v *nativeView) switchPopup(next *popup) {
+	if v.parent != nil {
+		v.modalBackdrop.Children().Hidden(true)
+	}
+	for v.popupRoot != nil && v.popupShown != next {
+		if next != nil && next.previous == v.popupShown {
+			parent := v.popupLayer
+			v.popupLayer = popupLayer{parent: &parent}
+			break
+		}
+		if v.cancel != nil {
+			v.cancel()
+		}
+		v.forgetChildren(v.popupRoot)
+		delete(v.widgets, v.popupRoot.id)
+		if v.parent == nil {
+			v.popupLayer = popupLayer{}
+			break
+		}
+		v.popupLayer = *v.parent
+	}
+	v.popupShown = next
+}
+
+func (v *nativeView) presentPopup() {
+	p := v.popupShown
+	panel := v.popupRoot.pointer
+	if theme := proxysailTheme(v.theme); darkColor(theme.Background) {
+		panel.Background(theme.Raised)
+	}
+	v.doc.ShowDialogWithDismiss(panel, func() {
+		// Replacing a panel with a child also triggers Fego's dismiss hook.
+		if v.ui.popup == p && v.popupShown == p {
+			v.ui.dismissPopup()
+		}
+	})
+	if v.parent != nil {
+		var parents []*ui.Element
+		for layer := v.parent; layer != nil; layer = layer.parent {
+			parents = append(parents, layer.popupRoot.pointer)
+		}
+		slices.Reverse(parents)
+		v.modalBackdrop.Children(parents...).Hidden(false)
+	}
 }
 
 func (u *UI) share(kind, id, name string) {
@@ -51,18 +107,22 @@ func (u *UI) share(kind, id, name string) {
 }
 func (u *UI) closePopup() {
 	if !u.busy {
-		if u.popup != nil && u.popup.kind == "confirm" {
-			u.confirm = nil
-		}
-		if u.popup != nil {
-			if u.popup.kind == "sync-target" || u.popup.kind == "backup-password" {
-				u.clearBackupSecrets()
-			}
-			u.popup = u.popup.previous
-		}
-		u.err = ""
-		u.notify()
+		u.dismissPopup()
 	}
+}
+
+func (u *UI) dismissPopup() {
+	if p := u.popup; p != nil {
+		switch p.kind {
+		case "confirm":
+			u.confirm = nil
+		case "sync-target", "backup-password":
+			u.clearBackupSecrets()
+		}
+		u.popup = p.previous
+	}
+	u.err = ""
+	u.notify()
 }
 
 const showAboutMemory = runtime.GOOS != "windows"
@@ -99,65 +159,52 @@ func wrapDialogText(text string, columns int) string {
 	return wrapped.String()
 }
 
+func (u *UI) openConfirmation(d *deletion) {
+	title := "确认"
+	switch d.kind {
+	case "node", "localnodes":
+		title = "节点"
+	case "file-rule", "rule":
+		title = "规则"
+	case "routing-group":
+		title = "策略组"
+	}
+	parent := u.popup
+	if parent != nil && parent.kind == "confirm" {
+		parent = parent.previous
+	}
+	u.confirm = d
+	u.popup = &popup{kind: "confirm", title: title, deletion: d, previous: parent}
+}
+
 func (v *nativeView) syncPopup() {
 	u := v.ui
 	if u.confirm != nil && (u.popup == nil || u.popup.kind == "confirm" && u.popup.deletion != u.confirm) {
-		title := "确认"
-		switch u.confirm.kind {
-		case "node", "localnodes":
-			title = "节点"
-		case "file-rule", "rule":
-			title = "规则"
-		case "routing-group":
-			title = "策略组"
-		}
-		u.popup = &popup{kind: "confirm", title: title, deletion: u.confirm}
+		u.openConfirmation(u.confirm)
 	}
 	if u.confirm == nil && u.popup != nil && u.popup.kind == "confirm" {
-		u.popup = nil
+		u.popup = u.popup.previous
 	}
 	if v.popupShown != u.popup {
-		if v.popupRoot != nil {
-			old := v.popupRoot
-			for id, w := range v.widgets {
-				for p := w; p != nil; p = p.parent {
-					if p == old {
-						delete(v.widgets, id)
-						break
-					}
-				}
-			}
-			for id, w := range v.inputs {
-				if _, ok := v.widgets[w.id]; !ok {
-					delete(v.inputs, id)
-				}
-			}
-			controls := v.controls[:0]
-			for _, c := range v.controls {
-				if _, ok := v.widgets[c.widget.id]; ok {
-					controls = append(controls, c)
-				}
-			}
-			clear(v.controls[len(controls):])
-			v.controls = controls
-			v.popupRoot = nil
-			v.popupError = nil
-		}
-		v.popupShown = u.popup
+		v.switchPopup(u.popup)
 		u.memoryVisible.Store(showAboutMemory && u.popup != nil && u.popup.kind == "about")
 		if u.popup == nil {
 			v.doc.CloseDialog()
+		} else if v.popupRoot != nil {
+			v.presentPopup()
 		} else {
 			p := u.popup
 			v.buildingPopup = true
 			defer func() { v.buildingPopup = false }()
 			if p.kind == "sync-target" || p.kind == "backup-password" {
-				v.showBackupDialog(p)
+				v.buildBackupDialog(p)
+				v.presentPopup()
 				return
 			}
 			switch p.kind {
 			case "app-update", "update-check":
-				v.showUpdateDialog(p)
+				v.buildUpdateDialog(p)
+				v.presentPopup()
 				return
 			}
 			title := "分享"
@@ -310,7 +357,8 @@ func (v *nativeView) syncPopup() {
 					v.box("", true, 8, false, link, copyLink))
 			}
 			v.popupRoot = v.dialogPanel(header, box, footer)
-			openNativeDialog(v.popupRoot, width, height)
+			v.popupRoot.pointer.Width(float32(width)).MaxHeight(float32(height))
+			v.presentPopup()
 		}
 	}
 	if v.popupError != nil {
@@ -323,6 +371,8 @@ func (v *nativeView) syncPopup() {
 // Fego fits its text to narrow screens and scrolls a body that is too tall.
 func (v *nativeView) dialogPanel(header, body, footer *widget) *widget {
 	panel := v.create("box", props{classes: "dialog-surface"})
+	// Fego scrolls the first child of an overflowing dialog body.
+	body = v.box("", false, 0, false, body)
 	panel.pointer = ui.Dialog("", ui.Box()).Children(header.pointer, body.pointer)
 	panel.content = panel.pointer
 	header.parent, body.parent = panel, panel

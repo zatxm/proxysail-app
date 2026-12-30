@@ -48,7 +48,6 @@ func (v *nativeView) syncTargetFields(ctx context.Context, box *widget) {
 	f.fields.pointer.FillWidth().Padding(2, 8, 6, 0)
 	f.scroll = v.create("scroll", props{expand: true})
 	f.scroll.pointer.FillWidth()
-	v.pack(f.scroll, f.fields)
 	f.msg = v.label("", "wrap")
 	f.msg.pointer.FillWidth()
 	f.trust = v.button("信任并连接", "backup-dialog-action no-icon", false, false, func() { f.test(f.pending) })
@@ -63,7 +62,15 @@ func (v *nativeView) syncTargetFields(ctx context.Context, box *widget) {
 		footer = v.box("", true, 8, false, test, v.spacer(), cancel, f.save)
 	}
 	footer.pointer.FillWidth()
-	v.pack(box, v.formRow("同步服务", kind), f.scroll, f.msg, f.trust, footer)
+	selector := v.formRow("同步服务", kind)
+	if v.mobile {
+		// Leave room for the focused field even with the keyboard open.
+		v.pack(f.scroll, v.box("", false, 10, false, selector, f.fields, f.msg, f.trust))
+		v.pack(box, f.scroll, footer)
+	} else {
+		v.pack(f.scroll, f.fields)
+		v.pack(box, selector, f.scroll, f.msg, f.trust, footer)
+	}
 	f.show(f.original.Kind)
 }
 
