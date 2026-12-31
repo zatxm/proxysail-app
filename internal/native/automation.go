@@ -129,6 +129,7 @@ func (u *UI) maintain(now time.Time, status desktop.Status) {
 				before := u.state.Config
 				u.state = state
 				u.delays = state.NodeDelays
+				clear(u.testErrors)
 				u.connectedProbeID = ""
 				u.refreshConfig(before)
 				u.notify()

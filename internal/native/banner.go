@@ -7,7 +7,6 @@ func (v *nativeView) dismissBanner(index int) {
 		v.ui.err = ""
 	case 1:
 		v.ui.notice, v.ui.noticeClass = "", ""
-		v.ui.testNotice = ""
 	case 2:
 		v.dismissedCoreError = v.ui.status.Error
 	}

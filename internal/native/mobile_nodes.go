@@ -138,7 +138,7 @@ func (v *nativeView) refreshMobileNodeRow(row visibleNodeRow) {
 	u := v.ui
 	for _, w := range row.widgets {
 		w.setLoading(u.busy && w.id == u.busyControl || u.testing && w.id == u.testControl)
-		if w.update != nil && !u.busy {
+		if w.update != nil && (!u.busy || w.classes == "node-measurement") {
 			w.update()
 		}
 	}

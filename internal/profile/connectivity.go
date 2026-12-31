@@ -19,7 +19,7 @@ func (s Settings) TestSeconds() int {
 	if s.TestTimeout != 0 {
 		return s.TestTimeout
 	}
-	return 15
+	return 5
 }
 func (s Settings) TestWorkers() int {
 	if s.TestConcurrency != 0 {

@@ -528,7 +528,7 @@ func TestNativeWindowHomeDeleteIconsAndLatencyScope(t *testing.T) {
 	u.notice = ""
 	u.closePopup()
 	pump()
-	u.testNotice = "latency-result"
+	u.finishNodeTest("latency-result", 31, nil, false)
 	v.refresh()
 	if u.popup != nil {
 		t.Fatal("latency completion must stay inline")

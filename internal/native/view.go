@@ -130,7 +130,27 @@ func (v *nativeView) field(id, title, placeholder string, secret bool) *widget {
 }
 func (v *nativeView) remarkField(placeholder string) *widget {
 	input := v.input("name", placeholder, true, false, false)
-	input.pointer.Height(76)
+	leading := ui.Box().Padding(10, 0, 0, 12).Hidden(true)
+	// Leave five pixels of the text area's 12-pixel inset next to the flag.
+	input.pointer = ui.InputGroup(input.content.Height(0), leading, nil).Gap(-7).Height(76).AlignItems(ui.Stretch)
+
+	// Keep the original flag and spacing in the draft, outside the plain text editor.
+	prefix := ""
+	input.event = func(_ string, value string) {
+		label, code := profile.SplitNodeFlag(value)
+		if emoji := profile.CountryFlag(code); emoji != "" {
+			prefix, _, _ = strings.Cut(value, label)
+			input.setValue(strings.TrimPrefix(value, prefix))
+			leading.Children(v.flagCanvas(emoji, 19)).Hidden(false)
+		} else if value == "" {
+			prefix = ""
+			leading.Hidden(true)
+		} else {
+			value = prefix + value
+		}
+		v.ui.field("name").SetText(value)
+	}
+	input.event("change", input.value)
 	return v.formRow("备注", input)
 }
 func (v *nativeView) selectWidget(current string, options []option, config bool, changed func(string)) *widget {
@@ -430,7 +450,7 @@ func (v *nativeView) refresh() {
 	checkingUpdate := u.checkingUpdate || u.updatingApp
 	for _, w := range v.widgets {
 		w.setLoading(u.busy && w.id == u.busyControl || u.testing && w.id == u.testControl || w.id == u.logControl || w == v.syncControl || checkingUpdate && w == v.updateCheck)
-		if w.update != nil && !u.busy {
+		if w.update != nil && (!u.busy || w.classes == "node-measurement" || v.homeList != nil && w == v.homeList.total) {
 			w.update()
 		}
 	}
@@ -572,8 +592,8 @@ func (v *nativeView) homeNodeRow(e mobileNodeEntry, first bool) (row, delay *wid
 	delay = v.label("", "help inline-text")
 	name, _ := profile.SplitNodeFlag(n.Name)
 	offline := v.button("节点连通性测试失败", "link icon-only icon-unreachable danger", false, false, func() {
-		if u.status.Connected && u.status.ActiveNode == n.ID && u.connectedProbeError != "" {
-			u.popup = &popup{kind: "message", title: "节点连通性测试失败", link: u.connectedProbeError, messageClass: "error"}
+		if _, reason := u.nodeMeasurement(n.ID); reason != "" {
+			u.popup = &popup{kind: "message", title: "节点连通性测试失败", link: reason, messageClass: "error"}
 			u.notify()
 		}
 	})
@@ -588,27 +608,27 @@ func (v *nativeView) homeNodeRow(e mobileNodeEntry, first bool) (row, delay *wid
 		status.pointer.Append(dot)
 	}
 	v.pack(status, delay, offline)
-	offline.update = func() {
-		active := u.status.Connected && u.status.ActiveNode == n.ID
-		ms := u.nodeDelay(n.ID)
-		failed := active && ms < 0
+	status.update = func() {
+		text, reason := u.nodeMeasurement(n.ID)
+		failed := reason != ""
 		offline.setVisible(failed)
-		if failed && offline.tooltip != u.connectedProbeError {
-			offline.setTooltip(u.connectedProbeError)
+		if failed && offline.tooltip != reason {
+			offline.setTooltip(reason)
 		}
 		delay.setVisible(!failed)
-		text := nodeDelayText(ms)
 		if failed {
 			text = ""
 		}
 		if dot != nil && delay.text != text {
+			ms := u.nodeDelay(n.ID)
 			color = ui.RGB(16, 174, 120)
 			if ms < 0 {
 				color = proxysailTheme(v.theme).Danger
 			} else if ms > 100 {
 				color = ui.RGB(240, 156, 22)
 			}
-			dot.Hidden(text == "").Refresh()
+			_, pending := u.testPending[n.ID]
+			dot.Hidden(text == "" || pending).Refresh()
 		}
 		delay.setText(text)
 	}
@@ -653,7 +673,7 @@ func (v *nativeView) homeNodeRow(e mobileNodeEntry, first bool) (row, delay *wid
 		row.setClasses(class)
 	}
 	row.update()
-	offline.update()
+	status.update()
 	row.text = n.Name
 	row.event = func(event, value string) {
 		if !u.locked() {
@@ -671,14 +691,28 @@ func (u *UI) nodeDelay(id string) int64 {
 	return u.delays[id]
 }
 
-func nodeDelayText(ms int64) string {
+func (u *UI) nodeMeasurement(id string) (text, reason string) {
+	if running, ok := u.testPending[id]; ok {
+		if running {
+			return "测试中", ""
+		}
+		return "排队中", ""
+	}
+	ms := u.nodeDelay(id)
 	if ms == 0 {
-		return ""
+		return "", ""
 	}
 	if ms < 0 {
-		return "超时"
+		reason = u.testErrors[id]
+		if u.status.Connected && u.status.ActiveNode == id && u.connectedProbeID == id && u.connectedDelay < 0 {
+			reason = u.connectedProbeError
+		}
+		if reason != "" {
+			return "测试失败", reason
+		}
+		return "超时", ""
 	}
-	return fmt.Sprintf("%d ms", ms)
+	return fmt.Sprintf("%d ms", ms), ""
 }
 
 func (v *nativeView) rules() {

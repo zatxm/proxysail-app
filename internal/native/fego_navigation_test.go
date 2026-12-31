@@ -7,6 +7,7 @@ import (
 
 	"github.com/zatxm/fego/v26"
 	"github.com/zatxm/proxysail-app/internal/profile"
+	"github.com/zatxm/proxysail-app/internal/ruledata"
 )
 
 func TestFegoNavigationAndInput(t *testing.T) {
@@ -250,6 +251,29 @@ func TestFegoHomeUsesViewport(t *testing.T) {
 	}
 }
 
+func TestFlagEmojiFont(t *testing.T) {
+	var r flagRenderer
+	if r.glyph("🇯", 22) != nil || r.glyph("🇿🇿", 22) != nil {
+		t.Fatal("incomplete or unknown pairs should not render a flag")
+	}
+	regions := ruledata.Regions("en")
+	if len(flagOffsets) != len(regions) {
+		t.Fatalf("embedded %d flags for %d supported regions", len(flagOffsets), len(regions))
+	}
+	for code := range regions {
+		emoji := profile.CountryFlag(code)
+		if glyph := r.glyph(emoji, 22); glyph == nil || glyph.Bounds().Empty() {
+			t.Errorf("%s: %q did not shape into one flag glyph", code, emoji)
+		}
+	}
+	if r.glyph("🇯🇵", 22) != r.glyph("🇯🇵", 22) {
+		t.Fatal("repeated rows should reuse the same glyph")
+	}
+	if glyph := r.glyph("🇯🇵", 44); glyph == nil || glyph.Bounds().Dx() != 44 || len(r.glyphs) != 1 {
+		t.Fatal("scale change should replace the old glyph cache")
+	}
+}
+
 func TestFegoHomeDisplaysOnlySavedNodeFlags(t *testing.T) {
 	u := testUI(t)
 	u.state.Config.Nodes = []profile.Node{
@@ -276,8 +300,59 @@ func TestFegoHomeDisplaysOnlySavedNodeFlags(t *testing.T) {
 			t.Fatal("node title should not render the flag as text")
 		}
 	}
-	if flags != 1 {
-		t.Fatalf("expected one saved flag, got %d", flags)
+	if flags != 1 || v.flags.glyphs["🇯🇵"] == nil || len(v.flags.glyphs) != 1 {
+		t.Fatalf("expected one saved flag, got %d widgets and %d glyphs", flags, len(v.flags.glyphs))
+	}
+}
+
+func TestRemarkFieldKeepsFlagOutsideText(t *testing.T) {
+	for _, mobile := range []bool{false, true} {
+		u := testUI(t)
+		v := &nativeView{ui: u, widgets: map[int]*widget{}, nav: map[string]*widget{}, mobile: mobile, compact: mobile}
+		u.view = v
+		v.buildRoot()
+		defer v.dispose()
+		const name = "🇺🇸 US-0001 shadowsocks"
+		u.editNode(profile.Node{Type: "ss", Name: name, Server: "127.0.0.1"})
+		v.render()
+		v.tester.Step()
+		v.pageScroll().scrollPosition(10000)
+		v.tester.Step()
+		input := v.inputs["name"]
+		if input.nativeText() != "US-0001 shadowsocks" || v.flags.glyphs["🇺🇸"] == nil || u.field("name").Text() != name {
+			t.Fatalf("mobile=%t: input %q, draft %q", mobile, input.nativeText(), u.field("name").Text())
+		}
+		input.edit("US-0002")
+		v.inputs["password"].edit("fixture")
+		u.saveEditor()
+		waitJob(t, u)
+		nodes := u.backend.GetState().Config.Nodes
+		if len(nodes) != 1 || nodes[0].Name != "🇺🇸 US-0002" || nodes[0].Flag != "🇺🇸" {
+			t.Fatalf("mobile=%t: name or flag lost when saving: %s", mobile, u.err)
+		}
+		u.editNode(nodes[0])
+		v.flush()
+		if v.inputs["name"].nativeText() != "US-0002" {
+			t.Fatal("reopening exposed the flag in the text input")
+		}
+		u.editSubscription(profile.Subscription{Name: "🇯🇵东京"})
+		v.flush()
+		input = v.inputs["name"]
+		if input.nativeText() != "东京" || u.field("name").Text() != "🇯🇵东京" {
+			t.Fatal("subscription remark changed when displayed")
+		}
+		input.edit("🇸🇬  新加坡")
+		u.chooseProtocol("ss")
+		v.flush()
+		input = v.inputs["name"]
+		if input.nativeText() != "新加坡" || u.field("name").Text() != "🇸🇬  新加坡" {
+			t.Fatal("pasted prefix or spacing changed on protocol switch")
+		}
+		input.edit("")
+		input.edit("Local")
+		if u.field("name").Text() != "Local" {
+			t.Fatal("cleared flag returned")
+		}
 	}
 }
 

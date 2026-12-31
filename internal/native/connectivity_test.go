@@ -64,7 +64,7 @@ func TestNativeWindowConnectivityAndFeedback(t *testing.T) {
 	}
 	u.editConnectivity(false)
 	pump()
-	if v.inputs["testTimeout"].nativeText() != "15" || v.inputs["testConcurrency"].nativeText() != "20" {
+	if v.inputs["testTimeout"].nativeText() != "5" || v.inputs["testConcurrency"].nativeText() != "20" {
 		t.Fatal("defaults")
 	}
 	v.inputs["test.choice"].edit("custom")
@@ -191,6 +191,74 @@ func TestNativeWindowLatencyUpdatesOnlyLabels(t *testing.T) {
 		t.Fatal("rule activation rebuilt the page")
 	}
 
+}
+
+func TestNodeTestProgressWithoutInteraction(t *testing.T) {
+	for _, mobile := range []bool{false, true} {
+		t.Run("mobile="+strconv.FormatBool(mobile), func(t *testing.T) {
+			u := testUI(t)
+			u.state.Config.Settings.Language = "zh"
+			for i := range 509 {
+				id := strconv.Itoa(i)
+				u.state.Config.Nodes = append(u.state.Config.Nodes, profile.Node{ID: id, Name: id, Type: "vmess"})
+			}
+			v, err := newView(u)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer v.dispose()
+			v.mobile, v.compact = mobile, mobile
+			v.buildRoot()
+			v.render()
+			if mobile {
+				v.tester.Width = 360
+				v.tester.Send(fego.Event{Kind: fego.Resize})
+			}
+			v.mobileNodes.ScrollTo(380)
+			v.tester.Step()
+			first, _ := v.mobileNodes.Visible()
+			row := v.mobileRows[first]
+			id := v.nodeEntries[first].node.ID
+			u.busy, u.testing = true, true
+			u.testSource, u.testTotal = u.browser.source, 2
+			u.testPending = map[string]bool{id: false, "second": false}
+			u.delays[id] = 23
+			check := func(label, count string) {
+				t.Helper()
+				v.flush()
+				v.tester.Step()
+				if v.mobileRows[first].row != row.row || v.homeList.total.text != count {
+					t.Fatal("lost scroll position or test progress", v.homeList.total.text)
+				}
+				for _, w := range row.widgets {
+					if w.kind == "label" && w.visible && w.pointer.Text() == label && w.pointer.Bounds().W > 0 {
+						return
+					}
+				}
+				t.Fatal("visible row did not display", label)
+			}
+			check("排队中", "0/2")
+			u.testPending[id] = true
+			check("测试中", "0/2")
+			u.finishNodeTest(id, 0, errors.New("context deadline exceeded"), false)
+			check("超时", "1/2")
+			u.busy = false
+			u.finishNodeTest(id, 0, errors.New("EOF"), false)
+			v.flush()
+			v.tester.Step()
+			for _, w := range row.widgets {
+				if w.icon == "unreachable" && w.visible && w.tooltip == "EOF" {
+					w.activate()
+				}
+			}
+			if u.popup == nil || u.popup.link != "EOF" {
+				t.Fatal("non-timeout failure must show its reason on demand")
+			}
+			u.closePopup()
+			u.finishNodeTest(id, 42, nil, false)
+			check("42 ms", "1/2")
+		})
+	}
 }
 
 func TestNativeWindowConnectedNodeLatency(t *testing.T) {

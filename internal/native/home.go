@@ -156,7 +156,7 @@ func (v *nativeView) refreshCurrentNode() {
 		h.state.setText("已选")
 		h.state.setClasses("help inline-text")
 	}
-	delay := nodeDelayText(u.nodeDelay(id))
+	delay, _ := u.nodeMeasurement(id)
 	h.delay.setText(delay)
 	h.delay.setVisible(delay != "")
 }
@@ -235,7 +235,14 @@ func (v *nativeView) renderNodes() {
 	if !v.compactRouting {
 		count = fmt.Sprintf(v.translate("%s 个节点"), count)
 	}
-	h.total.setText(count)
+	h.total.update = func() {
+		if u.testing && u.testSource == h.source.key && u.testTotal > 1 {
+			h.total.setText(fmt.Sprintf("%d/%d", u.testTotal-len(u.testPending), u.testTotal))
+			return
+		}
+		h.total.setText(count)
+	}
+	h.total.update()
 	if h.side != nil {
 		h.reset.setVisible(query != "" || *f != (nodeFilter{}))
 		h.region.setOptions(h.regions, f.region)
@@ -329,8 +336,8 @@ func (v *nativeView) packNodeColumns(row *widget, e mobileNodeEntry, name string
 	n := e.node
 	title := v.dataLabel(name, "node-name node-title wrap")
 	line := v.box("", false, 2, true, title)
-	if code := profile.NodeFlagCountry(n.Flag); code != "" {
-		v.pack(row, v.countryIcon(code))
+	if flag := v.countryEmoji(n.Flag); flag != nil {
+		v.pack(row, flag)
 	}
 	sub := e.source
 	if v.mobile {

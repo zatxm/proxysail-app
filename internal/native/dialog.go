@@ -11,7 +11,6 @@ import (
 	"github.com/zatxm/proxysail-app/internal/desktop"
 	"github.com/zatxm/proxysail-app/internal/profile"
 	"github.com/zatxm/proxysail-app/internal/routing"
-	"github.com/zatxm/proxysail-app/internal/ruledata"
 	"github.com/zatxm/proxysail-app/internal/traffic"
 )
 
@@ -331,8 +330,8 @@ func (v *nativeView) syncPopup() {
 				width, height = 500, 0
 				name, code := profile.SplitNodeFlag(p.title)
 				label := v.dataLabel(name, "node-name node-title wrap")
-				if code != "" && ruledata.ValidRegion(code) {
-					label = v.box("", true, 8, false, v.countryIcon(code), label)
+				if flag := v.countryEmoji(profile.CountryFlag(code)); flag != nil {
+					label = v.box("", true, 8, false, flag, label)
 				}
 				v.pack(box, label)
 				if p.bitmap != "" {

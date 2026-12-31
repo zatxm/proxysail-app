@@ -595,12 +595,6 @@ func (w *widget) paintLineIcon(p *ui.Painter, icon string) {
 		arc(0, 0, 6.3, .18, math.Pi-.35)
 		path(pair(6, -6.5), pair(6, -2.2), pair(1.7, -2.2))
 		path(pair(-6, 6.5), pair(-6, 2.2), pair(-1.7, 2.2))
-	case "share":
-		line(-4, -1.5, 3.5, -5.5)
-		line(-4, 1.5, 3.5, 5.5)
-		ring(-6, 0, 2.2)
-		ring(6, -6, 2.2)
-		ring(6, 6, 2.2)
 	case "code":
 		path(pair(-4, -4), pair(-8, 0), pair(-4, 4))
 		path(pair(4, -4), pair(8, 0), pair(4, 4))

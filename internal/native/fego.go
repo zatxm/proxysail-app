@@ -106,6 +106,7 @@ type nativeView struct {
 	uptime                                              *widget
 	nodeContainer, nodeScroll, nodeViewport             *widget
 	homeList                                            *homeWidgets
+	flags                                               flagRenderer
 	nodeEntries                                         []mobileNodeEntry
 	mobileNodes                                         *ui.VirtualListView
 	mobileRows                                          map[int]visibleNodeRow
@@ -711,7 +712,7 @@ func (w *widget) localizeFieldTitle() {
 func (w *widget) setValue(s string) { w.value = s; w.content.SetText(s) }
 func (w *widget) setPlaceholder(s string) {
 	w.placeholder = s
-	w.pointer.Placeholder(w.view.translate(s))
+	w.content.Placeholder(w.view.translate(s))
 }
 func (v *nativeView) refreshLanguage() {
 	lang := v.ui.state.Config.Settings.Language
@@ -892,14 +893,23 @@ func (v *nativeView) send(e fego.Event) {
 		v.events.Event(e)
 	}
 }
-func (w *widget) focus() {
-	r := w.pointer.Bounds()
-	scale := float32(1)
-	if w.view.tester != nil {
-		scale = w.view.tester.Scale
-	} else if w.view.window != nil {
-		_, _, scale = (scaledWindow{w.view.window, w.view}).Size()
+func (v *nativeView) displayScale() float32 {
+	if v.tester != nil {
+		return v.tester.Scale
 	}
+	if v.window == nil {
+		return 1
+	}
+	if v.mobile {
+		_, _, scale := v.window.Size()
+		return scale
+	}
+	_, _, scale := (scaledWindow{v.window, v}).Size()
+	return scale
+}
+func (w *widget) focus() {
+	r := w.content.Bounds()
+	scale := w.view.displayScale()
 	x, y := (r.X+2)*scale, (r.Y+r.H/2)*scale
 	w.view.send(fego.Event{Kind: fego.PointerDown, X: x, Y: y, Button: 1})
 	w.view.send(fego.Event{Kind: fego.PointerUp, X: x, Y: y, Button: 1})
@@ -923,14 +933,7 @@ func (w *widget) scrollBy(delta float32) {
 		return
 	}
 	r := w.pointer.Bounds()
-	scale := float32(1)
-	if w.view.tester != nil {
-		scale = w.view.tester.Scale
-	} else if w.view.mobile && w.view.window != nil {
-		_, _, scale = w.view.window.Size()
-	} else if w.view.window != nil {
-		_, _, scale = (scaledWindow{w.view.window, w.view}).Size()
-	}
+	scale := w.view.displayScale()
 	// Dispatch in the gutter so a nested input cannot consume the scroll.
 	w.view.send(fego.Event{Kind: fego.Scroll, X: (r.X + r.W - 2) * scale, Y: (r.Y + r.H/2) * scale, DY: delta * scale})
 }

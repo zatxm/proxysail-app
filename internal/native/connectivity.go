@@ -135,8 +135,9 @@ func (v *nativeView) connectivityEditor(box *widget, speed bool) {
 	}
 	v.pack(box, v.urlFields(prefix, defaults))
 	if !speed {
-		timeout := v.input("testTimeout", "15", false, false, false)
-		concurrency := v.input("testConcurrency", "20", false, false, false)
+		var defaults profile.Settings
+		timeout := v.input("testTimeout", strconv.Itoa(defaults.TestSeconds()), false, false, false)
+		concurrency := v.input("testConcurrency", strconv.Itoa(defaults.TestWorkers()), false, false, false)
 		v.pack(box, v.formRow("超时时长（秒）", timeout), v.formRow("并发数量", concurrency))
 	}
 	v.dialogActions(box, func() { u.saveConnectivity(speed) })

@@ -358,7 +358,18 @@ func (v *nativeView) settingsPage() {
 	v.group("连接", proxyRow, networkRow, tcpRow, udpRow, tlsRow, routingRow, dnsRow)
 }
 func (u *UI) testVisibleNodes() {
-	u.testNodes(u.matchingNodes(u.browser.source))
+	v := u.view
+	if v == nil || len(v.nodeEntries) == 0 {
+		u.testNodes(u.matchingNodes(u.browser.source))
+		return
+	}
+	// Use the displayed filter and sort order, starting at the current viewport.
+	start := max(0, v.scrollPosition().row)
+	nodes := make([]*profile.Node, len(v.nodeEntries))
+	for i := range nodes {
+		nodes[i] = v.nodeEntries[(i+start)%len(nodes)].node
+	}
+	u.testNodes(nodes)
 }
 
 func (u *UI) testNodes(nodes []*profile.Node) {
@@ -374,38 +385,71 @@ func (u *UI) testNodes(nodes []*profile.Node) {
 	}
 	u.testing = true
 	u.testControl = u.actionID
+	u.testSource, u.testTotal = u.browser.source, len(nodes)
+	u.testPending = make(map[string]bool, len(nodes))
+	ids := make([]string, len(nodes))
+	for i, n := range nodes {
+		ids[i] = n.ID
+		u.testPending[n.ID] = false
+	}
 	u.notify()
-	u.testNotice = ""
 	workers := min(len(nodes), u.state.Config.Settings.TestWorkers())
+	active := u.connectedProbeID
 	go func() {
 		var wg sync.WaitGroup
 		jobs := make(chan string)
 		for range workers {
 			wg.Go(func() {
 				for id := range jobs {
-					ms, err := u.backend.TestNode(id)
-					if err != nil {
-						ms = -1
+					u.post(update{background: true, apply: func() { u.testPending[id] = true }})
+					var ms int64
+					var err error
+					if id == active {
+						ms, err = u.backend.TestConnectedNode(context.Background(), id)
+					} else {
+						ms, err = u.backend.TestNode(id)
 					}
-					value := ms
-					u.post(update{background: true, apply: func() { u.delays[id] = value }})
+					u.post(update{background: true, apply: func() {
+						u.finishNodeTest(id, ms, err, id == active)
+					}})
 				}
 			})
 		}
-		for _, n := range nodes {
-			jobs <- n.ID
+		for _, id := range ids {
+			select {
+			case jobs <- id:
+			case <-u.done:
+				close(jobs)
+				return
+			}
 		}
 		close(jobs)
 		wg.Wait()
 		u.post(update{background: true, apply: func() {
 			u.testing = false
 			u.testControl = 0
-			u.testNotice = ""
+			u.testPending = nil
 			if u.browser.filter.order == "delay" {
 				u.nodesDirty = true
 			}
 		}})
 	}()
+}
+
+func (u *UI) finishNodeTest(id string, ms int64, err error, live bool) {
+	delete(u.testPending, id)
+	delete(u.testErrors, id)
+	if err != nil {
+		ms = -1
+		message := strings.ToLower(err.Error())
+		if !strings.Contains(message, "deadline exceeded") && !strings.Contains(message, "timeout") && !strings.Contains(message, "timed out") {
+			u.testErrors[id] = err.Error()
+		}
+	}
+	u.delays[id] = ms
+	if live && u.connectedProbeID == id {
+		u.connectedDelay, u.connectedProbeError = ms, u.testErrors[id]
+	}
 }
 
 func confirmText(d *deletion) string {

@@ -1,26 +1,51 @@
 package native
 
 import (
-	"bytes"
 	_ "embed"
 	"image"
 	"image/png"
 	"strings"
-	"sync"
 
 	"github.com/zatxm/fego/v26/ui"
 	"github.com/zatxm/proxysail-app/internal/profile"
+	"golang.org/x/image/draw"
 )
 
-//go:embed flags.png
-var flagPNG []byte
-var flagAtlas = sync.OnceValue(func() image.Image {
-	img, err := png.Decode(bytes.NewReader(flagPNG))
-	if err != nil {
-		panic(err)
+// Each regional pair points directly to its original color glyph in the font.
+//
+//go:generate python3 ../../scripts/generate-flags.py
+//go:embed flag-emoji.ttf
+var flagFont string
+
+type flagRenderer struct {
+	pixels int
+	glyphs map[string]image.Image
+}
+
+func (r *flagRenderer) glyph(emoji string, pixels int) image.Image {
+	if r.pixels != pixels {
+		r.pixels = pixels
+		r.glyphs = make(map[string]image.Image)
 	}
-	return img
-})
+	if glyph, ok := r.glyphs[emoji]; ok {
+		return glyph
+	}
+	span, ok := flagOffsets[emoji]
+	if !ok {
+		return nil
+	}
+	src, err := png.Decode(strings.NewReader(flagFont[span[0]:span[1]]))
+	if err != nil {
+		return nil
+	}
+	// Rasterize once at display resolution. Reuse the glyph across all visible rows.
+	bounds := src.Bounds()
+	height := (pixels*bounds.Dy() + bounds.Dx()/2) / bounds.Dx()
+	dst := image.NewRGBA(image.Rect(0, 0, pixels, height))
+	draw.CatmullRom.Scale(dst, dst.Bounds(), src, bounds, draw.Src, nil)
+	r.glyphs[emoji] = dst
+	return dst
+}
 
 // Keep names distinguishable in text-only controls without requiring an emoji font.
 func plainNodeName(name string) string {
@@ -31,14 +56,25 @@ func plainNodeName(name string) string {
 	return "[" + strings.ToUpper(code) + "] " + label
 }
 
-func (v *nativeView) countryIcon(code string) *widget {
+func (v *nativeView) countryEmoji(emoji string) *widget {
+	code := profile.NodeFlagCountry(emoji)
+	if code == "" {
+		return nil
+	}
 	w := v.box("country-flag", false, 0, false)
-	x, y := int(code[0]-'a')*32, int(code[1]-'a')*24
-	rect := image.Rect(x, y, x+32, y+24)
-	img := flagAtlas().(interface {
-		SubImage(image.Rectangle) image.Image
-	}).SubImage(rect)
-	w.pointer.Size(24, 18).Children(ui.Image(img).Size(24, 18))
+	w.pointer.Children(v.flagCanvas(profile.CountryFlag(code), 22))
 	w.setTooltip(strings.ToUpper(code))
 	return w
+}
+
+func (v *nativeView) flagCanvas(emoji string, size float32) *ui.Element {
+	return ui.Canvas(size, size, func(p *ui.Painter) {
+		pixels := min(96, max(1, int(size*v.displayScale()+0.5)))
+		if glyph := v.flags.glyph(emoji, pixels); glyph != nil {
+			rect := p.Bounds()
+			rect.H = rect.W * float32(glyph.Bounds().Dy()) / float32(pixels)
+			rect.Y = (size - rect.H) / 2
+			p.Image(glyph, rect)
+		}
+	}).Label(emoji)
 }

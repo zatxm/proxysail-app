@@ -8,7 +8,7 @@ import (
 
 func TestConnectivityDefaultsAndValidation(t *testing.T) {
 	s := Default().Settings
-	if s.TestSeconds() != 15 || s.TestWorkers() != 20 || s.SpeedTarget() != SpeedURLs[0] || s.TestTarget() != TestURLs[0] {
+	if s.TestSeconds() != 5 || s.TestWorkers() != 20 || s.SpeedTarget() != SpeedURLs[0] || s.TestTarget() != TestURLs[0] {
 		t.Fatal("defaults")
 	}
 	s.TestConcurrency = 20

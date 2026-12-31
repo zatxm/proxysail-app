@@ -89,7 +89,10 @@ type UI struct {
 	busy                                         bool
 	actionID, busyControl, testControl           int
 	testing                                      bool
-	testNotice                                   string
+	testSource                                   string
+	testTotal                                    int
+	testPending                                  map[string]bool // false while queued, true while probing
+	testErrors                                   map[string]string
 	savingSettings                               bool
 	err, notice, noticeClass                     string
 	fields                                       map[string]*field
@@ -112,6 +115,7 @@ func newUI(backend *desktop.App, notify func()) *UI {
 	u := &UI{backend: backend, page: "home", fields: map[string]*field{}, delays: map[string]int64{}, updates: make(chan update, 4), done: make(chan struct{}), notify: notify}
 	u.networkQuery.Store(logQuery{Kind: "proxy"})
 	u.networkPage.Kind = "proxy"
+	u.testErrors = make(map[string]string)
 	u.state = backend.GetState()
 	u.syncPrefs, _ = backend.SyncPreferences()
 	for id, ms := range u.state.NodeDelays {
@@ -306,6 +310,7 @@ func (u *UI) drain() {
 							for _, n := range u.state.Config.Nodes {
 								if _, changed := updated[n.Source]; changed {
 									delete(u.delays, n.ID)
+									delete(u.testErrors, n.ID)
 									if u.connectedProbeID == n.ID {
 										u.connectedProbeID = ""
 									}
@@ -314,6 +319,7 @@ func (u *UI) drain() {
 						}
 						for id, ms := range next.state.NodeDelays {
 							u.delays[id] = ms
+							delete(u.testErrors, id)
 						}
 						before, after := u.state.Config, next.state.Config
 						u.state = *next.state
@@ -761,6 +767,7 @@ func (u *UI) deleteConfirmed() {
 	}, func() {
 		for _, id := range removed {
 			delete(u.delays, id)
+			delete(u.testErrors, id)
 		}
 		u.confirm = nil
 		u.notice, u.noticeClass = "", ""

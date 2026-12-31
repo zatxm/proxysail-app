@@ -26,10 +26,16 @@ func (a *App) httpTestNodeContext(ctx context.Context, node profile.Node, s prof
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
+	probe := a.engine.ProbeHTTP
 	if connected {
-		return a.engine.ProbeConnected(ctx, node, s)
+		probe = a.engine.ProbeConnected
 	}
-	return a.engine.ProbeHTTP(ctx, node, s)
+	ms, err := probe(ctx, node, s)
+	// A timed-out standalone Core process can report "signal: killed".
+	if err != nil && ctx.Err() != nil {
+		return 0, ctx.Err()
+	}
+	return ms, err
 }
 
 var probeErrorURL = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"'<>]+`)
