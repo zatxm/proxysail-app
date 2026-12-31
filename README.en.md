@@ -4,6 +4,10 @@
 
 ProxySail is a lightweight proxy client for Linux, Windows, macOS, Android, and iOS, designed to keep CPU and memory use low. Import proxy nodes or subscriptions, route traffic using rules or through the selected node, and manage DNS and connection logs in the app.
 
+![ProxySail desktop home screen connected to Tokyo, showing node protocols and latency](docs/screenshots/desktop-en.png)
+
+*Screenshots use the Classic White theme and sample data for nodes, latency, and traffic.*
+
 ## Install
 
 Download the installer for your operating system and processor from [GitHub Releases](https://github.com/zatxm/proxysail-app/releases). Choose `amd64` or `x86_64` for Intel and AMD PCs, and `arm64` or `aarch64` for 64-bit ARM. On macOS, choose `arm64` for Apple silicon or `amd64` for Intel.
@@ -29,13 +33,21 @@ On Android 6 or later, download `-Android-arm64.apk` for most phones or `-Androi
 
 On iOS 15 or later, install a signed build provisioned for your device or use TestFlight. Import and select a node, choose **Rules** or **Global**, and approve the VPN prompt the first time you connect.
 
+<p align="center">
+  <a href="docs/screenshots/mobile-home-en.png"><img src="docs/screenshots/mobile-home-en.png" width="32%" alt="Mobile Home screen for selecting a node and connecting"></a>
+  <a href="docs/screenshots/mobile-data-en.png"><img src="docs/screenshots/mobile-data-en.png" width="32%" alt="Mobile Data screen showing connection time, traffic, and current speeds"></a>
+  <a href="docs/screenshots/mobile-settings-en.png"><img src="docs/screenshots/mobile-settings-en.png" width="32%" alt="Mobile Settings screen with app and connection options"></a>
+</p>
+
 ## Connect
 
 1. On **Home**, open **More → Import** to paste a link, enter a subscription URL, or import a file. Use the scan icon next to **Method** to scan a QR code with your camera or choose a picture from your phone or computer. On desktop, you can also choose **Scan screen**. Review the node or subscription before selecting **Save**. Use **Create** to configure a node manually.
 2. Select a node and choose a **Proxy** mode. **Rules** uses your routing configuration. **Global** sends traffic through the selected node.
 3. Turn on **Connect**. For apps that use a local proxy, use the address and port shown in **Settings → Proxy**.
 
-Use **Latency test** to compare nodes. Choose **Auto select** from a node group’s **More** menu to toggle automatic selection for that group. A lightning icon marks groups with it turned on. The **More** menus of groups and nodes also hold edit, copy, share and delete. When connecting, ProxySail tests the group containing the selected node and uses its fastest available node if auto select is on. Turning it on for the connected group runs a test immediately.
+Use the lightning bolt beside **Local nodes** or a subscription name to toggle **Auto select** for that group. When the bolt is highlighted, ProxySail connects to the available node with the lowest latency in the group. Turning it on for the connected group runs a test immediately.
+
+Choose **Latency test** from the list’s **More** menu to compare nodes, or from a single node’s menu to test just that node. The **More** menus also offer actions such as editing, copying, sharing, and deleting.
 
 **More → Export nodes** saves your local nodes and subscription URLs. Importing the file fetches each subscription again and updates matching URLs in place. Keep the file private because it can contain node passwords and subscription tokens.
 
