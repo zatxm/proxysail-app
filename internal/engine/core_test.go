@@ -173,7 +173,9 @@ func waitProxyRequestLog(t *testing.T, store *traffic.Store, method, target stri
 }
 
 func TestUnifiedProtocolRoundTrips(t *testing.T) {
-	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "native payload") }))
+	// Cross multiple relay buffers and protocol frames, not just the handshake.
+	payload := strings.Repeat("native payload", 16<<10)
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, payload) }))
 	defer target.Close()
 	cert := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	pair := cert.TLS.Certificates[0]
@@ -306,8 +308,8 @@ func TestUnifiedProtocolRoundTrips(t *testing.T) {
 			}
 			body, err := io.ReadAll(resp.Body)
 			resp.Body.Close()
-			if err != nil || string(body) != "native payload" {
-				t.Fatal(string(body), err)
+			if err != nil || string(body) != payload {
+				t.Fatalf("received %d of %d bytes: %v", len(body), len(payload), err)
 			}
 			if snellMode {
 				udp, err := net.ListenPacket("udp", "127.0.0.1:0")

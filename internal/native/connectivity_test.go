@@ -281,6 +281,12 @@ func TestNativeWindowConnectedNodeLatency(t *testing.T) {
 	if u.connectedDelay <= 0 || !strings.HasSuffix(delay.text, "ms") || offline.visible || width == 0 || x+width > detailX {
 		t.Fatal("connected delay should be visible to the left of the node actions", delay.text)
 	}
+	u.connectedDelay, u.connectedProbeError = -1, "previous failure"
+	detail.choose(t, "延迟测试")
+	waitProbe()
+	if u.connectedDelay <= 0 || u.connectedProbeError != "" || offline.visible {
+		t.Fatal("manual test did not replace the stale connected probe result")
+	}
 	u.connect()
 	waitJob(t, u)
 	pump()

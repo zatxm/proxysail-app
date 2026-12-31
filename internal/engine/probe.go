@@ -37,6 +37,18 @@ func probeConfig(n profile.Node, s profile.Settings) ([]byte, error) {
 	return json.Marshal(config)
 }
 
+// ProbeConnected warms the live transport. Batch and selection tests stay independent.
+func (e *Engine) ProbeConnected(ctx context.Context, node profile.Node, s profile.Settings) (int64, error) {
+	e.mu.Lock()
+	current, id := e.runtime, e.probeNodeID
+	e.mu.Unlock()
+	if current == nil || id == "" || id != node.ID {
+		return e.ProbeHTTP(ctx, node, s)
+	}
+	response, err := current.Call(ctx, coreipc.Request{Op: "probe-active", Target: s.TestTarget()})
+	return response.Latency, err
+}
+
 func (e *Engine) ProbeHTTP(ctx context.Context, node profile.Node, s profile.Settings) (int64, error) {
 	raw, err := probeConfig(node, s)
 	if err != nil {

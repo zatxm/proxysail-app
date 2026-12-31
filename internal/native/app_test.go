@@ -88,7 +88,10 @@ func TestSaveErrorRetainsEditor(t *testing.T) {
 
 func TestFilterAndPagination(t *testing.T) {
 	nodes := []profile.Node{{Name: "香港", Server: "example.com", Method: "aes-256-gcm"}, {Name: "Other", Server: "localhost", Method: "aes-128-gcm"}}
-	if len(filterNodes(nodes, "EXAMPLE")) != 1 || len(filterNodes(nodes, "香港")) != 1 || len(filterNodes(nodes, "missing")) != 0 {
+	u := testUI(t)
+	u.state.Config.Nodes = nodes
+	count := func(q string) int { u.field("search").SetText(q); return len(u.matchingNodes(allNodes)) }
+	if count("EXAMPLE") != 1 || count("香港") != 1 || count("missing") != 0 || count("香港 shadowsocks example") != 1 {
 		t.Fatal("filter mismatch")
 	}
 	for _, row := range []struct{ count, page, start, end, clamped int }{{0, 0, 0, 0, 0}, {40, 2, 0, 40, 0}, {41, 1, 40, 41, 1}, {1000, 99, 960, 1000, 24}} {
@@ -155,7 +158,8 @@ func TestGroupTestsOnlyItsOwnNodes(t *testing.T) {
 	u.state.Config.Subscriptions = []profile.Subscription{{ID: "one"}, {ID: "two"}}
 	u.state.Config.Nodes[0].Source = "one"
 	u.state.Config.Nodes[1].Source = "two"
-	u.testGroupNodes("one")
+	u.browser.source = localNodes + "one"
+	u.testVisibleNodes()
 	waitJob(t, u)
 	if len(u.delays) != 1 || u.delays[nodes[0].ID] != -1 {
 		t.Fatal("subscription test crossed group boundary", u.delays)
@@ -164,7 +168,8 @@ func TestGroupTestsOnlyItsOwnNodes(t *testing.T) {
 	u.state.Config.Subscriptions = []profile.Subscription{{ID: "one"}}
 	u.state.Config.Nodes[0].Source = "one"
 	u.state.Config.Nodes[1].Source = "missing-subscription"
-	u.testGroupNodes("")
+	u.browser.source = localNodes
+	u.testVisibleNodes()
 	waitJob(t, u)
 	if len(u.delays) != 2 || u.delays[nodes[1].ID] != -1 || u.delays[nodes[2].ID] != -1 {
 		t.Fatal("local group did not include orphan and local nodes", u.delays)

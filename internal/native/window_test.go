@@ -25,7 +25,7 @@ func TestHomeNodeExportAndCopy(t *testing.T) {
 	pump()
 
 	more := homeMore(t, v)
-	if strings.Join(more.menuLabels(), ",") != "测速,延迟测试,导入" {
+	if strings.Join(more.menuLabels(), ",") != "测速,导入" {
 		t.Fatalf("home dropdown without nodes: %v", more.menuLabels())
 	}
 	finish := func() {
@@ -42,7 +42,7 @@ func TestHomeNodeExportAndCopy(t *testing.T) {
 		})
 	}, nil)
 	finish()
-	if strings.Join(more.menuLabels(), ",") != "测速,延迟测试,排序与批量操作,导出节点,导入" || homeMore(t, v) != more {
+	if strings.Join(more.menuLabels(), ",") != "测速,导出节点,导入" || homeMore(t, v) != more {
 		t.Fatalf("adding the first node did not offer export in place: %v", more.menuLabels())
 	}
 	v.inputs["search"].edit("not found")
@@ -68,7 +68,7 @@ func TestHomeNodeExportAndCopy(t *testing.T) {
 	selected := u.state.Config.Selected
 	for _, name := range []string{"Local-1", "Local-2"} {
 		actions, menu := rowActions("Local")
-		if menu == nil || strings.Join(actions, ",") != "分享,更多" || strings.Join(menu.menuLabels(), ",") != "修改,复制,收藏,删除" {
+		if menu == nil || strings.Join(actions, ",") != "收藏,更多" || strings.Join(menu.menuLabels(), ",") != "延迟测试,修改,分享,复制,删除" {
 			t.Fatalf("local node actions are out of order: %v", actions)
 		}
 		menu.choose(t, "复制")
@@ -80,20 +80,34 @@ func TestHomeNodeExportAndCopy(t *testing.T) {
 		}
 	}
 
+	v.tester.Step()
+	for _, c := range v.controls {
+		w := c.widget
+		if w.text == "收藏" && w.parent.text == "Local-1" {
+			r := w.pointer.Bounds()
+			v.tester.Click(r.X+r.W/2, r.Y+r.H/2)
+			finish()
+			break
+		}
+	}
+	if !u.state.Config.Nodes[1].Favorite || u.state.Config.Selected != selected || homeMore(t, v) != more {
+		t.Fatal("star click must only favorite the targeted node and keep the toolbar mounted")
+	}
+
 	u.state.Config.Subscriptions = []profile.Subscription{{ID: "sub", Name: "Subscription"}}
 	u.state.Config.Nodes = u.state.Config.Nodes[:1]
 	u.state.Config.Nodes[0].Source = "sub"
-	u.expanded["sub"] = true
+	u.browser.source = localNodes + "sub"
 	u.nodesDirty = true
 	pump()
 	actions, menu := rowActions("Local")
-	if menu == nil || strings.Join(actions, ",") != "更多" || strings.Join(menu.menuLabels(), ",") != "修改,分享,收藏,删除" ||
+	if menu == nil || strings.Join(actions, ",") != "收藏,更多" || strings.Join(menu.menuLabels(), ",") != "延迟测试,修改,分享,删除" ||
 		!slices.Contains(more.menuLabels(), "导出节点") {
 		t.Fatalf("subscription nodes must support export without a copy action: %v", actions)
 	}
 
 	u.state.Config.Nodes = nil
-	if !slices.Contains(more.menuLabels(), "导出节点") || slices.Contains(more.menuLabels(), "排序与批量操作") {
+	if strings.Join(more.menuLabels(), ",") != "测速,导出节点,导入" {
 		t.Fatal("subscriptions without cached nodes should still be exportable")
 	}
 	u.submit(u.backend.DeleteAllNodes, nil)
@@ -152,8 +166,8 @@ func TestHomeDeleteAllLocalNodes(t *testing.T) {
 	v.inputs["search"].dispatch("submit", "")
 	pump()
 	local := moreIn(v, "本地节点")
-	if local == nil || strings.Join(local.menuLabels(), ",") != "自动选择,延迟测试,删除节点" {
-		t.Fatal("local group dropdown must offer auto select, latency test and deletion")
+	if local == nil || strings.Join(local.menuLabels(), ",") != "延迟测试,批量操作,删除节点" || find("自动选择") == nil || find("延迟测试") != nil {
+		t.Fatal("local header should expose auto select and keep latency testing in the menu")
 	}
 	local.choose(t, "删除节点")
 	pump()
@@ -275,8 +289,8 @@ func TestNativeWindow(t *testing.T) {
 	updates := 0
 	for _, c := range v.controls {
 		if c.widget.text == "更新订阅" {
-			if !strings.Contains(c.widget.classes, "icon-only") {
-				t.Fatal("subscription update has visible text")
+			if c.widget.icon != "refresh" {
+				t.Fatal("subscription update action missing")
 			}
 			updates++
 		}
@@ -287,8 +301,8 @@ func TestNativeWindow(t *testing.T) {
 			t.Fatal("dropdown has visible text")
 		}
 	}
-	if updates != 2 {
-		t.Fatal("home must have one update per subscription", updates)
+	if updates != 1 {
+		t.Fatal("home must show only the active subscription update", updates)
 	}
 	for _, c := range v.controls {
 		if c.widget.text != "更新订阅" {
@@ -297,27 +311,30 @@ func TestNativeWindow(t *testing.T) {
 		parent := c.widget.parent
 		var order []string
 		for _, action := range v.controls {
-			if action.widget.parent == parent && strings.Contains(action.widget.classes, "icon-only") {
+			if action.widget.parent == parent && action.widget.kind == "button" && action.widget.visible {
 				order = append(order, action.widget.text)
 			}
 		}
-		if strings.Join(order, ",") != "更新订阅,更多" {
+		if strings.Join(order, ",") != "自动选择,更新订阅,更多" {
 			t.Fatal("subscription action order", order)
 		}
 	}
-	if labels := strings.Join(moreIn(v, "唯一订阅").menuLabels(), ","); labels != "自动选择,延迟测试,修改,分享,删除" {
+	if labels := strings.Join(moreIn(v, "唯一订阅").menuLabels(), ","); labels != "延迟测试,批量操作,修改,分享,删除" {
 		t.Fatal("subscription dropdown", labels)
 	}
-	if labels := strings.Join(moreIn(v, "第二个订阅").menuLabels(), ","); labels != "自动选择,修改,分享,删除" {
+	v.chooseSource(localNodes+"second", false)
+	pump()
+	if labels := strings.Join(moreIn(v, "第二个订阅").menuLabels(), ","); labels != "修改,分享,删除" {
 		t.Fatal("an empty subscription cannot be latency tested", labels)
 	}
 	u.state.Config.Nodes[0].Source = "orphan"
 	v.render()
 	pump()
-	if !has("本地节点") {
+	if v.homeList.sources[3].count != 1 {
 		t.Fatal("orphan source hid a local node")
 	}
 	u.state = u.backend.GetState()
+	u.browser = nodeBrowser{}
 	v.render()
 	pump()
 	homeMore(t, v).choose(t, "导入")
@@ -406,9 +423,9 @@ func TestNativeWindow(t *testing.T) {
 			}
 		}
 	}
-	moreIn(v, "本地节点").choose(t, "自动选择")
+	click("自动选择")
 	wait()
-	if !u.state.Config.Settings.AutoSelectEnabled("") || has("回退") || moreIn(v, "本地节点").menuLabels()[0] != "关闭自动选择" {
+	if !u.state.Config.Settings.AutoSelectEnabled("") || has("回退") || !hasExact("关闭自动选择") {
 		t.Fatal("automatic selection not saved or fallback remained")
 	}
 	u.delays[saved.ID] = 188
@@ -478,11 +495,11 @@ func TestNativeWindow(t *testing.T) {
 			t.Fatal("root page has a title or back", page)
 		}
 		for _, c := range v.controls {
-			if c.widget.kind == "select" || hasClass(c.widget.classes, "search-field") {
+			if c.widget.kind == "select" || hasClass(c.widget.classes, "node-current") || hasClass(c.widget.classes, "search-field") {
 				continue
 			}
 			k := c.widget.classes
-			if !strings.Contains(k, "icon-") && !strings.Contains(k, "switch") && !strings.Contains(k, "node-row") && !strings.Contains(k, "disclosure") {
+			if !strings.Contains(k, "icon-") && !strings.Contains(k, "switch") && !strings.Contains(k, "node-row") {
 				t.Fatal("action icon missing", c.widget.text)
 			}
 		}

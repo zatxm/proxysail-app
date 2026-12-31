@@ -158,6 +158,7 @@ func (a *App) GetState() State {
 	defer a.mu.Unlock()
 	c := a.config
 	c.Nodes = append([]profile.Node{}, c.Nodes...)
+	c.RecentNodes = slices.Clone(c.RecentNodes)
 	c.Settings.AutoSelectGroups = slices.Clone(c.Settings.AutoSelectGroups)
 	c.Files = append([]profile.ConfigFile{}, c.Files...)
 	c.Modules = append([]profile.Module{}, c.Modules...)
@@ -472,6 +473,24 @@ func (a *App) ChangeNodes(ids []string, action string) error {
 	return a.commit(c)
 }
 
+// Keep only IDs in the local profile. A failed selection must not reorder history.
+func rememberNode(c *profile.Config, id string) bool {
+	if id == "" || len(c.RecentNodes) > 0 && c.RecentNodes[0] == id {
+		return false
+	}
+	recent := []string{id}
+	for _, old := range c.RecentNodes {
+		if old != id {
+			recent = append(recent, old)
+			if len(recent) == 30 {
+				break
+			}
+		}
+	}
+	c.RecentNodes = recent
+	return true
+}
+
 func (a *App) SelectNode(id string) error {
 	a.connectionMu.Lock()
 	defer a.connectionMu.Unlock()
@@ -481,6 +500,7 @@ func (a *App) SelectNode(id string) error {
 		if n.ID == id {
 			c := a.config
 			c.Selected = id
+			rememberNode(&c, id)
 			return a.commit(c)
 		}
 	}
@@ -499,10 +519,14 @@ func (a *App) ExportNode(id string) (string, error) {
 }
 
 func (a *App) TestNode(id string) (int64, error) {
-	return a.TestNodeContext(context.Background(), id)
+	return a.testNodeByID(context.Background(), id, false)
 }
 
-func (a *App) TestNodeContext(ctx context.Context, id string) (int64, error) {
+func (a *App) TestConnectedNode(ctx context.Context, id string) (int64, error) {
+	return a.testNodeByID(ctx, id, true)
+}
+
+func (a *App) testNodeByID(ctx context.Context, id string, connected bool) (int64, error) {
 	a.mu.Lock()
 	var node profile.Node
 	for _, n := range a.config.Nodes {
@@ -516,7 +540,7 @@ func (a *App) TestNodeContext(ctx context.Context, id string) (int64, error) {
 	if node.ID == "" {
 		return 0, errors.New("节点不存在")
 	}
-	ms, err := a.testNodeContext(ctx, node, s)
+	ms, err := a.httpTestNodeContext(ctx, node, s, connected)
 	if err != nil && ctx.Err() == nil && !errors.Is(err, context.Canceled) {
 		err = a.reportNodeProbeFailure(node, s.Proxy.Upstream, err)
 	}
@@ -524,7 +548,7 @@ func (a *App) TestNodeContext(ctx context.Context, id string) (int64, error) {
 }
 
 func (a *App) testNodeContext(ctx context.Context, node profile.Node, s profile.Settings) (int64, error) {
-	return a.httpTestNodeContext(ctx, node, s)
+	return a.httpTestNodeContext(ctx, node, s, false)
 }
 
 func (a *App) SaveSubscription(name, rawURL string) (int, error) {
@@ -823,6 +847,7 @@ func (a *App) Connect() error {
 	}
 	if err == nil && c.Selected != previousSelection {
 		a.mu.Lock()
+		rememberNode(&c, c.Selected)
 		err = a.commit(c)
 		a.mu.Unlock()
 	}
@@ -851,6 +876,11 @@ func (a *App) Connect() error {
 	a.activeNode = c.Selected
 	if c.Settings.Mode == "direct" {
 		a.activeNode = ""
+	} else if rememberNode(&a.config, c.Selected) {
+		// A default node can be connected without an explicit selection.
+		if err := profile.Save(a.path, a.config); err != nil {
+			a.log.Warn("save recent nodes", zap.Error(err))
+		}
 	}
 	a.switching = false
 	a.mu.Unlock()

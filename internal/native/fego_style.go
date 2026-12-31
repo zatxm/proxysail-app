@@ -69,12 +69,6 @@ func lineButton(classes string) bool {
 }
 
 func buttonIcon(classes string) string {
-	if hasClass(classes, "disclosure-open") {
-		return "fold-down"
-	}
-	if hasClass(classes, "disclosure") {
-		return "chevron"
-	}
 	for class := range strings.FieldsSeq(classes) {
 		if icon, ok := strings.CutPrefix(class, "icon-"); ok && icon != "only" && icon != "" {
 			return icon
@@ -137,21 +131,32 @@ func (w *widget) style() {
 		e.Padding(0, scrollbarGutter, 0, 0)
 	case is("editor-content"):
 		e.Padding(0, 14, 0, 0)
-	case is("node-group-header"):
-		e.Padding(3, 16).Clip()
-	case is("node-count"):
-		// Reserve the same column for all groups, up to the six-digit node limit.
-		e.Center().Width(56).Padding(3, 0).Background(t.Raised).Radius(11)
+	case is("home-source"):
+		e.MinHeight(38).FillWidth().Clip()
+	case is("node-current"):
+		e.Padding(6, 8).Radius(8).Clip()
+		if w.view.mobile {
+			e.Background(t.Surface)
+		}
+	case is("table-heading"):
+		e.Padding(0, 16).Background(t.Sidebar).Radius(8).Clip()
 	case is("group-row"):
 		e.MinHeight(62).Padding(9, 16).Clip()
-	case is("routing-file-row") || is("home-node-row"):
+	case is("home-node-row"):
+		if w.view.mobile {
+			w.content.Padding(8, 8, 8, 12).Gap(5)
+		} else {
+			w.content.MinHeight(54).Padding(8, 16)
+		}
+		e.Refresh()
+	case is("routing-file-row"):
 		e.Refresh()
 	case is("node-row"):
 		e.MinHeight(listRowHeight).Padding(11, 16).Radius(0).Clip()
 	case is("node-measurement"):
 		// Phones give the empty delay column's space to the node name.
 		if !w.view.mobile {
-			e.Width(76).Justify(ui.End)
+			e.Width(90).Justify(ui.End)
 		}
 	case w.kind == "icon" && w.icon == "unreachable":
 		w.iconColor = t.Danger
@@ -243,10 +248,15 @@ func (w *widget) style() {
 			e.Width(32)
 		}
 		switch {
+		case is("icon-auto") && is("active"):
+			w.iconColor = ui.RGB(180, 93, 0)
+			if darkColor(t.Background) {
+				w.iconColor = ui.RGB(251, 191, 36)
+			}
+		case is("icon-star") || is("icon-auto"):
+			w.iconColor = t.Muted
 		case is("danger") || is("icon-delete"):
 			w.iconColor = t.Danger
-		case is("group-auto-select") && !is("auto-select-on"):
-			w.iconColor = t.Muted
 		}
 		if !w.enabled && !w.loading && !is("rule-state") {
 			w.iconColor = t.Muted
@@ -282,9 +292,6 @@ func (w *widget) style() {
 		e.Height(38).Padding(0, 7).Radius(8)
 		if is("row-button") {
 			e.Height(50).Padding(0, 16)
-			if is("disclosure") {
-				e.Height(44).Padding(0, 3)
-			}
 			if is("wrap") {
 				// Long titles take as many lines as they need.
 				e.Height(0).MinHeight(44).Padding(6, 3)
@@ -300,13 +307,14 @@ func (w *widget) style() {
 		if is("row-button") {
 			fg = t.Text
 		}
-		if is("disclosure-open") {
-			w.buttonCaption.Bold()
-		}
 		if !w.enabled && !w.loading {
 			fg, w.iconColor = t.Muted, t.Muted
 		}
 		w.buttonCaption.FontSize(w.font(14)).TextColor(fg)
+		if is("source-title") {
+			e.Padding(0)
+			w.buttonCaption.Bold().FontSize(w.font(17))
+		}
 		if w.buttonValue != nil {
 			w.buttonValue.FontSize(w.font(13)).TextColor(t.Muted)
 		}
@@ -365,7 +373,7 @@ func (w *widget) paintRowSelection(p *ui.Painter) {
 		return
 	}
 	bounds := p.Bounds()
-	first := hasClass(w.classes, "routing-file-first")
+	first := hasClass(w.classes, "routing-file-first") || hasClass(w.classes, "home-node-first")
 	last := hasClass(w.classes, "routing-file-last") || hasClass(w.classes, "home-node-last")
 	fill := w.selectedRowColor()
 	if !first && !last {
@@ -432,6 +440,39 @@ func (w *widget) paintLineIcon(p *ui.Painter, icon string) {
 	}
 	ring := func(cx, cy, r float32) { arc(cx, cy, r, 0, 2*math.Pi) }
 	switch icon {
+	case "star", "starred":
+		var star ui.Path
+		for i := range 10 {
+			a := float64(i)*math.Pi/5 - math.Pi/2
+			r := float32(8)
+			if i%2 == 1 {
+				r = 4.2
+			}
+			px, py := x+r*float32(math.Cos(a)), y+r*float32(math.Sin(a))
+			if i == 0 {
+				star.MoveTo(px, py)
+			} else {
+				star.LineTo(px, py)
+			}
+		}
+		star.Close()
+		if icon == "starred" {
+			c = ui.RGB(228, 155, 32)
+			p.FillPath(&star, c)
+		}
+		p.StrokePath(&star, 1.25, c)
+	case "sort":
+		path(pair(-7, -3), pair(-4, -6), pair(-1, -3))
+		line(-4, -6, -4, 6)
+		path(pair(7, 3), pair(4, 6), pair(1, 3))
+		line(4, 6, 4, -6)
+	case "locate":
+		ring(0, 0, 6)
+		ring(0, 0, 2)
+		for _, d := range []float32{-1, 1} {
+			line(0, 5*d, 0, 8*d)
+			line(5*d, 0, 8*d, 0)
+		}
 	case "activity":
 		start := float32(time.Now().UnixMilli()%780) * (2 * math.Pi / 780)
 		arc(0, 0, 6, start, start+1.5*math.Pi)
@@ -516,6 +557,9 @@ func (w *widget) paintLineIcon(p *ui.Painter, icon string) {
 		bolt.LineTo(x+5, y-1)
 		bolt.LineTo(x+0.5, y-1)
 		bolt.Close()
+		if hasClass(w.classes, "active") {
+			p.FillPath(&bolt, c)
+		}
 		p.StrokePath(&bolt, 1.25, c)
 	case "speed":
 		arc(0, 2, 7, math.Pi, 2*math.Pi)
@@ -543,6 +587,9 @@ func (w *widget) paintLineIcon(p *ui.Painter, icon string) {
 		line(-6, 0, 6, 0)
 	case "check":
 		path(pair(-6, 0), pair(-2, 4), pair(7, -5))
+	case "reset":
+		arc(0, 0, 6.3, -math.Pi+.28, math.Pi-.6)
+		path(pair(-6.4, -6), pair(-6.4, -1.5), pair(-2, -1.5))
 	case "refresh":
 		arc(0, 0, 6.3, -math.Pi+.18, -.35)
 		arc(0, 0, 6.3, .18, math.Pi-.35)

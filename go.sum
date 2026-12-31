@@ -34,8 +34,8 @@ github.com/zatxm/fego/v26 v26.1230.125511 h1:mVbRWdKHSherY5Tw/woKUC5e7w5c8VM/NpJ
 github.com/zatxm/fego/v26 v26.1230.125511/go.mod h1:W2pOefxDnhCrl9n3Jc2LuufpuvcKmxlLN20O3Tb6Fqg=
 github.com/zatxm/lumberjack/v26 v26.0.0 h1:h/sqm076bXqUpkiHcEc5x1QO1eOdNFUxgRC/8m8CTkU=
 github.com/zatxm/lumberjack/v26 v26.0.0/go.mod h1:mHVhUHAWGadHj/g1obAUvRvZpV+552l+GM9z3dq7eh8=
-github.com/zatxm/proxysail-core/v26 v26.1225.134735 h1:XBQ5hIjpEYvMg6igZ4sZkw2H4PJxOcTvnvdii/v8K+Y=
-github.com/zatxm/proxysail-core/v26 v26.1225.134735/go.mod h1:jgA0tKjsIEAF4SvEz63hlx4CO2y6FjWrgR88/GDeFVc=
+github.com/zatxm/proxysail-core/v26 v26.1231.110159 h1:gIhaiMHI7YPDTkJIZk7LjUkpytLvy76KaPpthjlrNc8=
+github.com/zatxm/proxysail-core/v26 v26.1231.110159/go.mod h1:jgA0tKjsIEAF4SvEz63hlx4CO2y6FjWrgR88/GDeFVc=
 go.uber.org/goleak v1.3.0 h1:2K3zAYmnTNqV73imy9J1T3WC+gmCePx2hEGkimedGto=
 go.uber.org/goleak v1.3.0/go.mod h1:CoHD4mav9JJNrW/WLlf7HGZPjdw8EucARQHekz1X6bE=
 go.uber.org/multierr v1.11.0 h1:blXXJkSxSSfBVBlC76pxqeO+LN3aDfLQo+309xJstO0=

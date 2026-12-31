@@ -3,7 +3,6 @@ package native
 import (
 	"context"
 	"fmt"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -359,25 +358,17 @@ func (v *nativeView) settingsPage() {
 	v.group("连接", proxyRow, networkRow, tcpRow, udpRow, tlsRow, routingRow, dnsRow)
 }
 func (u *UI) testVisibleNodes() {
-	nodes := filterNodes(u.state.Config.Nodes, u.field("search").Text())
-	u.testNodes(slices.Clone(nodes))
+	u.testNodes(u.matchingNodes(u.browser.source))
 }
 
-func (u *UI) testGroupNodes(id string) {
-	sources := map[string]bool{}
-	for _, s := range u.state.Config.Subscriptions {
-		sources[s.ID] = true
+func (u *UI) testNodes(nodes []*profile.Node) {
+	if len(nodes) == 1 && u.status.Connected && u.status.ActiveNode == nodes[0].ID {
+		// The connected row displays its live probe rather than the batch result.
+		u.connectedProbeID = ""
+		u.probeConnectedNode()
+		u.notify()
+		return
 	}
-	var nodes []profile.Node
-	for _, n := range u.state.Config.Nodes {
-		if n.Source == id || id == "" && !sources[n.Source] {
-			nodes = append(nodes, n)
-		}
-	}
-	u.testNodes(nodes)
-}
-
-func (u *UI) testNodes(nodes []profile.Node) {
 	if u.testing || len(nodes) == 0 {
 		return
 	}
@@ -385,25 +376,24 @@ func (u *UI) testNodes(nodes []profile.Node) {
 	u.testControl = u.actionID
 	u.notify()
 	u.testNotice = ""
-	workers := u.state.Config.Settings.TestWorkers()
+	workers := min(len(nodes), u.state.Config.Settings.TestWorkers())
 	go func() {
 		var wg sync.WaitGroup
-		jobs := make(chan profile.Node)
+		jobs := make(chan string)
 		for range workers {
 			wg.Go(func() {
-				for n := range jobs {
-					ms, err := u.backend.TestNode(n.ID)
+				for id := range jobs {
+					ms, err := u.backend.TestNode(id)
 					if err != nil {
 						ms = -1
 					}
-					id := n.ID
 					value := ms
 					u.post(update{background: true, apply: func() { u.delays[id] = value }})
 				}
 			})
 		}
 		for _, n := range nodes {
-			jobs <- n
+			jobs <- n.ID
 		}
 		close(jobs)
 		wg.Wait()
@@ -411,7 +401,7 @@ func (u *UI) testNodes(nodes []profile.Node) {
 			u.testing = false
 			u.testControl = 0
 			u.testNotice = ""
-			if u.nodeOrder == "delay" {
+			if u.browser.filter.order == "delay" {
 				u.nodesDirty = true
 			}
 		}})

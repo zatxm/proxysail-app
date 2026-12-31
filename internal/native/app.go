@@ -43,7 +43,7 @@ type deletion struct {
 }
 type UI struct {
 	connectionView
-	nodeOrder                                    string
+	browser                                      nodeBrowser
 	wantConnection                               bool
 	retryAt                                      time.Time
 	retryDelay                                   time.Duration
@@ -75,7 +75,6 @@ type UI struct {
 	logPending                                   bool
 	history                                      []screen
 	popup                                        *popup
-	expanded                                     map[string]bool
 	fileID, detail                               string
 	result                                       string
 	version                                      atomic.Int64
@@ -110,18 +109,13 @@ type UI struct {
 }
 
 func newUI(backend *desktop.App, notify func()) *UI {
-	u := &UI{backend: backend, page: "home", expanded: map[string]bool{"": true}, fields: map[string]*field{}, delays: map[string]int64{}, updates: make(chan update, 4), done: make(chan struct{}), notify: notify}
+	u := &UI{backend: backend, page: "home", fields: map[string]*field{}, delays: map[string]int64{}, updates: make(chan update, 4), done: make(chan struct{}), notify: notify}
 	u.networkQuery.Store(logQuery{Kind: "proxy"})
 	u.networkPage.Kind = "proxy"
 	u.state = backend.GetState()
 	u.syncPrefs, _ = backend.SyncPreferences()
 	for id, ms := range u.state.NodeDelays {
 		u.delays[id] = ms
-	}
-	for _, n := range u.state.Config.Nodes {
-		if n.ID == u.state.Config.Selected {
-			u.expanded[n.Source] = true
-		}
 	}
 	u.status = backend.GetConnectionStatus()
 	u.field("port").SetText(strconv.Itoa(u.state.Config.Settings.Port))
@@ -363,7 +357,7 @@ func (u *UI) refreshConfig(before profile.Config) {
 		}
 		return
 	}
-	if u.page == "home" && nodes {
+	if u.page == "home" && (nodes || !slices.Equal(before.RecentNodes, after.RecentNodes)) {
 		u.nodesDirty = true
 	}
 	if u.page != "config" && u.page != "rules" {
@@ -432,9 +426,18 @@ func (u *UI) back() {
 	u.render()
 }
 func (u *UI) navigate(page string) {
+	var home scrollPosition
+	if u.view != nil && u.view.nodeViewport != nil {
+		home = u.view.scrollPosition()
+	} else if len(u.history) > 0 && u.history[0].page == "home" {
+		home = u.history[0].position
+	}
 	u.history = nil
 	if page != "home" {
-		u.history = append(u.history, screen{page: "home", fields: map[string]string{}})
+		u.history = append(u.history, screen{page: "home", position: home, fields: map[string]string{
+			"search": u.field("search").Text(), "search.draft": u.field("search.draft").Text(),
+		}})
+		home = scrollPosition{}
 	}
 	u.clearEditor()
 	u.detail = ""
@@ -443,7 +446,7 @@ func (u *UI) navigate(page string) {
 	u.confirm = nil
 	u.err = ""
 	u.notice, u.noticeClass = "", ""
-	u.scrollTarget = &scrollPosition{}
+	u.scrollTarget = &home
 	u.render()
 }
 func (u *UI) openDetail(detail string) {
@@ -707,20 +710,6 @@ func (u *UI) saveEditor() {
 	u.submit(fn, u.back)
 }
 
-func filterNodes(nodes []profile.Node, query string) []profile.Node {
-	query = strings.ToLower(strings.TrimSpace(query))
-	if query == "" {
-		return nodes
-	}
-	filtered := []profile.Node{}
-	for _, n := range nodes {
-		if strings.Contains(strings.ToLower(n.Name+" "+n.Server+" "+n.Method+" "+n.Kind()), query) {
-			filtered = append(filtered, n)
-		}
-	}
-	return filtered
-}
-
 func pageBounds(count, page int) (int, int, int) {
 	pages := max(1, (count+pageSize-1)/pageSize)
 	page = max(0, min(page, pages-1))
@@ -818,7 +807,7 @@ func (u *UI) probeConnectedNode() {
 	ctx, cancel := context.WithCancel(context.Background())
 	u.connectedProbe = cancel
 	go func() {
-		ms, err := u.backend.TestNodeContext(ctx, id)
+		ms, err := u.backend.TestConnectedNode(ctx, id)
 		var reason string
 		if err != nil {
 			ms, reason = -1, err.Error()
@@ -826,6 +815,9 @@ func (u *UI) probeConnectedNode() {
 		u.post(update{background: true, apply: func() {
 			if ctx.Err() == nil && u.status.Connected && u.status.ActiveNode == id {
 				u.connectedDelay, u.connectedProbeError = ms, reason
+				if u.browser.filter.order == "delay" {
+					u.nodesDirty = true
+				}
 			}
 		}})
 	}()

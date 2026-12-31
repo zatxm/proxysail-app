@@ -126,40 +126,23 @@ func TestSettingsStayMountedDuringLocalChanges(t *testing.T) {
 
 func checkHomeAlignment(t *testing.T, v *nativeView) {
 	t.Helper()
-	search := v.inputs["search"].parent.pointer.Bounds()
+	search := v.homeList.search.pointer.Bounds()
 	toolbar := homeMore(t, v).parent.pointer.Bounds()
-	if toolbar.X != search.X || toolbar.W != search.W {
-		t.Fatalf("toolbar and search box differ: %v, %v", toolbar, search)
+	if toolbar.X+toolbar.W != search.X+search.W {
+		t.Fatalf("toolbar and search do not line up: %v %v", toolbar, search)
 	}
-	panels := 0
-	for _, w := range v.widgets {
-		if w.parent == v.nodeContainer && hasClass(w.classes, "group") {
-			card := w.pointer.Bounds()
-			if card.W == 0 {
-				continue
-			}
-			panels++
-			if card.X != search.X || card.W != search.W {
-				t.Fatalf("node card and search box differ: %v, %v", card, search)
-			}
-		}
+	var row *widget
+	if v.mobileNodes != nil {
+		i, _ := v.mobileNodes.Visible()
+		row = v.mobileRows[i].row
+	} else if len(v.nodeEntries) > 0 {
+		row = v.nodeEntries[0].row
 	}
-	for _, row := range v.mobileRows {
-		for _, w := range row.widgets {
-			if hasClass(w.classes, "group-row") {
-				header := w.pointer.Bounds()
-				if header.W == 0 {
-					continue
-				}
-				panels++
-				if header.X != search.X+1 || header.W != search.W-2 {
-					t.Fatalf("virtual group and search box differ: %v, %v", header, search)
-				}
-			}
-		}
+	if row == nil {
+		t.Fatal("no visible node row")
 	}
-	if panels == 0 {
-		t.Fatal("no node cards laid out")
+	if r := row.pointer.Bounds(); r.X != search.X+1 || r.W != search.W-2 {
+		t.Fatalf("row not aligned with search %v %v", r, search)
 	}
 }
 
@@ -174,7 +157,7 @@ func TestFegoHomeUsesViewport(t *testing.T) {
 				u.state.Config.Settings.Language = "en"
 			}
 			u.state.Config.Subscriptions = []profile.Subscription{{ID: "feed", Name: "Feed"}}
-			u.expanded["feed"] = true
+			u.browser.source = allNodes
 			for i := range pageSize + 18 {
 				id := fmt.Sprintf("node-%02d", i)
 				n := profile.Node{
@@ -201,7 +184,7 @@ func TestFegoHomeUsesViewport(t *testing.T) {
 			v.tester.Send(fego.Event{Kind: fego.Resize})
 			checkHomeAlignment(t, v)
 			more := homeMore(t, v).pointer.Bounds()
-			field := v.inputs["search"].parent.pointer.Bounds()
+			field := v.homeList.search.pointer.Bounds()
 			if more.X+more.W > field.X+field.W {
 				t.Fatalf("toolbar actions clipped: more=%v search=%v", more, field)
 			}
@@ -215,7 +198,7 @@ func TestFegoHomeUsesViewport(t *testing.T) {
 			first := v.delayLabels["node-00"].pointer.Bounds()
 			second := v.delayLabels["node-01"].pointer.Bounds()
 			last := u.state.Config.Nodes[len(u.state.Config.Nodes)-1].ID
-			if scroll.Y < search.Y+search.H || scroll.H < float32(size.height)/2 || search.Y > 150 ||
+			if scroll.Y < search.Y+search.H || scroll.H < float32(size.height)/2 || search.Y > 215 ||
 				first.Y < scroll.Y || second.Y <= first.Y || second.Y+second.H > scroll.Y+scroll.H {
 				t.Fatalf("content does not use the viewport: scroll=%v search=%v first=%v second=%v", scroll, search, first, second)
 			}

@@ -75,7 +75,7 @@ type nativeView struct {
 	theme                                               string
 	language                                            string
 	window                                              *fego.Window
-	compact, compactRouting, mobile                     bool
+	compact, compactRouting, narrowHome, mobile         bool
 	events                                              fego.View
 	doc                                                 *ui.Document
 	tester                                              *ui.Tester
@@ -105,6 +105,7 @@ type nativeView struct {
 	connections                                         *widget
 	uptime                                              *widget
 	nodeContainer, nodeScroll, nodeViewport             *widget
+	homeList                                            *homeWidgets
 	nodeEntries                                         []mobileNodeEntry
 	mobileNodes                                         *ui.VirtualListView
 	mobileRows                                          map[int]visibleNodeRow
@@ -347,6 +348,10 @@ func (v *nativeView) applyTheme() {
 	v.doc.Theme(theme)
 	for _, w := range v.widgets {
 		w.style()
+	}
+	// Source rows capture the theme's icon and selection colors when built.
+	if h := v.homeList; h != nil && h.side != nil {
+		h.side.content.Children(v.sourceButtons("", false)...)
 	}
 }
 func (w *widget) dispatch(event, value string) {
@@ -833,10 +838,12 @@ func (d eventView) Event(e fego.Event) {
 		changed := compact != v.compact
 		v.compact = compact
 		narrow := v.mobile && width < 370
-		toolbarChanged := narrow != v.compactRouting && v.routing != nil
+		narrowHome := !v.mobile && width < 1140
+		toolbarChanged := (narrow != v.compactRouting || narrowHome != v.narrowHome) && v.routing != nil
+		v.narrowHome = narrowHome
 		v.compactRouting = narrow
 		u := v.ui
-		if toolbarChanged || v.window != nil && changed && (u.editor == "import" || u.editor == "" && u.detail == "" && u.page == "data") {
+		if toolbarChanged || changed && !v.mobile && v.nodeViewport != nil || v.window != nil && changed && (u.editor == "import" || u.editor == "" && u.detail == "" && u.page == "data") {
 			v.render()
 		}
 	}
@@ -971,8 +978,11 @@ func (v *nativeView) restoreScroll(pos scrollPosition) {
 			return
 		}
 		pos.row = min(pos.row, len(v.nodeEntries)-1)
-		if v.mobileNodes != nil && (pos.row == 0 || v.mobileRows[pos.row].row == nil) {
-			v.mobileNodes.ScrollTo(pos.row)
+		if v.mobileNodes != nil {
+			first, last := v.mobileNodes.Visible()
+			if pos.row == 0 || pos.row < first || pos.row > last || v.mobileRows[pos.row].row == nil {
+				v.mobileNodes.ScrollTo(pos.row)
+			}
 		}
 		if pos == (scrollPosition{}) {
 			if v.mobileNodes == nil {

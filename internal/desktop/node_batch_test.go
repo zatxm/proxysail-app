@@ -55,3 +55,33 @@ func TestFeedUsage(t *testing.T) {
 		t.Fatal("stale quota")
 	}
 }
+
+func TestRecentNodeSelections(t *testing.T) {
+	a := testApp(t)
+	defer a.Shutdown(nil)
+	for _, name := range []string{"alpha", "beta"} {
+		if err := a.SaveNode(profile.Node{Name: name, Type: "socks5", Server: "127.0.0.1", Port: 1080}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	x, y := a.config.Nodes[0].ID, a.config.Nodes[1].ID
+	for _, id := range []string{x, y, x, x} {
+		if err := a.SelectNode(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := a.SelectNode("missing"); err == nil {
+		t.Fatal("invalid node selected")
+	}
+	a.GetState().Config.RecentNodes[0] = "invalid"
+	saved, err := profile.Load(a.path)
+	if err != nil || len(saved.RecentNodes) != 2 || saved.RecentNodes[0] != x || saved.RecentNodes[1] != y || a.config.RecentNodes[0] != x {
+		t.Fatal("invalid recent nodes", saved.RecentNodes, err)
+	}
+	for range 40 {
+		rememberNode(&saved, profile.ID())
+	}
+	if len(saved.RecentNodes) != 30 {
+		t.Fatal("unbounded history")
+	}
+}

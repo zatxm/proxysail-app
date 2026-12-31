@@ -185,7 +185,7 @@ func RunAttached(ctx context.Context, input io.Reader, output io.Writer, open Op
 		}
 		response := coreipc.Response{ID: req.ID}
 		switch req.Op {
-		case "probe":
+		case "probe", "probe-active":
 			select {
 			case slots <- struct{}{}:
 				probes.Go(func() {
@@ -220,17 +220,22 @@ func probe(ctx context.Context, req coreipc.Request, parent *proxysail.Runtime) 
 	}
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	rt, err := proxysail.NewWithLogger(ctx, req.Config, zap.NewNop())
-	if err == nil {
+	rt := parent
+	if req.Op != "probe-active" {
+		var err error
+		rt, err = proxysail.NewWithLogger(ctx, req.Config, zap.NewNop())
+		if err != nil {
+			response.Error = err.Error()
+			return response
+		}
 		defer rt.Close()
 		if parent != nil {
 			parent.ShareDesktopEgress(rt)
 		}
-		err = rt.Start()
-	}
-	if err != nil {
-		response.Error = err.Error()
-		return response
+		if err := rt.Start(); err != nil {
+			response.Error = err.Error()
+			return response
+		}
 	}
 	transport := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 		return rt.Dial(ctx, network, addr)

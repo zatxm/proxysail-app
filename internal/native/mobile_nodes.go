@@ -8,25 +8,15 @@ import (
 	"github.com/zatxm/proxysail-app/internal/profile"
 )
 
-const nodeGroupGap = 10
-
 type mobileNodeEntry struct {
-	group       *profile.Subscription
-	count       int
-	expanded    bool
 	node        *profile.Node
+	source      string
 	last, local bool
-	row         *widget // Only non-virtual rows stay mounted.
+	row         *widget
 }
 
 func (e mobileNodeEntry) same(other mobileNodeEntry) bool {
-	if e.expanded != other.expanded || e.count != other.count || e.last != other.last || e.local != other.local {
-		return false
-	}
-	if e.group != nil {
-		return other.group != nil && *e.group == *other.group
-	}
-	return e.node == other.node || reflect.DeepEqual(e.node, other.node)
+	return e.source == other.source && e.local == other.local && e.last == other.last && (e.node == other.node || reflect.DeepEqual(e.node, other.node))
 }
 
 type visibleNodeRow struct {
@@ -58,13 +48,14 @@ func (v *nativeView) buildMobileNodes(entries []mobileNodeEntry) {
 	}
 	v.mobileRows = make(map[int]visibleNodeRow)
 	v.mobileVisible = [2]int{-1, -1}
+	height := float32(55)
+	if v.mobile || entries[0].source != "" {
+		height = listRowHeight + 1
+	}
 	v.mobileNodes = ui.VirtualList(ui.VirtualListOptions{
-		Count: len(entries), EstimatedHeight: listRowHeight + 1,
+		Count: len(entries), EstimatedHeight: height,
 		Name: func(i int) string {
 			entry := v.nodeEntries[i]
-			if entry.group != nil {
-				return entry.group.Name
-			}
 			name, _ := profile.SplitNodeFlag(entry.node.Name)
 			return name
 		},
@@ -73,37 +64,26 @@ func (v *nativeView) buildMobileNodes(entries []mobileNodeEntry) {
 		var built visibleNodeRow
 		controls := v.controls
 		v.controls, v.buildingNode = nil, &built.widgets
-		// Fego recreates evicted rows. Never attach a previous row's header again.
-		var row *widget
-		if entry.group != nil {
-			row = v.homeGroupHeader(*entry.group, entry.count, entry.expanded)
-		} else {
-			row, _ = v.homeNodeRow(*entry.node, entry.last, entry.local)
-			row.pointer.OnClick(row.activate)
-		}
+		row, _ := v.homeNodeRow(entry, i == 0)
+		row.pointer.OnClick(row.activate)
 		built.row, built.controls = row, v.controls
 		v.controls, v.buildingNode = controls, nil
 		v.mobileRows[i] = built
 		v.refreshMobileNodeRow(built)
-		return nodeGroupSlice(row.pointer, entry.group != nil, entry.last, i)
+		return nodeGroupSlice(row.pointer, i == 0, entry.last)
 	})
 	v.nodeViewport.pointer.Children(v.mobileNodes.Height(0).MinHeight(0).Grow(1))
 }
 
 // Virtual rows paint adjacent slices of one card. The top inset doubles as the divider.
-func nodeGroupSlice(row *ui.Element, first, last bool, index int) *ui.Element {
-	var gap, bottom float32
-	if first && index > 0 {
-		gap = nodeGroupGap
-	}
+func nodeGroupSlice(row *ui.Element, first, last bool) *ui.Element {
+	var bottom float32
 	if last {
 		bottom = 1
 	}
 	frame := ui.Canvas(1, 1, func(p *ui.Painter) {
 		r, t := p.Bounds(), p.Theme()
 		p.Rect(r, t.Background)
-		r.Y += gap
-		r.H -= gap
 		r.W -= scrollbarGutter
 		// Extend the rounded ends past the clip where two rows meet.
 		if !first {
@@ -119,7 +99,7 @@ func nodeGroupSlice(row *ui.Element, first, last bool, index int) *ui.Element {
 			p.Rect(ui.Rect{W: r.W, H: 1}, t.Border)
 		}
 	}).Fill()
-	return ui.Stack(frame, ui.Column(row).Padding(gap+1, scrollbarGutter+1, bottom, 1).Fill())
+	return ui.Stack(frame, ui.Column(row).Padding(1, scrollbarGutter+1, bottom, 1).Fill())
 }
 
 func (v *nativeView) pruneMobileNodeRows() {

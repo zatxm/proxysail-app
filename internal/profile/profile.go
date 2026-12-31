@@ -139,6 +139,7 @@ type Config struct {
 	Version         int             `json:"version"`
 	Nodes           []Node          `json:"nodes"`
 	Selected        string          `json:"selected"`
+	RecentNodes     []string        `json:"recentNodes,omitempty"`
 	Rules           []Rule          `json:"rules"`
 	Subscriptions   []Subscription  `json:"subscriptions"`
 	PolicyGroups    []PolicyGroup   `json:"policyGroups,omitempty"`

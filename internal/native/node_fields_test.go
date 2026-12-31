@@ -485,22 +485,30 @@ func TestNativeWindowHomeDeleteIconsAndLatencyScope(t *testing.T) {
 	group := u.state.Config.Subscriptions[0].ID
 	var auto *widget
 	for _, w := range v.widgets {
-		if w.kind == "icon" && w.icon == "auto" {
+		if w.kind == "button" && w.icon == "auto" {
 			auto = w
 			break
 		}
 	}
 	menu := moreIn(v, "Test subscription")
-	if auto == nil || auto.visible || !hasClass(auto.parent.classes, "group-row") || auto.tooltip != "已开启自动选择" ||
-		menu == nil || menu.menuLabels()[0] != "自动选择" {
+	if auto == nil || !auto.visible || auto.parent != v.homeList.header || auto.text != "自动选择" ||
+		auto.tooltip != "自动选择已关闭，点击开启" || menu == nil || menu.menuLabels()[0] != "延迟测试" {
 		t.Fatal("subscription header lacks the off state")
 	}
-	menu.choose(t, "自动选择")
+	offColor := auto.iconColor
+	auto.click()
 	waitJob(t, u)
 	pump()
-	if !auto.visible || menu.menuLabels()[0] != "关闭自动选择" || !u.state.Config.Settings.AutoSelectEnabled(group) ||
-		u.state.Config.Settings.AutoSelectEnabled("") {
+	if !auto.visible || auto.text != "关闭自动选择" || !hasClass(auto.classes, "active") || !u.state.Config.Settings.AutoSelectEnabled(group) ||
+		auto.tooltip != "自动选择已开启，点击关闭" || auto.iconColor == offColor || u.state.Config.Settings.AutoSelectEnabled("") {
 		t.Fatal("enabling the subscription did not update its header independently")
+	}
+	auto.click()
+	waitJob(t, u)
+	pump()
+	if auto.text != "自动选择" || hasClass(auto.classes, "active") || u.state.Config.Settings.AutoSelectEnabled(group) ||
+		auto.tooltip != "自动选择已关闭，点击开启" || auto.iconColor != offColor {
+		t.Fatal("turning auto select off did not restore the header button")
 	}
 	moreIn(v, "Test subscription").choose(t, "删除")
 	pump()

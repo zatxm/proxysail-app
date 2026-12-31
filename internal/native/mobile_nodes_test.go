@@ -1,230 +1,18 @@
 package native
 
 import (
-	"bytes"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/zatxm/fego/v26"
-	"github.com/zatxm/fego/v26/ui"
+
 	"github.com/zatxm/proxysail-app/internal/profile"
 )
-
-func TestHomeCountColumnFitsLargestSubscription(t *testing.T) {
-	v := &nativeView{ui: testUI(t), widgets: map[int]*widget{}}
-	local := v.homeGroupHeader(profile.Subscription{Name: "Local"}, 1, false)
-	feed := v.homeGroupHeader(profile.Subscription{ID: "feed", Name: "Feed"}, profile.MaxNodes, false)
-	tester := ui.NewTester(ui.Column(local.pointer, feed.pointer), 640, 320)
-	defer tester.Close()
-	for _, scale := range []float32{1, 1.25, 1.5, 2} {
-		tester.Scale = scale
-		tester.Send(fego.Event{Kind: fego.Resize})
-		var widths []float32
-		for _, w := range v.widgets {
-			if w.parent == nil || !hasClass(w.parent.classes, "node-count") {
-				continue
-			}
-			label, badge := w.pointer.Bounds(), w.parent.pointer.Bounds()
-			if label.W == 0 || label.X < badge.X || label.X+label.W > badge.X+badge.W {
-				t.Fatalf("count outside badge at scale %g: %v in %v", scale, label, badge)
-			}
-			widths = append(widths, badge.W)
-		}
-		if len(widths) != 2 || widths[0] != widths[1] {
-			t.Fatalf("count column widths at scale %g: %v", scale, widths)
-		}
-	}
-}
-
-func TestExpandSubscriptionScrollAndCollapse(t *testing.T) {
-	for _, mobile := range []bool{false, true} {
-		t.Run(fmt.Sprintf("mobile=%t", mobile), func(t *testing.T) {
-			u := testUI(t)
-			c := &u.state.Config
-			c.Settings.Appearance = "quiet-light"
-			c.Subscriptions = []profile.Subscription{{ID: "feed", Name: "Feed", TotalBytes: 100000000000}}
-			c.Nodes = []profile.Node{{ID: "local", Name: "Local", Type: "ss"}}
-			c.Selected = "local"
-			for i := range 216 {
-				id := fmt.Sprintf("node-%d", i)
-				c.Nodes = append(c.Nodes, profile.Node{ID: id, Name: id, Source: "feed", Type: "trojan"})
-			}
-			v := &nativeView{ui: u, widgets: map[int]*widget{}, nav: map[string]*widget{}, mobile: mobile, compact: mobile}
-			u.view = v
-			defer v.dispose()
-			v.buildRoot()
-			v.applyTheme()
-			v.render()
-			if mobile {
-				v.tester.Width = 390
-			}
-			v.tester.Send(fego.Event{Kind: fego.Resize})
-			var feed *widget
-			var counts []float32
-			for _, w := range v.widgets {
-				if hasClass(w.classes, "node-count") {
-					b := w.pointer.Bounds()
-					counts = append(counts, b.X+b.W/2)
-				}
-				if w.text == "Feed" && hasClass(w.classes, "disclosure") {
-					feed = w
-				}
-			}
-			if len(counts) != 2 || counts[0] != counts[1] {
-				t.Fatalf("local and subscription counts must align: %v", counts)
-			}
-			if feed == nil {
-				t.Fatal("missing subscription")
-			}
-			button := feed.pointer.Bounds()
-			list := v.nodeViewport.pointer.Bounds()
-			before := v.tester.Snapshot()
-			toggle := func() {
-				v.tester.Click(button.X+16, button.Y+12)
-				v.tester.Step()
-			}
-			for range 2 {
-				toggle()
-				if v.mobileNodes == nil {
-					t.Fatal("opening subscription did not switch to virtual rows")
-				}
-				// The whole local card and the gap below it must stay unchanged.
-				after := v.tester.Snapshot()
-				for y := int(list.Y); y < int(button.Y)-1; y++ {
-					start := before.PixOffset(int(list.X), y)
-					end := before.PixOffset(int(list.X+list.W-scrollbarGutter), y)
-					if !bytes.Equal(before.Pix[start:end], after.Pix[start:end]) {
-						t.Fatalf("local group changed on line %d", y)
-					}
-				}
-				for _, dy := range []float32{1400, -1400} {
-					v.tester.Send(fego.Event{Kind: fego.Scroll, X: list.X + 50, Y: list.Y + 100, DY: dy})
-					v.pruneMobileNodeRows()
-					if first, _ := v.mobileNodes.Visible(); dy > 0 && first < 5 || dy < 0 && first != 0 {
-						t.Fatalf("unexpected first row %d after scroll %v", first, dy)
-					}
-				}
-				toggle()
-				if v.mobileNodes != nil || u.expanded["feed"] {
-					t.Fatal("rebuilt header did not collapse the subscription")
-				}
-			}
-		})
-	}
-}
 
 func TestLargeNodeListKeepsOnlyVisibleWidgets(t *testing.T) {
 	for _, mobile := range []bool{false, true} {
 		t.Run(fmt.Sprintf("mobile=%t", mobile), func(t *testing.T) { checkVisibleNodes(t, mobile) })
-	}
-}
-
-func TestSubscriptionToggleKeepsPosition(t *testing.T) {
-	for _, mobile := range []bool{false, true} {
-		t.Run(fmt.Sprintf("mobile=%t", mobile), func(t *testing.T) {
-			u := testUI(t)
-			c := &u.state.Config
-			c.Nodes = nil
-			c.Subscriptions = nil
-			for _, g := range []string{"", "Small", "First", "Second", "Last"} {
-				if g != "" {
-					c.Subscriptions = append(c.Subscriptions, profile.Subscription{ID: g, Name: g})
-				}
-				n := 216
-				if g == "" || g == "Small" {
-					n = 8
-				}
-				for i := range n {
-					id := fmt.Sprintf("%s-%d", g, i)
-					c.Nodes = append(c.Nodes, profile.Node{ID: id, Name: id, Source: g, Type: "ss"})
-				}
-			}
-			v := &nativeView{ui: u, widgets: map[int]*widget{}, nav: map[string]*widget{}, mobile: mobile, compact: mobile}
-			u.view = v
-			defer v.dispose()
-			v.buildRoot()
-			v.render()
-			if mobile {
-				v.tester.Width = 390
-			} else {
-				v.tester.Scale = 1.25
-			}
-			v.tester.Height = int(600 * v.tester.Scale)
-			v.tester.Send(fego.Event{Kind: fego.Resize})
-			list := v.nodeViewport.pointer.Bounds()
-			find := func(name string) *widget {
-				t.Helper()
-				for _, w := range v.widgets {
-					if w.text == name && hasClass(w.classes, "disclosure") {
-						return w
-					}
-				}
-				for _, row := range v.mobileRows {
-					for _, w := range row.widgets {
-						if w.text == name && hasClass(w.classes, "disclosure") {
-							return w
-						}
-					}
-				}
-				t.Fatalf("%s header missing from viewport", name)
-				return nil
-			}
-			toggle := func(name string) {
-				t.Helper()
-				r := find(name).pointer.Bounds()
-				expanded := u.expanded[name]
-				v.tester.Click(r.X+16, r.Y+12)
-				v.tester.Step()
-				v.pruneMobileNodeRows()
-				if u.expanded[name] == expanded {
-					t.Fatalf("%s was not clicked at %v in %v", name, r, list)
-				}
-				if y := find(name).pointer.Bounds().Y; y != r.Y {
-					t.Fatalf("%s header moved from %v to %v", name, r.Y, y)
-				}
-			}
-			v.nodeScroll.scrollPosition(390)
-			v.tester.Step()
-			toggle("First")
-			toggle("First")
-			first := find("First")
-			toggle("Small")
-			toggle("Small")
-			if find("First") != first {
-				t.Fatal("toggling a small group replaced an unrelated header")
-			}
-			toggle("First")
-			virtual := v.mobileNodes
-			virtual.ScrollTo(len(v.nodeEntries) - 4)
-			v.tester.Step()
-			v.pruneMobileNodeRows()
-			toggle("Second")
-			toggle("Second")
-			if v.mobileNodes != virtual {
-				t.Fatal("expanding another subscription replaced the list")
-			}
-			virtual.ScrollToEnd()
-			v.tester.Step()
-			v.pruneMobileNodeRows()
-			toggle("Second")
-			toggle("Second")
-			y := find("Second").pointer.Bounds().Y
-			u.editSubscription(c.Subscriptions[2])
-			v.flush()
-			v.tester.Step()
-			u.back()
-			v.flush()
-			v.tester.Step()
-			if got := find("Second").pointer.Bounds().Y; got != y {
-				t.Fatalf("returning from details moved subscription from %v to %v", y, got)
-			}
-			v.inputs["search"].edit("Second-2")
-			v.inputs["search"].dispatch("submit", "")
-			v.tester.Step()
-			if v.mobileNodes != nil || v.nodeScroll.scrollPosition(-1) != 0 {
-				t.Fatal("new search retained the previous scroll position")
-			}
-		})
 	}
 }
 
@@ -263,15 +51,15 @@ func checkVisibleNodes(t *testing.T, mobile bool) {
 	v.tester.Step()
 	v.pruneMobileNodeRows()
 	_, last = list.Visible()
-	if last != len(u.state.Config.Nodes) || len(v.mobileRows) > 44 {
+	if last != len(u.state.Config.Nodes)-1 || len(v.mobileRows) > 44 {
 		t.Fatalf("last visible row %d, %d live node rows", last, len(v.mobileRows))
 	}
-	// Leaving the viewport evicts the header's row. Returning must build a fresh header.
+	// Leaving the viewport evicts the first row. Returning must build a fresh row.
 	list.ScrollTo(0)
 	v.tester.Step()
 	v.pruneMobileNodeRows()
 	if first, _ := list.Visible(); first != 0 {
-		t.Fatal("failed to return to the first group")
+		t.Fatal("failed to return to the first node")
 	}
 	checkHomeAlignment(t, v)
 	list.ScrollToEnd()
@@ -279,6 +67,12 @@ func checkVisibleNodes(t *testing.T, mobile bool) {
 	v.pruneMobileNodeRows()
 	for _, c := range v.mobileRows[last].controls {
 		if c.widget.menu != nil {
+			selected := u.state.Config.Selected
+			c.widget.choose(t, "延迟测试")
+			waitJob(t, u)
+			if _, ok := u.delays["node-2499"]; !ok || len(u.delays) != 1 || u.state.Config.Selected != selected {
+				t.Fatal("testing one virtual row must only update that node and keep the selection")
+			}
 			c.widget.choose(t, "修改")
 			if u.draft.ID != "node-2499" {
 				t.Fatalf("opened the wrong node: %s", u.draft.ID)
@@ -287,4 +81,226 @@ func checkVisibleNodes(t *testing.T, mobile bool) {
 		}
 	}
 	t.Fatal("the last row lost its details action")
+}
+
+func TestSubscriptionBrowserRestoresAnchorAndLocatesCurrent(t *testing.T) {
+	for _, mobile := range []bool{false, true} {
+		t.Run(fmt.Sprintf("mobile=%t", mobile), func(t *testing.T) {
+			u := testUI(t)
+			c := &u.state.Config
+			c.Subscriptions = []profile.Subscription{{ID: "large", Name: "Large"}, {ID: "other", Name: "Other"}}
+			c.Nodes = []profile.Node{{ID: "local", Name: "Local"}, {ID: "other", Name: "Other", Source: "other"}}
+			for i := range 14520 {
+				id := fmt.Sprintf("jp-%05d", i)
+				c.Nodes = append(c.Nodes, profile.Node{ID: id, Name: id, Type: "vless", Source: "large", Flag: profile.CountryFlag("jp"), Favorite: i == 0})
+			}
+			c.Selected = "jp-12500"
+			v := &nativeView{ui: u, widgets: map[int]*widget{}, nav: map[string]*widget{}, mobile: mobile, compact: mobile}
+			u.view = v
+			v.buildRoot()
+			defer v.dispose()
+			v.applyTheme()
+			v.render()
+			v.tester.Width, v.tester.Height = 1280, 802
+			if mobile {
+				v.tester.Width = 390
+			}
+			v.tester.Send(fego.Event{Kind: fego.Resize})
+			step := func() { v.flush(); v.tester.Step(); v.pruneMobileNodeRows() }
+			switchTo := func(key string) { v.chooseSource(key, false); step() }
+			const large = localNodes + "large"
+			if u.browser.source != large || len(v.nodeEntries) != 14520 || v.mobileNodes == nil {
+				t.Fatal("failed to open current subscription")
+			}
+			search := v.inputs["search"]
+			header := v.homeList.header
+			var auto, refresh, more *widget
+			for _, c := range v.controls {
+				w := c.widget
+				if w.parent != header {
+					continue
+				}
+				switch w.icon {
+				case "auto":
+					auto = w
+				case "refresh":
+					refresh = w
+				case "more":
+					more = w
+				}
+			}
+			if auto == nil || refresh == nil || more == nil {
+				t.Fatal("missing subscription actions")
+			}
+			ref := more.pointer.Bounds()
+			for _, action := range []*widget{auto, refresh} {
+				b := action.pointer.Bounds()
+				if !action.visible || action.buttonCaption != nil || b.W == 0 || b.W != ref.W || b.H != ref.H || b.Y != ref.Y {
+					t.Fatalf("misaligned %s icon: %v, more: %v", action.icon, b, ref)
+				}
+			}
+			search.edit("JP vless")
+			search.dispatch("submit", "")
+			u.changeNodeFilter(nodeFilter{region: "jp", protocol: "vless"})
+			step()
+			v.mobileNodes.ScrollTo(12000)
+			step()
+			start := v.scrollPosition()
+			if start.row < 11999 {
+				t.Fatal("failed to scroll", start)
+			}
+			anchor := v.nodeEntries[start.row].node.ID
+			u.navigate("settings")
+			step()
+			u.back()
+			step()
+			if v.scrollPosition() != start || u.field("search").Text() != "JP vless" {
+				t.Fatal("return from settings lost the node or search")
+			}
+			search, header = v.inputs["search"], v.homeList.header
+			for range 3 {
+				switchTo(favoriteNodes)
+				if v.mobileNodes != nil || len(v.nodeEntries) != 1 || search.value != "" || u.browser.filter != (nodeFilter{}) {
+					t.Fatal("previous search or rows leaked into favorites")
+				}
+				switchTo(large)
+				if got := v.scrollPosition(); got != start || search.value != "JP vless" || u.browser.filter.region != "jp" || u.browser.filter.protocol != "vless" {
+					t.Fatalf("source lost position or filters, got %+v, want %+v", got, start)
+				}
+			}
+			c.Nodes = append([]profile.Node{{ID: "new", Source: "large", Type: "vless", Flag: profile.CountryFlag("jp")}}, c.Nodes...)
+			u.nodesDirty = true
+			step()
+			if pos := v.scrollPosition(); v.nodeEntries[pos.row].node.ID != anchor || pos.offset != start.offset {
+				t.Fatalf("refresh moved anchor to %s at %+v, want %s", v.nodeEntries[pos.row].node.ID, pos, anchor)
+			}
+			search.edit("jp-00001")
+			if len(v.nodeEntries) != 14521 {
+				t.Fatal("search ran before submit")
+			}
+			search.dispatch("submit", "")
+			step()
+			if len(v.nodeEntries) != 1 || v.nodeEntries[0].node.ID != "jp-00001" {
+				t.Fatal("search results", len(v.nodeEntries))
+			}
+			switchTo(localNodes + "other")
+			v.homeList.current.click()
+			step()
+			if u.browser.source != large || v.mobileNodes == nil || search.value != "" || v.homeList.header != header || v.inputs["search"] != search {
+				t.Fatal("locate failed to clear filters or rebuilt the page")
+			}
+			first, last := v.mobileNodes.Visible()
+			found := false
+			for i := first; i <= last; i++ {
+				if v.nodeEntries[i].node.ID == c.Selected {
+					b, r := v.nodeViewport.pointer.Bounds(), v.mobileRows[i].row.pointer.Bounds()
+					found = hasClass(v.mobileRows[i].row.classes, "node-selected") && r.Y >= b.Y && r.Y+r.H <= b.Y+b.H
+				}
+			}
+			if !found || len(v.mobileRows) > 44 {
+				t.Fatalf("current node not visible or too many rows after locate, visible %d..%d live %d", first, last, len(v.mobileRows))
+			}
+			t.Logf("current node located in %d..%d with %d mounted rows", first, last, len(v.mobileRows))
+		})
+	}
+}
+
+func TestNodeBrowserSourcesAndFilterScope(t *testing.T) {
+	u := testUI(t)
+	c := &u.state.Config
+	c.Settings.Language = "zh"
+	c.Subscriptions = []profile.Subscription{{ID: "west", Name: "West"}, {ID: "east", Name: "East"}}
+	c.Nodes = []profile.Node{
+		{ID: "b", Name: "Tokyo 2", Source: "east", Flag: profile.CountryFlag("jp"), Type: "vless"},
+		{ID: "a", Name: "Tokyo 1", Source: "east", Flag: profile.CountryFlag("jp"), Type: "vless", Favorite: true},
+		{ID: "c", Name: "Tokyo 3", Source: "east", Flag: profile.CountryFlag("jp"), Type: "trojan"},
+		{ID: "d", Name: "Tokyo 4", Source: "west", Flag: profile.CountryFlag("jp"), Type: "vless", Favorite: true},
+		{ID: "e", Name: "Osaka", Source: "missing", Type: "vless"},
+	}
+	c.RecentNodes = []string{"missing", "c", "d", "b"}
+	c.Selected = "b"
+	u.delays["a"], u.delays["b"], u.delays["c"] = 40, 50, -1
+	u.status.Connected, u.status.ActiveNode, u.connectedProbeID, u.connectedDelay = true, "b", "b", 12
+	v, err := newView(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.dispose()
+	v.render()
+	check := func(want string) {
+		t.Helper()
+		v.flush()
+		v.tester.Step()
+		var ids string
+		for _, e := range v.nodeEntries {
+			ids += e.node.ID
+		}
+		if ids != want {
+			t.Fatalf("source %s, got %q, want %q", u.browser.source, ids, want)
+		}
+	}
+	check("abc")
+	h := v.homeList
+	if h.side == nil || len(h.sources) != 6 || h.sources[0].count != 5 || h.sources[1].count != 2 || h.sources[2].count != 3 || h.sources[3].count != 1 {
+		t.Fatal("incorrect source counts", h.sources)
+	}
+	h.order.edit("delay")
+	check("bac")
+	h.region.edit("jp")
+	h.protocol.edit("vless")
+	check("ba")
+	if !h.reset.visible {
+		t.Fatal("active filters should offer reset")
+	}
+	v.inputs["search"].edit("Tokyo 1")
+	check("ba")
+	v.inputs["search"].dispatch("submit", "")
+	check("a")
+	if matched := u.matchingNodes(u.browser.source); len(matched) != 1 || matched[0].ID != "a" {
+		t.Fatal("batch action scope")
+	}
+	h.clear.click()
+	check("ba")
+	h.reset.click()
+	check("abc")
+	if h.reset.visible || h.clear.visible {
+		t.Fatal("inactive filters and empty search should hide both actions")
+	}
+	for _, item := range []struct{ key, ids string }{{allNodes, "adbce"}, {localNodes, "e"}, {recentNodes, "cdb"}, {favoriteNodes, "ad"}} {
+		v.chooseSource(item.key, false)
+		check(item.ids)
+		if item.key == localNodes {
+			continue
+		}
+		menu := moreIn(v, h.header.text)
+		if menu == nil || !menu.visible || !slices.Equal(menu.menuLabels(), []string{"延迟测试", "批量操作"}) {
+			t.Fatalf("unexpected actions for %s", item.key)
+		}
+	}
+	menu := moreIn(v, h.header.text)
+	v.inputs["search"].edit("no matches")
+	v.inputs["search"].dispatch("submit", "")
+	check("")
+	if menu.visible {
+		t.Fatal("empty favorites should not offer list actions")
+	}
+	h.clear.click()
+	check("ad")
+	menu.choose(t, "批量操作")
+	if !menu.visible || u.popup == nil || u.popup.kind != "node-batch" {
+		t.Fatal("clearing the search should restore batch actions")
+	}
+	u.closePopup()
+	if len(v.sourceButtons("west", true)) != 3 {
+		t.Fatal("subscriber search should return just the section and one match")
+	}
+	v.chooseSource(localNodes+"west", false)
+	check("d")
+	c.Subscriptions = c.Subscriptions[1:]
+	c.Nodes = append(c.Nodes[:3], c.Nodes[4:]...)
+	u.nodesDirty = true
+	check("abc")
+	if u.browser.source != localNodes+"east" {
+		t.Fatal("deleted source did not fall back to the selected node")
+	}
 }

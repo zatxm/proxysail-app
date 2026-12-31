@@ -9,23 +9,23 @@ import (
 )
 
 func (u *UI) orderNodes(nodes []*profile.Node) {
-	if u.nodeOrder == "" && !slices.ContainsFunc(nodes, func(n *profile.Node) bool { return n.Favorite }) {
+	if u.browser.filter.order == "" && (u.browser.source == recentNodes || !slices.ContainsFunc(nodes, func(n *profile.Node) bool { return n.Favorite })) {
 		return
 	}
 	slices.SortStableFunc(nodes, func(a, b *profile.Node) int {
-		if a.Favorite != b.Favorite {
+		if u.browser.filter.order == "" && a.Favorite != b.Favorite {
 			if a.Favorite {
 				return -1
 			}
 			return 1
 		}
-		switch u.nodeOrder {
+		switch u.browser.filter.order {
 		case "name":
 			return cmp.Compare(a.Name, b.Name)
 		case "region":
 			return cmp.Compare(a.Flag, b.Flag)
 		case "delay":
-			x, y := u.delays[a.ID], u.delays[b.ID]
+			x, y := u.nodeDelay(a.ID), u.nodeDelay(b.ID)
 			if x <= 0 {
 				x = 1 << 62
 			}
@@ -39,14 +39,8 @@ func (u *UI) orderNodes(nodes []*profile.Node) {
 }
 func (v *nativeView) batchNodes(box *widget) {
 	u := v.ui
-	sort := v.selectWidget(u.nodeOrder, []option{{"", "原始顺序"}, {"name", "名称"}, {"region", "国家/地区"}, {"delay", "延迟"}}, false, func(value string) {
-		u.nodeOrder = value
-		u.nodesDirty = true
-		u.notify()
-	})
-	sort.setExpand(true)
-	c := u.state.Config
-	nodes := filterNodes(c.Nodes, u.field("search").Text())
+	nodes := u.matchingNodes(u.browser.source)
+	u.orderNodes(nodes)
 	chosen := map[string]bool{}
 	list := ui.VirtualList(ui.VirtualListOptions{Count: len(nodes), Name: func(i int) string { return nodes[i].Name }}, func(i int) *ui.Element {
 		n := nodes[i]
@@ -80,7 +74,7 @@ func (v *nativeView) batchNodes(box *widget) {
 			}
 		}
 	}
-	v.pack(box, v.formRow("排序", sort), v.label("收藏节点优先。批量操作只针对勾选的节点。", "help wrap"), holder,
+	v.pack(box, v.label("批量操作只针对勾选的节点。", "help wrap"), holder,
 		v.box("", true, 6, false,
 			v.button("收藏", "secondary no-icon", false, false, apply("favorite")),
 			v.button("取消收藏", "secondary no-icon", false, false, apply("unfavorite")),

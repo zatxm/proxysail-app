@@ -46,6 +46,7 @@ func (a *App) SetAutoSelect(group string, enabled bool) error {
 		return err
 	}
 	c.Selected = id
+	rememberNode(&c, id)
 	if id == previous.Selected {
 		a.mu.Lock()
 		defer a.mu.Unlock()

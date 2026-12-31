@@ -344,7 +344,7 @@ func TestHomeNodeSelectionFillsRowCorners(t *testing.T) {
 				want := color.RGBA{fill.R, fill.G, fill.B, fill.A}
 				top, bottom := int(bounds.Y+2), int(bounds.Y+bounds.H-3)
 				for _, x := range []int{int(bounds.X + 2), int(bounds.X + bounds.W - 3)} {
-					if screen.RGBAAt(x, top) != want || (screen.RGBAAt(x, bottom) == want) != (i < 2) {
+					if (screen.RGBAAt(x, top) == want) != (i > 0) || (screen.RGBAAt(x, bottom) == want) != (i < 2) {
 						t.Fatalf("selection corners do not follow the group border for %s at x=%d", node.Name, x)
 					}
 				}

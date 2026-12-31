@@ -19,7 +19,7 @@ func iconName(text string) string {
 	return ""
 }
 func actionIcon(text, kind string) string {
-	if strings.Contains(kind, "no-icon") || strings.Contains(kind, "icon-") || strings.Contains(kind, "switch") || strings.Contains(kind, "disclosure") {
+	if strings.Contains(kind, "no-icon") || strings.Contains(kind, "icon-") || strings.Contains(kind, "switch") {
 		return ""
 	}
 	if icon := iconName(text); icon != "" {

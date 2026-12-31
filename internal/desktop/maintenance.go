@@ -17,7 +17,7 @@ import (
 	"go.uber.org/zap"
 )
 
-func (a *App) httpTestNodeContext(ctx context.Context, node profile.Node, s profile.Settings) (int64, error) {
+func (a *App) httpTestNodeContext(ctx context.Context, node profile.Node, s profile.Settings, connected bool) (int64, error) {
 	node.DialProxy = &s.Proxy.Upstream
 	node.TCP = &s.TCP
 	timeout := s.TestSeconds()
@@ -25,6 +25,9 @@ func (a *App) httpTestNodeContext(ctx context.Context, node profile.Node, s prof
 	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return 0, err
+	}
+	if connected {
+		return a.engine.ProbeConnected(ctx, node, s)
 	}
 	return a.engine.ProbeHTTP(ctx, node, s)
 }

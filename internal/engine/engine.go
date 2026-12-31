@@ -35,11 +35,12 @@ type Status struct {
 }
 
 type Engine struct {
-	mu      sync.Mutex
-	runtime coreipc.Session
-	mobile  coreipc.Launcher
-	proxy   *url.URL
-	cancel  context.CancelFunc
+	mu          sync.Mutex
+	runtime     coreipc.Session
+	probeNodeID string
+	mobile      coreipc.Launcher
+	proxy       *url.URL
+	cancel      context.CancelFunc
 
 	traffic        *traffic.Store
 	trafficQueue   *trafficQueue
@@ -294,6 +295,10 @@ func (e *Engine) StartContext(ctx context.Context, c profile.Config) error {
 		return err
 	}
 	e.runtime = session
+	// Only an unconditional global route guarantees the probe uses the selected node.
+	if c.Settings.Mode == "global" && !c.Settings.BypassLAN {
+		e.probeNodeID = c.Selected
+	}
 	e.control = session.ControllerAddress()
 	if ios && e.control == "" {
 		e.control = net.JoinHostPort("127.0.0.1", fmt.Sprint(controlPort))
@@ -351,6 +356,7 @@ func (e *Engine) cleanup() {
 		e.trafficQueue = nil
 	}
 	e.dnsPorts = nil
+	e.probeNodeID = ""
 	e.proxy = nil
 	e.dnsServers = nil
 	e.dnsConfig = profile.Config{}

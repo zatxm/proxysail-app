@@ -48,7 +48,7 @@ func (v *nativeView) dataLabel(text, class string) *widget {
 }
 func (v *nativeView) spacer() *widget { return v.box("", false, 0, true) }
 func (v *nativeView) button(text, kind string, config, disabled bool, action func()) *widget {
-	w := v.create("button", props{text: text, disabled: disabled, classes: "button " + kind + actionIcon(text, kind), expand: strings.Contains(kind, "disclosure")})
+	w := v.create("button", props{text: text, disabled: disabled, classes: "button " + kind + actionIcon(text, kind)})
 	w.event = func(event, value string) {
 		if !v.ui.busy {
 			action()
@@ -296,7 +296,7 @@ func (v *nativeView) render() {
 	homeNodes := u.page == "home" && u.editor == "" && u.detail == ""
 	if homeNodes {
 		v.main.setClasses("main home")
-		v.body.pointer.Gap(homeGap)
+		v.body.pointer.Gap(0)
 	} else {
 		v.main.setClasses("main")
 		v.body.pointer.Gap(pageGap)
@@ -325,6 +325,7 @@ func (v *nativeView) render() {
 	v.power = nil
 	v.routing = nil
 	v.nodeContainer = nil
+	v.homeList = nil
 	v.nodeViewport, v.mobileNodes, v.mobileRows, v.nodeEntries = nil, nil, nil, nil
 	v.nodeScroll = nil
 	v.logContainer = nil
@@ -489,7 +490,7 @@ func (v *nativeView) refresh() {
 	}
 }
 
-func (v *nativeView) searchBox(key, label string, submit func()) *widget {
+func (v *nativeView) searchBox(key, label string, submit func(), clearButton ...*widget) *widget {
 	u := v.ui
 	draft := u.field(key + ".draft")
 	input := v.create("entry", props{value: draft.Text(), classes: "search-input", expand: true})
@@ -508,7 +509,12 @@ func (v *nativeView) searchBox(key, label string, submit func()) *widget {
 	icon := v.box("", true, 0, false, v.icon("search"))
 	icon.pointer.Height(26).Padding(0, 0, 6, 0)
 	field := v.box("search-field", true, 0, false)
-	field.pointer = ui.InputGroup(input.pointer, icon.pointer, nil)
+	var trailing *ui.Element
+	if len(clearButton) != 0 {
+		clearButton[0].parent = field
+		trailing = ui.Box(clearButton[0].pointer).Width(28).Height(32).Padding(0, 0, 6, 0)
+	}
+	field.pointer = ui.InputGroup(input.pointer, icon.pointer, trailing)
 	field.content = field.pointer
 	field.style()
 	input.parent, icon.parent = field, field
@@ -551,212 +557,20 @@ func (v *nativeView) home() {
 	more := v.moreButton(func() []menuEntry {
 		entries := []menuEntry{
 			{"测速", func() { u.openExternal(u.state.Config.Settings.SpeedTarget()) }},
-			{"延迟测试", u.testVisibleNodes},
-		}
-		if len(u.state.Config.Nodes) != 0 {
-			entries = append(entries, menuEntry{"排序与批量操作", func() { u.popup = &popup{kind: "node-batch", title: "排序与批量操作"}; u.notify() }})
 		}
 		if len(u.state.Config.Nodes) != 0 || len(u.state.Config.Subscriptions) != 0 {
 			entries = append(entries, menuEntry{"导出节点", func() { u.exportData("nodes", "") }})
 		}
 		return append(entries, menuEntry{"导入", u.importNodes})
 	})
-	nodeToolbar := v.box("home-toolbar", true, 4, false, settings, addButton, more)
-	searchField := v.searchBox("search", "搜索节点", func() {
-		u.scrollTarget = &scrollPosition{}
-		u.nodesDirty = true
-		u.notify()
-	})
-	v.inputs["search"].setPlaceholder("搜索节点")
-	v.nodeContainer = v.box("", false, nodeGroupGap, false)
-	v.nodeScroll = v.create("scroll", props{classes: "scroll-gutter", expand: true})
-	v.pack(v.nodeScroll, v.nodeContainer)
-	// Reserve the same gutter above the list even when all groups are collapsed.
-	fixed := v.box("scroll-gutter", false, homeGap, false, nodeToolbar, searchField)
-	v.nodeViewport = v.box("", false, 0, true, v.nodeScroll)
-	v.pack(v.body, fixed, v.nodeViewport)
-	v.renderNodes()
+	v.buildBrowser(settings, addButton, more)
 }
-func (v *nativeView) renderNodes() {
+
+func (v *nativeView) homeNodeRow(e mobileNodeEntry, first bool) (row, delay *widget) {
 	u := v.ui
-	query := u.field("search").Text()
-	sources := map[string]bool{}
-	for _, s := range u.state.Config.Subscriptions {
-		sources[s.ID] = true
-	}
-	grouped := make(map[string][]*profile.Node, len(sources)+1)
-	matched := filterNodes(u.state.Config.Nodes, query)
-	for i := range matched {
-		n := &matched[i]
-		id := n.Source
-		if !sources[id] {
-			id = ""
-		}
-		grouped[id] = append(grouped[id], n)
-	}
-	groups := []profile.Subscription{{ID: "", Name: "本地节点"}}
-	groups = append(groups, u.state.Config.Subscriptions...)
-	var entries []mobileNodeEntry
-	expandedCount := 0
-	for _, g := range groups {
-		nodes := grouped[g.ID]
-		if g.ID == "" && len(nodes) == 0 {
-			continue
-		}
-		expanded := u.expanded[g.ID] || query != ""
-		entries = append(entries, mobileNodeEntry{group: &g, count: len(nodes), expanded: expanded, last: !expanded || len(nodes) == 0})
-		if expanded {
-			u.orderNodes(nodes)
-			expandedCount += len(nodes)
-			for i, node := range nodes {
-				entries = append(entries, mobileNodeEntry{node: node, last: i == len(nodes)-1, local: g.ID == ""})
-			}
-		}
-	}
-	virtual := v.nodeViewport != nil && expandedCount > 128
-	switchList := virtual != (v.mobileNodes != nil)
-	if u.scrollTarget != nil {
-		defer v.restoreScroll(*u.scrollTarget)
-		u.scrollTarget = nil
-	} else if len(v.nodeEntries) > 0 && (switchList || virtual && len(entries) < len(v.nodeEntries)) {
-		// A shorter virtual list can clamp scroll before the last headers are measured.
-		defer v.restoreScroll(v.scrollPosition())
-	}
-	if switchList {
-		v.clear(v.nodeContainer)
-		v.mobileNodes, v.mobileRows, v.nodeEntries = nil, nil, nil
-		clear(v.delayLabels)
-		if !virtual {
-			v.nodeViewport.pointer.Children(v.nodeScroll.pointer)
-		}
-	}
-	if virtual {
-		v.buildMobileNodes(entries)
-	} else {
-		v.buildNodeCards(entries)
-	}
-}
-
-func nodeCards(entries []mobileNodeEntry) [][]mobileNodeEntry {
-	var cards [][]mobileNodeEntry
-	for len(entries) > 0 {
-		n := 1
-		if entries[0].expanded {
-			n += entries[0].count
-		}
-		cards = append(cards, entries[:n])
-		entries = entries[n:]
-	}
-	return cards
-}
-
-func (v *nativeView) buildNodeCards(entries []mobileNodeEntry) {
-	old, cards := nodeCards(v.nodeEntries), nodeCards(entries)
-	v.nodeEntries = entries
-	if len(old) != len(cards) {
-		v.clear(v.nodeContainer)
-		clear(v.delayLabels)
-		old = nil
-	}
-	for i, card := range cards {
-		var panel *widget
-		if old != nil {
-			if slices.EqualFunc(old[i], card, mobileNodeEntry.same) {
-				for j := range card {
-					card[j].row = old[i][j].row
-				}
-				continue
-			}
-			panel = old[i][0].row.parent
-			v.clear(panel)
-		} else {
-			panel = v.box("panel group", false, 0, false)
-			v.pack(v.nodeContainer, panel)
-		}
-		header := &card[0]
-		header.row = v.homeGroupHeader(*header.group, header.count, header.expanded)
-		rows := make([]*widget, 1, len(card)*2-1)
-		rows[0] = header.row
-		for j := 1; j < len(card); j++ {
-			e := &card[j]
-			e.row, v.delayLabels[e.node.ID] = v.homeNodeRow(*e.node, e.last, e.local)
-			rows = append(rows, v.create("separator", props{}), e.row)
-		}
-		v.pack(panel, rows...)
-	}
-	for id, label := range v.delayLabels {
-		if v.widgets[label.id] == nil {
-			delete(v.delayLabels, id)
-		}
-	}
-}
-
-func (v *nativeView) homeGroupHeader(g profile.Subscription, count int, expanded bool) *widget {
-	u := v.ui
-	kind := "row-button disclosure wrap"
-	if expanded {
-		kind += " disclosure-open"
-	}
-	groupButton := v.button(plainNodeName(g.Name), kind, false, false, func() { u.expanded[g.ID] = !u.expanded[g.ID]; u.nodesDirty = true; u.notify() })
-	groupButton.raw = g.ID != ""
-	groupButton.localize()
-	groupButton.pointer.Children(groupButton.activityIcon)
-	if v.mobile {
-		groupButton.pointer.Gap(11)
-	} else {
-		icon := "rss"
-		if g.ID == "" {
-			icon = "folder"
-		}
-		groupButton.pointer.Append(ui.Canvas(18, 18, func(p *ui.Painter) { groupButton.paintLineIcon(p, icon) }))
-	}
-	caption := groupButton.buttonCaption
-	if info := subscriptionSummary(g, time.Now()); info != "" {
-		caption = ui.Column(caption, ui.WrappedText(info).FontSize(groupButton.font(12)).Muted()).Gap(2).Grow(1)
-	}
-	groupButton.pointer.Append(caption)
-	auto := v.icon("auto")
-	auto.setTooltip("已开启自动选择")
-	auto.update = func() { auto.setVisible(u.state.Config.Settings.AutoSelectEnabled(g.ID)) }
-	auto.update()
-	badge := v.box("node-count", true, 0, false, v.label(strconv.Itoa(count), "help"))
-	badge.setTooltip(fmt.Sprintf("%d 个", count))
-	header := v.box("group-row node-group-header", true, 8, false, groupButton, auto, badge)
-	test := func() { u.testGroupNodes(g.ID) }
-	if g.ID == "" {
-		v.pack(header, v.button("延迟测试", "link icon-only icon-test", false, false, test))
-	} else {
-		v.pack(header, v.button("更新订阅", "link icon-only icon-refresh", true, false, func() {
-			u.submitSubscription(g.ID, false, func(r *profile.ImportReport) (int, error) { return u.backend.RefreshSubscription(g.ID, r) })
-		}))
-	}
-	v.pack(header, v.moreButton(func() []menuEntry {
-		autoLabel := "自动选择"
-		if u.state.Config.Settings.AutoSelectEnabled(g.ID) {
-			autoLabel = "关闭自动选择"
-		}
-		entries := []menuEntry{{autoLabel, func() { u.toggleAutoSelect(g.ID) }}}
-		if count != 0 {
-			entries = append(entries, menuEntry{"延迟测试", test})
-		}
-		if g.ID == "" {
-			return append(entries, menuEntry{"删除节点", func() { u.confirm = &deletion{kind: "localnodes"}; u.notify() }})
-		}
-		return append(entries,
-			menuEntry{"修改", func() { u.editSubscription(g) }},
-			menuEntry{"分享", func() { u.share("subscription", g.ID, g.Name) }},
-			menuEntry{"删除", func() { u.confirm = &deletion{kind: "subscription", id: g.ID, name: g.Name}; u.notify() }})
-	}))
-	return header
-}
-
-func (v *nativeView) homeNodeRow(n profile.Node, last, local bool) (row, delay *widget) {
-	u := v.ui
+	n, local, last := *e.node, e.local, e.last
 	delay = v.label("", "help inline-text")
 	name, _ := profile.SplitNodeFlag(n.Name)
-	if n.Favorite {
-		name = "★ " + name
-	}
 	offline := v.button("节点连通性测试失败", "link icon-only icon-unreachable danger", false, false, func() {
 		if u.status.Connected && u.status.ActiveNode == n.ID && u.connectedProbeError != "" {
 			u.popup = &popup{kind: "message", title: "节点连通性测试失败", link: u.connectedProbeError, messageClass: "error"}
@@ -766,58 +580,70 @@ func (v *nativeView) homeNodeRow(n profile.Node, last, local bool) (row, delay *
 	if v.mobile {
 		offline.pointer.MinWidth(44).MinHeight(44)
 	}
-	status := v.box("node-measurement", true, 0, false, delay, offline)
+	status := v.box("node-measurement", true, 5, false)
+	var dot *ui.Element
+	var color ui.Color
+	if !v.mobile {
+		dot = ui.Canvas(8, 8, func(p *ui.Painter) { p.Circle(4, 4, 3.5, color) }).Hidden(true)
+		status.pointer.Append(dot)
+	}
+	v.pack(status, delay, offline)
 	offline.update = func() {
 		active := u.status.Connected && u.status.ActiveNode == n.ID
-		failed := active && u.connectedDelay < 0
+		ms := u.nodeDelay(n.ID)
+		failed := active && ms < 0
 		offline.setVisible(failed)
 		if failed && offline.tooltip != u.connectedProbeError {
 			offline.setTooltip(u.connectedProbeError)
 		}
 		delay.setVisible(!failed)
-		text := nodeDelayText(u.delays, n.ID)
-		if active {
+		text := nodeDelayText(ms)
+		if failed {
 			text = ""
-			if u.connectedDelay > 0 {
-				text = fmt.Sprintf("%dms", u.connectedDelay)
+		}
+		if dot != nil && delay.text != text {
+			color = ui.RGB(16, 174, 120)
+			if ms < 0 {
+				color = proxysailTheme(v.theme).Danger
+			} else if ms > 100 {
+				color = ui.RGB(240, 156, 22)
 			}
+			dot.Hidden(text == "").Refresh()
 		}
 		delay.setText(text)
 	}
 	row = v.box("node-row home-node-row", true, 8, false)
-	if !v.mobile {
-		// Align flagged node names with the group title after the two header icons.
-		row.content.Padding(11, 16, 11, 37)
-	}
-	if code := profile.NodeFlagCountry(n.Flag); code != "" {
-		v.pack(row, v.countryIcon(code))
-	}
-	v.pack(row, v.box("", false, 4, true, v.dataLabel(name, "node-name node-title wrap"), v.dataLabel(nodeDescription(n), "help")), status)
-	favorite := menuEntry{"收藏", func() { u.submit(func() error { return u.backend.ChangeNodes([]string{n.ID}, "favorite") }, nil) }}
+	check := v.icon("check")
+	v.packNodeColumns(row, e, name, status, check)
+	favorite := "收藏"
+	action := "favorite"
+	star := "icon-star"
 	if n.Favorite {
-		favorite = menuEntry{"取消收藏", func() { u.submit(func() error { return u.backend.ChangeNodes([]string{n.ID}, "unfavorite") }, nil) }}
+		favorite, action, star = "取消收藏", "unfavorite", "icon-starred"
 	}
+	v.pack(row, v.button(favorite, "link icon-only "+star, true, false, func() {
+		u.submit(func() error { return u.backend.ChangeNodes([]string{n.ID}, action) }, nil)
+	}))
 	share := func() { u.share("node", n.ID, n.Name) }
 	remove := func() { u.confirm = &deletion{kind: "node", id: n.ID, name: n.Name}; u.notify() }
-	if local {
-		v.pack(row, v.button("分享", "link icon-only icon-share", false, false, share), v.moreButton(func() []menuEntry {
-			return []menuEntry{
-				{"修改", func() { u.editNode(n) }},
-				{"复制", func() { u.submit(func() error { return u.backend.CopyNode(n.ID) }, nil) }}, favorite,
-				{"删除", remove},
-			}
-		}))
-	} else {
-		v.pack(row, v.moreButton(func() []menuEntry {
-			return []menuEntry{{"修改", func() { u.editNode(n) }}, {"分享", share}, favorite, {"删除", remove}}
-		}))
-	}
-	row.update = func() {
-		selected := u.state.Config.Selected
-		if u.status.Connected && u.status.ActiveNode != "" {
-			selected = u.status.ActiveNode
+	v.pack(row, v.moreButton(func() []menuEntry {
+		items := []menuEntry{
+			{"延迟测试", func() { u.testNodes([]*profile.Node{&n}) }},
+			{"修改", func() { u.editNode(n) }},
+			{"分享", share},
 		}
+		if local {
+			items = append(items, menuEntry{"复制", func() { u.submit(func() error { return u.backend.CopyNode(n.ID) }, nil) }})
+		}
+		return append(items, menuEntry{"删除", remove})
+	}))
+	row.update = func() {
+		selected := u.currentNodeID()
+		check.setVisible(selected == n.ID)
 		class := "node-row home-node-row"
+		if first {
+			class += " home-node-first"
+		}
 		if last {
 			class += " home-node-last"
 		}
@@ -838,9 +664,15 @@ func (v *nativeView) homeNodeRow(n profile.Node, last, local bool) (row, delay *
 	return row, delay
 }
 
-func nodeDelayText(delays map[string]int64, id string) string {
-	ms, ok := delays[id]
-	if !ok {
+func (u *UI) nodeDelay(id string) int64 {
+	if u.status.Connected && u.status.ActiveNode == id && u.connectedProbeID == id && u.connectedDelay != 0 {
+		return u.connectedDelay
+	}
+	return u.delays[id]
+}
+
+func nodeDelayText(ms int64) string {
+	if ms == 0 {
 		return ""
 	}
 	if ms < 0 {
@@ -1070,8 +902,10 @@ func (v *nativeView) subscriptionFields(box *widget) {
 
 // nodeDescription names the protocol on the second line of a node row.
 func nodeDescription(n profile.Node) string {
-	if p, ok := profile.ProtocolByID(n.Kind()); ok && p.Label != "" {
-		return p.Label
+	for i := range profile.Protocols {
+		if p := &profile.Protocols[i]; p.ID == n.Kind() && p.Label != "" {
+			return p.Label
+		}
 	}
 	return n.Kind()
 }
